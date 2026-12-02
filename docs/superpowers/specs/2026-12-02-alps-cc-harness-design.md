@@ -171,7 +171,7 @@ Amaç dikkatsizliği yakalamaktır; güvenlik sınırı değildir (sınır = san
 
 ### 6.8. `harness-init` ve `harness-doctor`
 
-- **`/harness-init` (slash komutu + betik):** Projeye `.claude/settings.json` zorlama bloğunu yazar/birleştirir (sandbox açık, `allowUnsandboxedCommands: false`, ağ izin listesi (GitHub hariç), `denyWrite`/`denyRead` yolları, `permissions.deny`: `Edit` korumalı yollar, `Read` anahtar yolları, `Bash(dangerouslyDisableSandbox:true)`), git hook'unu ve CI workflow'larını kurar, attestation anahtarını üretip secret'a yazar, repo public ise ruleset'i, private ise `main` koruma Action'ını kurar. İdempotenttir. `settings.json` ve `.claude/` dosyaları sandbox ve deny ile korunduğu için ajan sonradan gevşetemez. `harness-init`'in kendisi kullanıcı tarafından çalıştırılır (ajan çalıştırırsa da yalnızca sıkılaştırır, gevşetmez).
+- **`/harness-init` (slash komutu + betik):** Projeye `.claude/settings.json` zorlama bloğunu yazar/birleştirir (sandbox açık, `allowUnsandboxedCommands: false`, ağ izin listesi (GitHub hariç), `denyWrite`/`denyRead` yolları, `permissions.deny`: `Edit` korumalı yollar, `Read` anahtar yolları, `Bash(dangerouslyDisableSandbox:true)`), git hook'unu ve CI workflow'larını kurar, attestation anahtarını üretip secret'a yazar, repo public ise ruleset'i, private ise `main` koruma Action'ını kurar. İdempotenttir. `settings.json` ve `.claude/` dosyaları sandbox ve deny ile korunduğu için ajan sonradan gevşetemez. `harness init` kullanıcı tarafından kendi terminalinde çalıştırılır (`python3 <plugin-kökü>/bin/harness init`); sandbox açıldıktan sonra ajan ayar dosyalarına zaten yazamaz. `/harness-init` slash komutu ve `SessionStart` tam komut yolunu gösterir.
 - **`harness-doctor`:** araçlar, Python sürümü, sandbox ve deny kuralları, git hook'ları, CI dosyası, ruleset, `jev` + `TYPESAFE_API_KEY`, `agy` erişimi, OpenRouter anahtarı ve o an seçilecek ücretsiz model, bağımlı eklentiler. Metin ve `--json` çıktısı; eksiklerde kopyala-yapıştır onarım komutları.
 - **Ayar kapsamı sorunu:** Göreli `denyWrite` yolları belgelenmediği için `harness-init` mutlak yolları kullanıcıya özel `.claude/settings.local.json`'a yazar; commit edilen `settings.json`'da yalnızca yol bağımsız kurallar durur. `SessionStart` ikisini de doğrular.
 
@@ -204,7 +204,11 @@ flowchart TD
 
 - **Doğrulama:** PostToolUse hook'u `jev_classify` girdisinin tam sınıf listesini (`quick_fix`, `bug_investigation`, `small_change`, `full_project`, `pr_review`, `entropy_sweep`) ve `act_above: 0.80` içerdiğini, `query` alanının `UserPromptSubmit`'te kaydedilen kullanıcı mesajını içerdiğini kontrol eder. Uymazsa rota kaydedilmez ve ajana nedeni bildirilir.
 - **Bağlama:** Rota önce oturuma (`session_id`) kaydedilir; oturumda ilk dal açıldığında (`git checkout -b`, `git switch -c`, `git worktree add` PostToolUse'u) o dala bağlanır. Dalda rota zaten varsa korunur.
-- **Yalnızca yukarı:** Yeniden sınıflandırma rotayı yalnızca daha ağır bir rotaya taşıyabilir (`quick_fix < bug_investigation < small_change < full_project`). Daha hafif rotaya inmek için hook `ask` döner ve kullanıcı onaylar.
+- **Yalnızca yukarı:** Yeniden sınıflandırma rotayı yalnızca daha ağır bir rotaya taşıyabilir (`quick_fix < bug_investigation < small_change < full_project`). Daha hafif sonuç uygulanmaz, `pendingDowngrade` olarak kaydedilir. Düşürme yalnızca kullanıcının yazdığı `/harness-route <rota>` komutuyla olur: `UserPromptSubmit` hook'u bu komutu kullanıcının prompt'unda görünce uygular. (Hook `ask` yanıtı kullanıcının onay verip vermediğini harness'a bildirmediği için bu yol seçildi; ajan kullanıcı adına prompt yazamaz.)
+
+#### 6.9.2. Etkinleşme
+
+Harness, projenin `.claude/settings.json` dosyasında `harness-init`'in yazdığı işaret kuralı (`permissions.deny` içinde `Edit(.harness/attestations/**)`) varsa **etkindir**. Bu dosya sandbox tarafından her zaman yazmaya kapalı ve Edit kapısıyla korunduğu için ajan harness'ı kapatamaz. İşaret yoksa harness **pasiftir** (kapılar izin verir) ve `SessionStart` `harness init` komutunu önerir. AGY'deki `.harness-ignore` kaçışı taşınmaz (ajan tarafından oluşturulabilir).
 
 `pr_review` ve `entropy_sweep` sınıfları ilgili skill'e yönlenir ve üretim kodu kapısı açmaz (entropy-sweep mikro-PR'ları normal PR kapılarından geçer).
 
@@ -262,7 +266,7 @@ AGY ile aynı: kod, tanımlayıcılar ve kod içi dokümantasyon İngilizce; rep
 | :--- | :--- |
 | Belirsizlik soruları (teknik + iş) | `AskUserQuestion` + `clarifications.json` |
 | Spec/tasarım onayı (`full_project`) | superpowers brainstorming akışı |
-| Daha hafif rotaya inme | PreToolUse `ask` |
+| Daha hafif rotaya inme | Kullanıcının yazdığı `/harness-route <rota>` komutu |
 | Tanınmayan/karmaşık kabuk sözdizimi | PreToolUse `ask` |
 | Kabul testi mührünün yenilenmesi | `harness_oracle_reseal` aracı `permissions.ask` listesinde |
 | Merge | `harness_pr_merge` `permissions.ask` listesinde |
