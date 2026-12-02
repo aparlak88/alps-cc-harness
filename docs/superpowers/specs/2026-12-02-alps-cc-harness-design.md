@@ -22,8 +22,11 @@ AGY sürümü bu hedefe kabuk komutlarını giderek daha derin ayrıştırarak y
 3. Spec/plan ve TDD incelemelerini **çapraz model** (Claude dışı) inceleyiciyle yapmak.
 4. Ajanın `main`'e giden tek yolunu harness kapılarından geçirmek: Bash'in GitHub'a ağ erişimi yoktur, uzak repo işlemleri yalnızca kapıları doğrulayan harness MCP araçlarıyla yapılır; CI her PR'da yeniden doğrular. Ücretli GitHub planı gerektirmez.
 5. MCP'leri mümkün olduğunca Claude Code marketplace eklentileriyle sağlamak.
+6. **Harness Seviye II (İş Hattı Otonomisi), kontrol kullanıcıda:** Ajan tasarım, kodlama, test ve güvenlik denetimini uçtan uca devralır. İnsan kod yazmaz ve kod incelemesi yapmaz; gereksinimi/spec'i verir, sistemin sorduğu teknik ve iş sorularını yanıtlar ve tanımlı onay noktalarında (bkz. 6.13) karar verir. Ara çıktılar insan tarafından incelenmediği için **belirsizlik kapısı** ve **bağımsız test kahinleri** zorunludur.
 
 ### 2.2. Kapsam Dışı (Non-Goals)
+- Canlıya alma (deployment/CD): pipeline merge ile biter.
+- İnsan onayının yerine otomatik karar koymak: kullanıcı kontrolü elinde tutmak istiyor (bkz. 6.13).
 - Antigravity Swarm, koordinatör-only modu, 5 saatlik/haftalık kota bekleme ve otomatik devam.
 - Arka plan daemon'ı (`harness-daemon`) ve sidecar.
 - Gemini 4 / Orchestrator model-efor eşleme matrisi ve `run_workflow` AST koruması.
@@ -72,6 +75,9 @@ Ortam: `bash`, `git`, `gh` (oturum açık), `python3 >= 3.10`, `node >= 20`, `jq
 4. **Spec/plan ve TDD incelemesi çapraz modelle** yapılır. Erişilemediğinde **OpenRouter'daki en güçlü ücretsiz modellerden biri** kullanılır (kullanıcının API anahtarı var). **Kodun ücretsiz modellere gönderilmesi kabul**; veri saklama politikasına göre filtreleme yapılmaz.
 5. **Yaklaşım C**, 4. katman "uzak repo kapısı" biçiminde (bkz. 4 ve 6.7). Ücretli GitHub planı yok; hedef repolar public veya private olabilir.
 6. **Şimdilik tek kullanıcı.** Ekip kurulumu ve anahtar dağıtımı v1'de yok.
+7. **Harness Seviye II** tanımına uygun çalışır; **canlıya alma kapsam dışı**.
+8. **Belirsizlik kapısı teknik ve teknik olmayan tüm soruları kullanıcıya sorar.**
+9. **Onay noktaları otomatikleştirilmez, kullanıcıya sorulur** ("kontrol bende olsun").
 
 ## 6. Mimari
 
@@ -133,7 +139,7 @@ Sandbox dışında çalışan güvenilir yürütücü. Araçlar:
 - `harness_sync(op: "fetch" | "pull", ref?)` — uzak repodan okuma.
 - `harness_push(branch)` — `main/master/trunk`'a ve force push'a izin vermez; mevcut dal dışında dal push etmez.
 - `harness_pr_create(title, body, base?)` — `verify-pr-stamps` (damgalar güncel, attestation commit'li ve imzalı, walkthrough tam, çalışma ağacı temiz) geçerse PR'ı `gh` ile açar ve `pr-audit-pending.json` yazar.
-- `harness_pr_merge(number)` — `pr-auditor` tamamlanmış, PR'ın CI kontrolleri (`harness-gates` dahil) yeşil ve attestation PR başındaki commit'le eşleşiyorsa merge eder.
+- `harness_pr_merge(number)` — `pr-auditor` tamamlanmış, PR'ın CI kontrolleri (`harness-gates` dahil) yeşil ve attestation PR başındaki commit'le eşleşiyorsa merge eder. `harness-init` bu aracı `permissions.ask` listesine ekler: her merge kullanıcı onayı ister.
 
 Bu araçlar kullanıcının `gh` oturumunu kullanır (MCP sandbox dışında çalıştığı için erişebilir). Damga yazan ve GitHub'a yazan başka bir yol yoktur. `stamp-gate.sh`'nin AGY'deki `canon/security/tdd --verdict PASS` alt komutları **taşınmaz**.
 
@@ -228,10 +234,45 @@ flowchart TD
 
 AGY ile aynı: kod, tanımlayıcılar ve kod içi dokümantasyon İngilizce; repo Markdown dokümanları (spec, plan, walkthrough, `docs/canon/{flows,lessons}.md`, README) Türkçe ve son `## ` bölümü `## Teknik Terimler Sözlüğü`. Walkthrough şablonu ve kanon şablonları aynen taşınır (yalnızca hook/komut adları güncellenir). Sözlük ve walkthrough kuralları hem `harness_pr_create` hem CI'da doğrulanır.
 
+### 6.13. Seviye II: Belirsizlik Kapısı, Test Kahinleri ve Onay Noktaları
+
+#### 6.13.1. Belirsizlik Kapısı (Clarification Gate)
+
+- **Ne zaman:** Her rotada üretim kodu düzenlemesinden önce. `full_project`'te spec + plan üzerinde; `small_change`'de plan üzerinde; `quick_fix` ve `bug_investigation`'da kullanıcı isteği + kök neden notu üzerinde.
+- **Nasıl:** `harness_clarify(targets)` (harness MCP) çapraz model inceleyiciyi (6.5 ile aynı sağlayıcı zinciri) **yalnızca belirsizlik avı** için çalıştırır: tanımsız terimler, çelişkiler, eksik kenar durumlar, ölçülemeyen kabul kriterleri, sessiz varsayımlar, teknik seçim belirsizlikleri. Çıktı `clarifications.json`: her soru için `id`, `soru`, `neden önemli`, `durum: open|answered`.
+- **Kapı:** `open` soru varken üretim kodu düzenlemesi reddedilir (PreToolUse Edit).
+- **Soru sormak gözlenir:** Ajan soruları kullanıcıya `AskUserQuestion` ile sorar. PostToolUse(`AskUserQuestion`) hook'u yanıtı alır ve soru metni bir `clarifications.json` maddesiyle eşleşiyorsa (`id` soru metninde etiket olarak yer alır, ör. `[C-3]`) maddeyi `answered` yapar ve yanıtı kaydeder. Ajan bir soruyu kendi kendine "yanıtlanmış" işaretleyemez.
+- **Kapsam:** Teknik ve teknik olmayan tüm sorular kullanıcıya sorulur (kullanıcı kararı). Yanıtlar spec/plan'a işlenir; spec değişirse `harness_clarify` yeniden çalışır ve yeni sorular kapıyı tekrar kapatır.
+- **Yürütme sırasında ortaya çıkan belirsizlik:** Ajan `harness_clarify_add(soru, neden)` ile yeni bir `open` madde açar; kapı yeniden kapanır, soru sorulup yanıtlanınca açılır. `pr-auditor` ve TDD incelemesi, spec'te karşılığı olmayan davranışları "kayıt dışı varsayım" bulgusu olarak raporlar (Important).
+
+#### 6.13.2. Bağımsız Test Kahinleri (Test Oracles)
+
+İnsan kod incelemesinin yerini alan doğrulama zinciri:
+
+1. **Kabul kriterleri:** Spec/plan her davranış için numaralı, ölçülebilir kabul kriteri içerir (`AC-1`, `AC-2`...). Belirsizlik kapısı ölçülemeyen kriteri soru olarak açar.
+2. **Kahin yazarı ayrı ajandır:** Yeni `oracle-author` subagent'ı, uygulama kodu yazılmadan **önce**, yalnızca spec/plan ve mevcut kod arayüzlerini okuyarak her `AC-n` için çalıştırılabilir kabul testleri yazar (konum: `tests/acceptance/` veya stack'e uygun eşdeğeri; her test `AC-n` etiketi taşır). Testler o an kırmızı olmalıdır.
+3. **Mühürleme:** `oracle-author` bittiğinde SubagentStop hook'u kabul testi dosyalarının hash'lerini `oracle.json` olarak damgalar. Bundan sonra bu dosyalara ana ajanın düzenlemesi PreToolUse Edit ile reddedilir. Değişiklik yalnızca spec değiştiğinde ve `oracle-author` yeniden çalıştığında olur; mühür değişimi attestation'a yazılır.
+4. **Kapsama eşlemesi:** Her `AC-n` en az bir kabul testiyle eşlenmiş olmalı (CI ve `harness_pr_create` doğrular).
+5. **Doğrulama zinciri (PR kapısı):** kabul testleri yeşil + birim testler yeşil + mutasyon testi skoru eşik üstünde (değişen dosyalar için; stack'e göre araç: Stryker (JS/TS/.NET), mutmut (Python), PIT (JVM/Kotlin), Muter (Swift); eşik `config.json`, başlangıç %70; araç yoksa `harness-doctor` uyarır ve kapı kapalı kalır) + çapraz model TDD incelemesi + `canon-auditor` + `security-reviewer` + `pr-auditor`.
+6. **Kahin bütünlüğü:** `pr-auditor`, kabul testlerinin spec'i gerçekten sınayıp sınamadığını (boş/totolojik assert, aşırı mock) ayrıca denetler.
+
+#### 6.13.3. Onay Noktaları (kullanıcıya sorulur)
+
+| Nokta | Mekanizma |
+| :--- | :--- |
+| Belirsizlik soruları (teknik + iş) | `AskUserQuestion` + `clarifications.json` |
+| Spec/tasarım onayı (`full_project`) | superpowers brainstorming akışı |
+| Daha hafif rotaya inme | PreToolUse `ask` |
+| Tanınmayan/karmaşık kabuk sözdizimi | PreToolUse `ask` |
+| Kabul testi mührünün yenilenmesi | `harness_oracle_reseal` aracı `permissions.ask` listesinde |
+| Merge | `harness_pr_merge` `permissions.ask` listesinde |
+
+Kullanıcı kod, plan veya PR içeriği incelemez; yukarıdaki noktalarda karar verir.
+
 ## 7. Uygulama Fazları (önerim)
 
 1. **Faz A — İskelet ve yerel zorlama:** plugin/marketplace manifesti, Python paketi iskeleti, `harness-init`, `harness-doctor`, `SessionStart`, Edit ve Bash kapıları (main kilidi, korumalı yollar), git hook'ları, rota kaydı (`jev` PostToolUse) ve rota şartı, test altyapısı.
-2. **Faz B — Damgalar ve denetim:** `codeTreeSha`, durum deposu, harness MCP (`harness_review`, `harness_status`), çapraz model inceleme + OpenRouter yedek, denetçi agent'ları ve SubagentStop damgalama, walkthrough doğrulayıcı, Stop kapısı.
+2. **Faz B — Damgalar, denetim ve Seviye II:** `codeTreeSha`, durum deposu, harness MCP (`harness_review`, `harness_status`, `harness_clarify`), çapraz model inceleme + OpenRouter yedek, belirsizlik kapısı, `oracle-author` + kahin mührü + AC eşlemesi + mutasyon eşiği, denetçi agent'ları ve SubagentStop damgalama, walkthrough doğrulayıcı, Stop kapısı.
 3. **Faz C — Uzak repo kapısı ve sunucu tarafı:** sandbox ağ izin listesi, `harness_sync/push/pr_create/pr_merge`, GitHub MCP yazma reddi, attestation + HMAC, `harness-gates` CI, ruleset (public) ve `main` koruma Action'ı (private), doctor kontrolleri.
 4. **Faz D — Skill/kural taşıma:** 11 skill, platform kuralları, `run-quiet`, `mobile-logs`, koşullu UI kapısı, README (Türkçe).
 
@@ -269,6 +310,10 @@ Her faz kendi spec bölümüne referans veren ayrı bir plan ve PR'dır. **Dogfo
 | **Hook** | Claude Code'un belirli olaylarda (araç öncesi/sonrası, oturum başı, durma) çalıştırdığı komut. |
 | **Rota** | `jev_classify` sonucuna göre işin izleyeceği süreç (`quick_fix`, `bug_investigation`, `small_change`, `full_project`). |
 | **Uzak Repo Kapısı** | Bash'in GitHub'a ağ erişimi kapatılarak push, PR ve merge işlemlerinin yalnızca kapıları doğrulayan harness MCP araçlarıyla yapılması. |
+| **Belirsizlik Kapısı (Clarification Gate)** | Spec/plan'daki açık sorular kullanıcıya sorulup yanıtlanmadan üretim kodu yazılmasını engelleyen kapı. |
+| **Harness Seviye II (İş Hattı Otonomisi)** | Ajanın tasarım, kodlama, test ve güvenlik denetimini devraldığı; insanın gereksinimi verip soruları yanıtladığı ve onay noktalarında karar verdiği işleyiş. |
+| **Mutasyon Testi** | Koda küçük bilinçli hatalar enjekte edip testlerin bunları yakalayıp yakalamadığını ölçen yöntem; test kalitesinin göstergesi. |
+| **Test Kahini (Test Oracle)** | Uygulamadan bağımsız yazılmış ve mühürlenmiş, kodun doğru davranıp davranmadığına karar veren kabul testleri. |
 | **Ruleset** | GitHub'da dal koruma ve zorunlu durum kontrollerini tanımlayan kural seti. |
 | **Sandbox** | Bash komutlarının dosya sistemi ve ağ erişimini işletim sistemi düzeyinde kısıtlayan Claude Code özelliği. |
 | **Walkthrough** | PR'daki her dosya değişikliğini `Ne`/`Neden` ile anlatan, diyagramlı mühendislik rehberi. |
