@@ -177,7 +177,7 @@ def test_changed_needs_user_command(self):
   - `mcp_server.tool(name: str, description: str, schema: dict)` — dekoratör; işleyici `(args: dict) -> dict | str` döner; `McpToolError(msg)` → `isError: true`.
   - `mcp_server.serve(stdin, stdout) -> None` — satır başına bir JSON-RPC mesajı. Yöntemler: `initialize` (istemcinin `protocolVersion`'ını yansıtır; `capabilities: {"tools": {}}`, `serverInfo: {"name": "alps-cc-harness", "version": __version__}`), `notifications/initialized` (yanıtsız), `ping`, `tools/list`, `tools/call` (`{"content": [{"type": "text", "text": <JSON veya metin>}], "isError": bool}`). Bilinmeyen yöntem → `-32601`.
   - `mcp_server.resolve_ctx(args: dict) -> RepoContext` — `args.get("path")` veya `CLAUDE_PROJECT_DIR` veya `os.getcwd()`; repo değilse `McpToolError`. `path` verilmişse repo_id, proje dizininin repo_id'siyle aynı olmalı (başka repo → hata).
-  - Araç `harness_status(path?: str)` → `{"branch", "route", "enforcement", "stamps": {ad: durum}, "clarifications": {"open": n}, "oracle": "sealed|missing|tampered", "missingForPr": [str]}` (`missingForPr` Task 12'deki `prgate.missing(...)` ile doldurulur; Task 3'te boş liste).
+  - Araç `harness_status(path?: str)` → `{"branch", "route", "enforcement", "stamps": {ad: durum}, "clarifications": {"open": n}, "oracle": "sealed|missing|tampered", "missingForPr": [str], "codeTreeSha": str}` (`codeTreeSha` = `treesha.compute(ctx)`; denetçi agent'lar verdict bloğuna bunu yazar. `missingForPr` Task 12'deki `prgate.missing(...)` ile doldurulur; Task 3'te boş liste).
 
 - [ ] **Step 1: Write the failing tests** (sunucuyu alt süreç olarak başlatıp satır satır konuşan `McpClient` yardımcısı `tests/helpers.py`'ye eklenir)
 
