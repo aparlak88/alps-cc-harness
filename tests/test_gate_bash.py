@@ -611,3 +611,16 @@ class BashGateSendPackTests(HarnessTestCase):
                     "git send-pack origin $REF"]:
             with self.subTest(cmd=cmd):
                 self.assertAsk(self.bash(cmd, repo))
+
+
+class BashGateRound2Tests(HarnessTestCase):
+    def _plain(self):
+        d = self.tmp / "plain"
+        d.mkdir(exist_ok=True)
+        return d
+
+    def test_glob_after_runner_option_value_asks(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["timeout -s KILL 5 g?t push origin main", "stdbuf -o L g?t push origin main"]:
+            with self.subTest(cmd=cmd):
+                self.assertAsk(self.bash(cmd, repo))

@@ -86,7 +86,6 @@ class _GlobWord(str):
 
 # Unquoted `*`, `?`, or a `[` closed by a later `]`; `[` alone is the test builtin.
 _GLOB = re.compile(r"[*?]|\[[^\]]*\]")
-_DURATION = re.compile(r"^[0-9.]+[smhd]?$")
 _ARRAY_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\[[^\]]*\]\+?=")
 
 
@@ -430,12 +429,10 @@ def _strip_wrappers(state: _State, words: List[str], env: Dict[str, str]) -> Lis
             return words
         elif name in _OPAQUE_WRAPPERS:
             state.flag(f"unanalysed command runner: {name}", False)
-            # The wrapped command word: the first word that is no option or number.
+            # Which word is the wrapped command is not modelled: any glob may be it.
             for w in rest:
                 if isinstance(w, _GlobWord):
-                    _flag_glob(state, w)
-                if not (w.startswith("-") or _DURATION.match(w)):
-                    break
+                    state.flag(f"glob after {name}: {w}", True)
             return words
         else:
             return words

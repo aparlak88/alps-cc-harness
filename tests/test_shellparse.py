@@ -452,8 +452,19 @@ class ShellParseCommandGlobTest(HarnessTestCase):
 
     def test_test_bracket_and_glob_arguments_are_not_command_globs(self):
         for cmd in ("[ -f x ]", "[[ -f x ]]", "ls *.py", "git add 'src/*'", "rm -f a?b",
-                    "arr[0]=x", "nice -n 5 ls *.txt"):
+                    "arr[0]=x"):
             with self.subTest(cmd=cmd):
                 self.assertNotIn("glob", shellparse.parse(cmd, self.tmp).opaque_reason)
-                if not cmd.startswith("nice"):
-                    self.assertFalse(shellparse.parse(cmd, self.tmp).always_ask, cmd)
+                self.assertFalse(shellparse.parse(cmd, self.tmp).always_ask, cmd)
+
+
+class ShellParseRound2Test(HarnessTestCase):
+    def parse(self, cmd):
+        return shellparse.parse(cmd, self.tmp)
+
+    def test_any_glob_after_opaque_runner_always_asks(self):
+        for cmd in ("timeout -s KILL 5 g?t push origin main", "stdbuf -o L g?t push origin main",
+                    "nice -n 5 ls *.txt", "timeout 5 ls *.txt"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.parse(cmd).always_ask, cmd)
+        self.assertFalse(self.parse("timeout 5 ls '*.txt'").always_ask)
