@@ -670,12 +670,33 @@ class BashGateRound2Tests(HarnessTestCase):
         git(repo, "branch", "feat/x")
         self.assertAsk(self.bash(f"eval 'git -C {repo} merge feat/x'", self._plain()))
         self.assertAsk(self.bash("echo commit | xargs git", self._plain()))
-        self.assertIsNone(self.bash("sudo apt-get install -y jq", self._plain()))
         self.assertIsNone(self.bash("echo $(date)", self._plain()))
 
     def test_always_ask_outside_repo_asks_whatever_the_text(self):
         repo = self.active_repo("main")
         self.assertAsk(self.bash(f"/usr/bin/[g]it -C {repo} push origin main", self._plain()))
         self.assertAsk(self.bash("g?t push origin main", self._plain()))
-        self.assertIsNone(self.bash("sudo apt-get install -y jq", self._plain()))
+        self.assertAsk(self.bash("sudo apt-get install -y jq", self._plain()))
         self.assertIsNone(self.bash("ls *.txt", self._plain()))
+
+    def test_privilege_wrapped_git_asks_outside_repo(self):
+        repo = self.active_repo("main")
+        git(repo, "branch", "feat/x")
+        for cmd in [f"sudo g?t -C {repo} push origin main",
+                    f"doas /usr/bin/[g]it -C {repo} push origin main",
+                    f"sudo -- [g]it -C {repo} merge feat/x",
+                    f"sudo env g?t -C {repo} merge feat/x",
+                    f"su -c 'g?t -C {repo} merge feat/x'",
+                    "sudo apt-get install -y jq"]:
+            with self.subTest(cmd=cmd):
+                self.assertAsk(self.bash(cmd, self._plain()))
+
+    def test_fetch_glob_refspec_checks_destination_only(self):
+        repo = self.active_repo("feat/a")
+        self.assertIsNone(self.bash("git fetch origin refs/heads/*:refs/remotes/origin/*", repo))
+        self.assertIsNone(self.bash("git pull --ff-only origin refs/heads/*:refs/remotes/origin/*",
+                                    repo))
+        self.assertDenied(self.bash("git fetch origin refs/heads/*:refs/heads/ma?n", repo),
+                          "protected")
+        self.assertDenied(self.bash("git pull origin refs/heads/*:refs/heads/ma?n", repo),
+                          "protected")

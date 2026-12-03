@@ -41,8 +41,6 @@ class ParseResult:
     opaque: bool
     opaque_reason: str
     always_ask: bool
-    # The reasons that set always_ask (a privilege escalation reports the command name).
-    always_ask_reasons: Tuple[str, ...] = ()
 
 
 # Newline is an operator character too, so it separates commands outside quotes.
@@ -69,7 +67,6 @@ _HEADER_KEYWORDS = frozenset({"for", "select", "function"})
 _SHELLS = frozenset({"bash", "sh", "zsh", "dash", "ksh"})
 _SHELL_OPTS_WITH_ARG = frozenset({"-o", "+o", "-O", "+O", "--rcfile", "--init-file"})
 _PRIVILEGE = frozenset({"sudo", "doas", "su"})
-PRIVILEGE_COMMANDS = _PRIVILEGE
 # Commands that run another command or a string with an unanalysed grammar;
 # the gate checks the text instead.
 _OPAQUE_WRAPPERS = frozenset({"timeout", "nice", "ionice", "stdbuf", "watch", "flock",
@@ -102,7 +99,6 @@ _ARRAY_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\[[^\]]*\]\+?=")
 class _State:
     def __init__(self) -> None:
         self.reasons: List[str] = []
-        self.ask_reasons: List[str] = []
         self.always_ask = False
         self.segments: List[Segment] = []
 
@@ -110,8 +106,6 @@ class _State:
         if reason not in self.reasons:
             self.reasons.append(reason)
         self.always_ask = self.always_ask or always_ask
-        if always_ask and reason not in self.ask_reasons:
-            self.ask_reasons.append(reason)
 
 
 def parse(command: str, cwd: Path) -> ParseResult:
@@ -122,7 +116,6 @@ def parse(command: str, cwd: Path) -> ParseResult:
         opaque=bool(state.reasons),
         opaque_reason="; ".join(state.reasons),
         always_ask=state.always_ask,
-        always_ask_reasons=tuple(state.ask_reasons),
     )
 
 

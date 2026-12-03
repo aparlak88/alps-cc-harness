@@ -92,9 +92,15 @@ def _glob_refs(sub: str, args) -> Optional[Decision]:
         if not shellparse.is_glob(w):
             continue
         value = w.split("=", 1)[1] if w.startswith("-") and "=" in w else w
-        sides = [x for x in value.lstrip("+^").split(":") if x]
-        hit = next((x for x in sides if _is_protected(x)), None)
-        if hit is not None:
+        src, sep, dst = value.lstrip("+^").partition(":")
+        if sub in ("fetch", "pull"):
+            # only the destination is written; an expansion keeps the `:` and the
+            # destination pattern, so a safe destination pattern stays safe
+            if sep and dst and _is_protected(dst):
+                return Decision.deny(f"git {sub} argument '{w}' is a glob that can fetch into "
+                                     "a protected branch; name the branch literally")
+            continue
+        if any(x and _is_protected(x) for x in (src, dst)):
             return Decision.deny(f"git {sub} argument '{w}' is a glob that can match a "
                                  "protected branch; name the branch literally")
         globs.append(w)
@@ -751,9 +757,6 @@ class _Targets:
             self._by_root[ctx.root] = enforcement.check(ctx)
         return self._by_root[ctx.root]
 
-    def of_dir(self, d: Path) -> Optional[enforcement.Status]:
-        return self._status(gitinfo.repo_context(d))
-
     def of_segment(self, seg: shellparse.Segment, sim: _Sim,
                    later: bool) -> Optional[enforcement.Status]:
         """Status of the repo a git/gh segment acts on; None when it acts on none.
@@ -798,34 +801,26 @@ def _evaluate_outside_repo(command: str, cwd: Path) -> Decision:
     """Session cwd in no repo: judge each git/gh segment by the repo it targets."""
     parsed = shellparse.parse(command, cwd)
     targets = _Targets()
-    touched = []  # an enforced repo the command runs in or acts on
 
     def judge(seg: shellparse.Segment, sim: _Sim, later: bool) -> Decision:
         # Redirects make the target unknowable, so they deny whatever -C or the cwd say.
         d = _git_env_override(seg) or _repo_redirect(seg)
         if d is not None:
             return d
-        here = targets.of_dir(seg.cwd)
-        if here is not None and here.state != "inactive":
-            touched.append(here)
         try:
             status = targets.of_segment(seg, sim, later)
         except _Unverifiable as exc:
             return _complex(f"git runs in {exc}, which an earlier command may create")
         if status is None or status.state == "inactive":
             return Decision.allow()
-        touched.append(status)
         if status.state == "off":
             return _off_deny(status)
         return _segment(seg, sim, later)
 
     decisions = _judge_all(parsed, judge)
     # Opaque git/gh text may target any repo, and always_ask syntax (a glob command
-    # word, ...) may hide git whatever the text says. A bare sudo/doas/su asks only
-    # near an enforced repo, so `sudo apt-get ...` stays allowed outside one.
-    hidden = [r for r in parsed.always_ask_reasons if r not in shellparse.PRIVILEGE_COMMANDS]
-    if ((parsed.opaque and _GIT_OR_GH.search(command)) or hidden
-            or (touched and parsed.always_ask)):
+    # word, sudo, ...) may hide git whatever the text says.
+    if parsed.always_ask or (parsed.opaque and _GIT_OR_GH.search(command)):
         decisions.append(_complex(parsed.opaque_reason))
     return hooks.merge(decisions)
 
