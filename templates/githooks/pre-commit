@@ -1,0 +1,7 @@
+#!/bin/sh
+# alps-cc-harness: block commits on protected branches
+branch=$(git symbolic-ref --short -q HEAD)
+case "$branch" in
+  main|master|trunk) echo "alps-cc-harness: commits on '$branch' are blocked; use a feature branch." >&2; exit 1 ;;
+esac
+exit 0

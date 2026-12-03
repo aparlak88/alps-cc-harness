@@ -198,6 +198,15 @@ def unsafe_local_config(ctx: RepoContext) -> tuple:
     return tuple(found)
 
 
+def local_config_get(ctx: RepoContext, key: str) -> Optional[str]:
+    """Value of key in the repo-local config file only; None when unset."""
+    r = _git(ctx.root, "config", "--local", "--get", key)
+    if r.returncode == 1:
+        return None
+    _check(r, "config --local --get")
+    return _one_line(r.stdout)
+
+
 def base_ref(ctx: RepoContext) -> Optional[str]:
     candidates = []
     r = _git(ctx.root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")

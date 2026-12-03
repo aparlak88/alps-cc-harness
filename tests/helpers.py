@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT / "lib") not in sys.path:
@@ -49,6 +50,11 @@ class HarnessTestCase(unittest.TestCase):
             "GIT_CONFIG_NOSYSTEM": "1",
         })
         self.env.pop("XDG_CONFIG_HOME", None)
+        # In-process code (config roots, Path.home) sees the same isolated environment.
+        patcher = mock.patch.dict(os.environ, self.env)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ.pop("XDG_CONFIG_HOME", None)
         self._repo_count = 0
 
     def make_repo(self, branch: str = "main", commit: bool = True) -> Path:
@@ -91,3 +97,37 @@ class HarnessTestCase(unittest.TestCase):
         r = self.run_harness("hook", event, stdin=payload)
         out = r.stdout.strip()
         return json.loads(out) if out else None
+
+    def write_settings(self, repo, data: dict, local: dict = None) -> None:
+        """Write .claude/settings.json (and settings.local.json when local is given)."""
+        d = Path(repo) / ".claude"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "settings.json").write_text(json.dumps(data), encoding="utf-8")
+        if local is not None:
+            (d / "settings.local.json").write_text(json.dumps(local), encoding="utf-8")
+
+    def install_full_enforcement(self, repo) -> None:
+        """Write everything harness init will write, without using init."""
+        from alps_harness import config, enforcement
+        repo = Path(repo)
+        self.write_settings(
+            repo,
+            {"sandbox": {"enabled": True, "allowUnsandboxedCommands": False},
+             "permissions": {"deny": list(enforcement.REQUIRED_DENY_RULES)},
+             "enabledPlugins": {p: True for p in enforcement.REQUIRED_PLUGINS}},
+            enforcement.required_local([config.state_root(), config.config_root()]),
+        )
+        hook = repo / ".githooks" / "pre-commit"
+        hook.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(enforcement.plugin_root() / "templates" / "githooks" / "pre-commit", hook)
+        hook.chmod(0o755)
+        subprocess.run(["git", "config", "core.hooksPath", ".githooks"], cwd=str(repo),
+                       check=True, env=self.env)
+
+    def active_repo(self, branch: str) -> Path:
+        """Repo with full enforcement installed, checked out on branch (main always exists)."""
+        repo = self.make_repo("main")
+        if branch != "main":
+            git(repo, "checkout", "-q", "-b", branch)
+        self.install_full_enforcement(repo)
+        return repo
