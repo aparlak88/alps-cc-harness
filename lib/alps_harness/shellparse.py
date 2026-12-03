@@ -80,6 +80,16 @@ class _Op(str):
     """An unquoted shell operator token (as opposed to a word)."""
 
 
+class _GlobWord(str):
+    """A word with an unquoted glob pattern (`*`, `?`, `[...]`): bash expands it."""
+
+
+# Unquoted `*`, `?`, or a `[` closed by a later `]`; `[` alone is the test builtin.
+_GLOB = re.compile(r"[*?]|\[[^\]]*\]")
+_DURATION = re.compile(r"^[0-9.]+[smhd]?$")
+_ARRAY_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\[[^\]]*\]\+?=")
+
+
 class _State:
     def __init__(self) -> None:
         self.reasons: List[str] = []
@@ -271,9 +281,10 @@ def _tokenize(text: str, state: _State) -> List[Tuple[str, bool]]:
             tokens.append((ops[0], spaced))
             tokens.extend((op, False) for op in ops[1:])
         else:
-            if _BRACE_EXPANSION.search(_QUOTED_SPANS.sub("\0", raw)):
+            bare = _QUOTED_SPANS.sub("\0", raw)
+            if _BRACE_EXPANSION.search(bare):
                 state.flag(f"brace expansion: {tok}", True)
-            tokens.append((tok, spaced))
+            tokens.append((_GlobWord(tok) if _GLOB.search(bare) else tok, spaced))
     return tokens
 
 
@@ -354,6 +365,8 @@ def _flush(state: _State, items: List[Tuple[str, bool]], cwd: Path,
     if not words:
         state.segments.append(Segment((), cwd, env))
         return cwd
+    if isinstance(words[0], _GlobWord) and not _ARRAY_ASSIGNMENT.match(words[0]):
+        _flag_glob(state, words[0])
     if "$" in words[0]:
         state.flag(f"variable in command position: {words[0]}", True)
         state.segments.append(Segment(tuple(words), cwd, env))
@@ -417,10 +430,20 @@ def _strip_wrappers(state: _State, words: List[str], env: Dict[str, str]) -> Lis
             return words
         elif name in _OPAQUE_WRAPPERS:
             state.flag(f"unanalysed command runner: {name}", False)
+            # The wrapped command word: the first word that is no option or number.
+            for w in rest:
+                if isinstance(w, _GlobWord):
+                    _flag_glob(state, w)
+                if not (w.startswith("-") or _DURATION.match(w)):
+                    break
             return words
         else:
             return words
     return words
+
+
+def _flag_glob(state: _State, word: str) -> None:
+    state.flag(f"glob in command name: {word}", True)
 
 
 def _strip_env(state: _State, args: List[str], env: Dict[str, str]) -> Optional[List[str]]:

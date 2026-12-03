@@ -424,3 +424,36 @@ class ShellParseCdArgsTest(HarnessTestCase):
         # bash stays in tmp after the failed cd, so `cd sub` lands in tmp/sub
         self.assertEqual(r.segments[-1].cwd, (self.tmp / "sub").resolve())
         self.assertFalse(shellparse.parse("cd sub ; git status", self.tmp).always_ask)
+
+
+class ShellParseCommandGlobTest(HarnessTestCase):
+    def test_glob_in_command_word_always_asks(self):
+        for cmd in ("g?t commit -m x", "/usr/bin/[g]it push origin main", "g* push",
+                    "gi[t] push origin main", "FOO=1 g?t push"):
+            with self.subTest(cmd=cmd):
+                r = shellparse.parse(cmd, self.tmp)
+                self.assertTrue(r.always_ask, cmd)
+                self.assertIn("glob", r.opaque_reason)
+
+    def test_glob_after_wrapper_always_asks(self):
+        for cmd in ("env g?t push", "env FOO=1 g?t push", "sudo g?t push", "nohup g*t push",
+                    "time g?t push", "time -p g?t push", "command g?t push", "exec g?t push",
+                    "builtin g?t push", "nice -n 5 g?t push", "timeout 5 g?t push",
+                    "nohup env FOO=1 command [g]it push"):
+            with self.subTest(cmd=cmd):
+                r = shellparse.parse(cmd, self.tmp)
+                self.assertTrue(r.always_ask, cmd)
+
+    def test_quoted_or_escaped_glob_is_not_a_glob(self):
+        for cmd in ("'g?t' commit -m x", '"g*" push', "g\\?t push", "'[g]it' push"):
+            with self.subTest(cmd=cmd):
+                r = shellparse.parse(cmd, self.tmp)
+                self.assertFalse(r.always_ask, (cmd, r.opaque_reason))
+
+    def test_test_bracket_and_glob_arguments_are_not_command_globs(self):
+        for cmd in ("[ -f x ]", "[[ -f x ]]", "ls *.py", "git add 'src/*'", "rm -f a?b",
+                    "arr[0]=x", "nice -n 5 ls *.txt"):
+            with self.subTest(cmd=cmd):
+                self.assertNotIn("glob", shellparse.parse(cmd, self.tmp).opaque_reason)
+                if not cmd.startswith("nice"):
+                    self.assertFalse(shellparse.parse(cmd, self.tmp).always_ask, cmd)

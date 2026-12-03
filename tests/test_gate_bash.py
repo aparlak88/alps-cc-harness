@@ -528,3 +528,13 @@ class BashGateFixRound3Tests(HarnessTestCase):
                 self.assertDenied(self.bash(cmd, repo), "protected branch")
         self.assertIsNone(self.bash(f"cd {wt} && git push origin HEAD", repo))
         self.assertIsNone(self.bash(f"cd {wt} && git add . && git commit -m x", repo))
+
+
+class BashGateCommandGlobTests(HarnessTestCase):
+    def test_glob_in_command_word_asks(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["g?t commit -m x", "/usr/bin/[g]it push origin main", "g* push origin main",
+                    "gi[t] push origin main", "env g?t push origin main", "nohup [g]it push"]:
+            with self.subTest(cmd=cmd):
+                self.assertAsk(self.bash(cmd, repo))
+        self.assertIsNone(self.bash("ls *.py", repo))
