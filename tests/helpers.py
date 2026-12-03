@@ -131,3 +131,51 @@ class HarnessTestCase(unittest.TestCase):
             git(repo, "checkout", "-q", "-b", branch)
         self.install_full_enforcement(repo)
         return repo
+
+    # ---- gate-test helpers -------------------------------------------------
+    def edit(self, path, cwd, session: str = "s1"):
+        return self.hook("pre-tool-use", {
+            "session_id": session, "cwd": str(cwd), "hook_event_name": "PreToolUse",
+            "tool_name": "Write", "tool_input": {"file_path": str(path), "content": "x"}})
+
+    def assertDenied(self, out, substring: str) -> None:
+        self.assertIsNotNone(out, "expected a deny decision, got allow")
+        spec = out["hookSpecificOutput"]
+        self.assertEqual(spec["permissionDecision"], "deny", spec)
+        self.assertIn(substring, spec["permissionDecisionReason"])
+
+    def assertAsk(self, out) -> None:
+        self.assertIsNotNone(out, "expected an ask decision, got allow")
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+
+    def _store(self, repo):
+        from alps_harness import gitinfo, state
+        return state.StateStore(gitinfo.repo_context(Path(repo)))
+
+    def put_session_route(self, repo, session: str, route: str) -> None:
+        store = self._store(repo)
+        store.write(store.session_dir(session), "route.json", {
+            "route": route, "confidence": 0.9, "query": "q",
+            "recordedAt": "2026-01-01T00:00:00Z", "source": "jev", "pendingDowngrade": None})
+
+    def put_branch_route(self, repo, route: str) -> None:
+        store = self._store(repo)
+        store.write(store.branch_dir(), "route.json", {
+            "route": route, "confidence": 0.9, "query": "q",
+            "recordedAt": "2026-01-01T00:00:00Z", "source": "jev", "pendingDowngrade": None})
+
+    def branch_route(self, repo):
+        store = self._store(repo)
+        return store.read(store.branch_dir(), "route.json")
+
+    def put_branch_stamp(self, repo, name: str, data: dict) -> None:
+        store = self._store(repo)
+        store.write(store.branch_dir(), name, data)
+
+    def add_worktree(self, repo, branch: str, checkout=None) -> Path:
+        wt = Path(repo).parent / (Path(repo).name + "-wt-" + branch.replace("/", "_"))
+        if checkout is not None:
+            git(repo, "worktree", "add", "-q", str(wt), checkout)
+        else:
+            git(repo, "worktree", "add", "-q", "-b", branch, str(wt))
+        return Path(os.path.realpath(wt))

@@ -10,7 +10,7 @@ EVENTS = {"session-start", "user-prompt-submit", "pre-tool-use", "post-tool-use"
 
 # Modules whose import registers handlers; later tasks append here. They are
 # imported inside main()'s fail-closed boundary, never at import time.
-HANDLER_MODULES: tuple = ()
+HANDLER_MODULES: tuple = ("alps_harness.gates.edit",)
 
 _HANDLERS: list = []  # (event, compiled tool pattern or None, function)
 
