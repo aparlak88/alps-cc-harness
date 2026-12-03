@@ -1,8 +1,12 @@
 """Route records (route.json): session and branch scope, binding, ordering."""
+import json
+import math
+import re
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
-from . import config, gitinfo
+from . import config, gitinfo, hooks
 from .state import StateStore
 
 ROUTE_FILE = "route.json"
@@ -64,3 +68,165 @@ def bind_session_route(store: StateStore, ctx: gitinfo.RepoContext,
         store.write(sdir, ROUTE_FILE, dict(session, boundTo=ctx.branch))
         store.write(bdir, ROUTE_FILE, _stamped(bound))
         return bound
+
+
+# ---- jev classification recording (PostToolUse) --------------------------------
+
+PROMPT_FILE = "last_prompt.json"
+_CLASS_KEYS = ("class", "label", "prediction", "top_class")
+_CONF_KEYS = ("confidence", "score", "probability")
+_MAX_EXTRA_QUERY_CHARS = 64
+
+
+def normalize(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _is_number(v) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def _find_result(obj, depth: int = 0):
+    if depth > 6:
+        return None
+    if isinstance(obj, str):
+        try:
+            return _find_result(json.loads(obj), depth + 1)
+        except (ValueError, RecursionError):
+            return None
+    if isinstance(obj, list):
+        for item in obj:
+            found = _find_result(item, depth + 1)
+            if found is not None:
+                return found
+        return None
+    if not isinstance(obj, dict):
+        return None
+    cls = next((obj[k] for k in _CLASS_KEYS if isinstance(obj.get(k), str)), None)
+    conf = next((obj[k] for k in _CONF_KEYS if _is_number(obj.get(k))), None)
+    if cls is not None and conf is not None:
+        return cls, float(conf)
+    for key in ("structuredContent", "content", "result", "text"):
+        if key in obj:
+            found = _find_result(obj[key], depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
+def extract_jev_result(tool_response) -> Optional[tuple]:
+    """(class, confidence) from a jev_classify response (dict, JSON text or MCP content list)."""
+    return _find_result(tool_response)
+
+
+def _reports_error(tool_response) -> bool:
+    return isinstance(tool_response, dict) and (
+        tool_response.get("isError") is True or tool_response.get("is_error") is True)
+
+
+def _ignored(reason: str) -> str:
+    return f"jev_classify ignored: {reason}"
+
+
+def _validate_request(tool_input, last_prompt: Optional[dict]) -> Optional[str]:
+    """Reason to ignore the call, or None when it is acceptable."""
+    ti = tool_input if isinstance(tool_input, dict) else {}
+    classes = ti.get("classes")
+    act = ti.get("act_above")
+    if (not isinstance(classes, list) or not all(isinstance(c, str) for c in classes)
+            or len(set(classes)) != len(classes) or set(classes) != set(config.JEV_CLASSES)
+            or not _is_number(act)
+            or not math.isclose(act, config.JEV_ACT_ABOVE, abs_tol=1e-9)):
+        return _ignored("must use the full class list and act_above 0.8")
+    prompt = last_prompt.get("prompt") if last_prompt else None
+    if not isinstance(prompt, str):
+        return _ignored("no recorded user prompt in this session")
+    query = ti.get("query")
+    wanted = normalize(prompt)[:4000]
+    if (not isinstance(query, str) or wanted not in normalize(query)
+            or len(normalize(query)) > len(normalize(prompt)) + _MAX_EXTRA_QUERY_CHARS):
+        return _ignored("query must be the user's latest request verbatim "
+                        f"(at most {_MAX_EXTRA_QUERY_CHARS} extra characters)")
+    return None
+
+
+def _current_route(store: StateStore, ctx: gitinfo.RepoContext, sdir: Path,
+                   bdir: Path, feature: bool):
+    """(record, scope) of the effective route; caller holds both locks."""
+    if feature:
+        branch = store.read(bdir, ROUTE_FILE)
+        if branch is not None:
+            return branch, "branch"
+    session = store.read(sdir, ROUTE_FILE)
+    if session is not None and session.get("boundTo") is None:
+        return session, "session"
+    return None, None
+
+
+def is_feature_branch(ctx: gitinfo.RepoContext) -> bool:
+    return not gitinfo.is_detached(ctx) and ctx.branch not in config.PROTECTED_BRANCHES
+
+
+def apply_user_route(store: StateStore, ctx: gitinfo.RepoContext, session_id: str,
+                     new_route: str) -> None:
+    """Set the route as the user's decision (clears any pending downgrade)."""
+    sdir, bdir = store.session_dir(session_id), store.branch_dir()
+    record = {"route": new_route, "confidence": None, "query": None,
+              "source": "user", "pendingDowngrade": None}
+    with store.locked(sdir), store.locked(bdir):
+        if is_feature_branch(ctx):
+            store.write(sdir, ROUTE_FILE, _stamped(dict(record, boundTo=ctx.branch)))
+            store.write(bdir, ROUTE_FILE, _stamped(record))
+        else:
+            store.write(sdir, ROUTE_FILE, _stamped(record))
+
+
+@hooks.register("post-tool-use", re.escape(config.JEV_CLASSIFY_TOOL))
+def on_jev(payload: dict) -> Optional[str]:
+    ctx = gitinfo.repo_context(Path(payload.get("cwd") or "."))
+    if ctx is None:
+        return None
+    store = StateStore(ctx)
+    session_id = payload.get("session_id")
+    sdir = store.session_dir(session_id)
+    problem = _validate_request(payload.get("tool_input"),
+                                store.read(sdir, PROMPT_FILE))
+    if problem:
+        return problem
+    response = payload.get("tool_response")
+    if _reports_error(response):
+        return _ignored("jev reported an error")
+    result = extract_jev_result(response)
+    if result is None:
+        return _ignored("could not read class and confidence from the response")
+    cls, conf = result
+    if cls not in config.JEV_CLASSES:
+        return _ignored(f"unknown class {cls!r}")
+    if not 0.0 <= conf <= 1.0 or math.isnan(conf):
+        return _ignored(f"confidence {conf} outside [0, 1]")
+    if conf < config.JEV_ACT_ABOVE:
+        cls = "full_project"
+    record = {"route": cls, "confidence": conf, "query": payload["tool_input"]["query"],
+              "source": "jev", "pendingDowngrade": None}
+
+    bdir = store.branch_dir()
+    feature = is_feature_branch(ctx)
+    with store.locked(sdir), store.locked(bdir):
+        current, scope = _current_route(store, ctx, sdir, bdir, feature)
+        old = current.get("route") if current else None
+        if (old in config.ROUTE_ORDER and cls in config.ROUTE_ORDER and old != cls
+                and heavier(old, cls) == old):
+            held = dict(current, pendingDowngrade=cls)
+            if scope == "branch":
+                store.write(bdir, ROUTE_FILE, _stamped(held))
+            else:
+                store.write(sdir, ROUTE_FILE, _stamped(held))
+            return (f"Route stays {old}; downgrade to {cls} requires the user to "
+                    f"type /harness-route {cls}")
+        if feature:
+            # Session record first: a crash between the writes cannot leave it re-bindable.
+            store.write(sdir, ROUTE_FILE, _stamped(dict(record, boundTo=ctx.branch)))
+            store.write(bdir, ROUTE_FILE, _stamped(record))
+        else:
+            store.write(sdir, ROUTE_FILE, _stamped(record))
+    return f"Route recorded: {cls} (confidence {conf:.2f})"

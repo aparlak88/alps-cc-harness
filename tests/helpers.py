@@ -173,6 +173,20 @@ class HarnessTestCase(unittest.TestCase):
         store = self._store(repo)
         return store.read(store.branch_dir(), "route.json")
 
+    def prompt(self, repo, text, session="s1"):
+        return self.hook("user-prompt-submit",
+                         {"session_id": session, "cwd": str(repo), "prompt": text})
+
+    def jev(self, repo, query, cls, conf, classes=None, act=0.8, session="s1", response=None):
+        from alps_harness.config import JEV_CLASSES, JEV_CLASSIFY_TOOL
+        if response is None:
+            response = [{"type": "text", "text": json.dumps({"class": cls, "confidence": conf})}]
+        return self.hook("post-tool-use", {
+            "session_id": session, "cwd": str(repo), "tool_name": JEV_CLASSIFY_TOOL,
+            "tool_input": {"classes": classes or list(JEV_CLASSES), "query": query,
+                           "act_above": act},
+            "tool_response": response})
+
     def put_branch_stamp(self, repo, name: str, data: dict) -> None:
         store = self._store(repo)
         store.write(store.branch_dir(), name, data)
