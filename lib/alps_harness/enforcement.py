@@ -115,6 +115,15 @@ def _sha256(path: Path) -> Optional[str]:
         return None
 
 
+def excluded_command_exempts(entry: str) -> Optional[str]:
+    """First word of a sandbox.excludedCommands entry that exempts git/gh/a shell, else None."""
+    first = re.split(r"[\s:]+", entry.strip(), maxsplit=1)[0]
+    if (os.path.basename(first) in _EXCLUDED_FIRST_WORDS | _WRAPPER_WORDS
+            or "*" in first or "?" in first or re.match(r"^\w+=", first)):
+        return first
+    return None
+
+
 def check(ctx: gitinfo.RepoContext, platform: str = sys.platform,
           proc_version: Optional[str] = None, user_settings: Optional[Path] = None) -> Status:
     claude = ctx.root / ".claude"
@@ -190,10 +199,8 @@ def check(ctx: gitinfo.RepoContext, platform: str = sys.platform,
             problems.append(f"harness plugin is disabled in {name} settings")
     for name, data in (("user", user), ("project", project), ("local", local)):
         for entry in _list(_get(data, "sandbox", "excludedCommands")):
-            words = re.split(r"[\s:]+", entry.strip(), maxsplit=1)
-            first = words[0]
-            if (os.path.basename(first) in _EXCLUDED_FIRST_WORDS | _WRAPPER_WORDS
-                    or "*" in first or "?" in first or re.match(r"^\w+=", first)):
-                problems.append(f"sandbox.excludedCommands exempts {words[0]} in {name} settings")
+            exempted = excluded_command_exempts(entry)
+            if exempted:
+                problems.append(f"sandbox.excludedCommands exempts {exempted} in {name} settings")
 
     return Status("off" if problems else "on", tuple(problems))

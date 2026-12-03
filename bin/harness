@@ -47,6 +47,12 @@ def _init(args) -> int:
     return init.main(Path(args.repo) if args.repo else Path.cwd())
 
 
+def _doctor(args) -> int:
+    from pathlib import Path
+    from alps_harness import doctor
+    return doctor.main(Path.cwd(), args.json)
+
+
 def _status(args) -> int:
     from pathlib import Path
     from alps_harness import gitinfo, session
@@ -76,12 +82,13 @@ def build_parser() -> argparse.ArgumentParser:
     h.add_argument("event")
     i = sub.add_parser("init", help="enable the harness in the current project")
     i.add_argument("--repo", help="repository path (default: current directory)")
-    s = sub.add_parser("doctor")
+    s = sub.add_parser("doctor", help="diagnose tools, enforcement and settings")
     s.add_argument("--json", action="store_true")
     st = sub.add_parser("status", help="show enforcement, branch and route (read-only)")
     st.add_argument("--json", action="store_true")
     for sp in sub.choices.values():
         sp.set_defaults(func=_not_implemented)
+    s.set_defaults(func=_doctor)
     st.set_defaults(func=_status)
     i.set_defaults(func=_init)
     h.set_defaults(func=_hook)

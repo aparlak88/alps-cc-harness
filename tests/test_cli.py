@@ -26,13 +26,6 @@ class CliTests(HarnessTestCase):
         self.assertRegex(body, r"npx -y jev-mcp@\d+\.\d+\.\d+")  # version pinned
         self.assertIn(".config/typesafe/key", body)
 
-    def test_unimplemented_subcommands_exit_2(self):
-        for args in (("doctor",), ("doctor", "--json")):
-            with self.subTest(args=args):
-                r = self.run_harness(*args)
-                self.assertEqual(r.returncode, 2)
-                self.assertIn("not implemented", r.stderr)
-
 
 if __name__ == "__main__":
     unittest.main()
