@@ -220,5 +220,43 @@ class BinGuardTests(HarnessTestCase):
         self.assertIn("SyntaxError", err)
 
 
+class BinWithoutLibTests(HarnessTestCase):
+    """bin/harness copied next to no lib/: hooks still fail closed, CLI exits 1."""
+
+    def _run(self, *args, stdin=""):
+        import shutil
+        import subprocess
+        import sys
+        from tests.helpers import HARNESS
+        bindir = self.tmp / "plugin" / "bin"
+        bindir.mkdir(parents=True, exist_ok=True)
+        shutil.copy(HARNESS, bindir / "harness")
+        env = {k: v for k, v in self.env.items() if k != "PYTHONPATH"}
+        return subprocess.run([sys.executable, "-I", str(bindir / "harness"), *args],
+                              input=stdin, cwd=str(self.tmp), env=env,
+                              capture_output=True, text=True)
+
+    def test_pretool_hook_denies(self):
+        r = self._run("hook", "pre-tool-use", stdin='{"tool_name": "Bash"}')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        o = json.loads(r.stdout)["hookSpecificOutput"]
+        self.assertEqual(o["permissionDecision"], "deny")
+        self.assertIn("internal error", o["permissionDecisionReason"])
+
+    def test_other_hook_is_one_stderr_line(self):
+        r = self._run("hook", "session-start", stdin="{}")
+        self.assertEqual((r.returncode, r.stdout), (0, ""))
+        self.assertEqual(len(r.stderr.strip().splitlines()), 1, r.stderr)
+        self.assertIn("alps-cc-harness", r.stderr)
+
+    def test_cli_subcommand_exits_1_with_message(self):
+        for args in (("doctor",), ("status",), ("--version",)):
+            with self.subTest(args=args):
+                r = self._run(*args)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertIn("alps-cc-harness", r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

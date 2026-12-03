@@ -7,7 +7,26 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 
-from alps_harness import __version__  # noqa: E402
+# alps_harness is imported lazily: a hook must reach _guarded_hook (and fail
+# closed) even when lib/ cannot be imported.
+
+
+def _lib_error(exc: BaseException) -> str:
+    return f"alps-cc-harness: cannot load lib: {type(exc).__name__}: {exc}\n"
+
+
+class _VersionAction(argparse.Action):
+    def __init__(self, option_strings, dest=argparse.SUPPRESS, default=argparse.SUPPRESS,
+                 help="show program's version number and exit"):
+        super().__init__(option_strings, dest=dest, default=default, nargs=0, help=help)
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        try:
+            from alps_harness import __version__
+        except Exception as exc:  # noqa: BLE001 - report and exit non-zero
+            parser.exit(1, _lib_error(exc))
+        sys.stdout.write(f"alps-cc-harness {__version__}\n")
+        parser.exit(0)
 
 
 def _not_implemented(_args) -> int:
@@ -76,7 +95,7 @@ def _status(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="harness")
-    p.add_argument("--version", action="version", version=f"alps-cc-harness {__version__}")
+    p.add_argument("--version", action=_VersionAction)
     sub = p.add_subparsers(dest="command", required=True)
     h = sub.add_parser("hook", help="handle a Claude Code hook event")
     h.add_argument("event")
@@ -97,6 +116,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    if args.func is not _hook:
+        try:
+            import alps_harness  # noqa: F401
+        except Exception as exc:  # noqa: BLE001 - CLI commands fail with a message
+            sys.stderr.write(_lib_error(exc))
+            return 1
     return args.func(args)
 
 
