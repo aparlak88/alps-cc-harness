@@ -30,6 +30,12 @@ def _ensure_private_dir(path: Path) -> None:
         os.chmod(d, 0o700)
 
 
+def _check_name(name: str) -> None:
+    if (not isinstance(name, str) or not name or "/" in name or "\\" in name
+            or name in (".", "..") or "\0" in name):
+        raise ValueError(f"invalid state file name: {name!r}")
+
+
 class StateStore:
     def __init__(self, ctx: gitinfo.RepoContext):
         self.ctx = ctx
@@ -46,6 +52,7 @@ class StateStore:
         return self._repo_dir() / "_sessions" / session_id
 
     def read(self, scope: Path, name: str) -> Optional[dict]:
+        _check_name(name)
         try:
             with open(Path(scope) / name, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
@@ -54,6 +61,7 @@ class StateStore:
         return data if isinstance(data, dict) else None
 
     def write(self, scope: Path, name: str, data: dict) -> None:
+        _check_name(name)
         scope = Path(scope)
         _ensure_private_dir(scope)
         fd, tmp = tempfile.mkstemp(dir=str(scope), prefix=f".{name}.", suffix=".tmp")

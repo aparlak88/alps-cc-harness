@@ -24,6 +24,16 @@ UNSAFE_CONFIG_PATTERNS: tuple = (
 
 _DIFF_LIKE = ("diff", "log", "show")
 _HARMLESS_VALUES = ("false", "0", "")
+# Only these keys may be ignored when set to a harmless value; every other
+# pattern (include.path, filter.*, ...) is unsafe whenever present.
+_HARMLESS_OK_PATTERNS: tuple = (
+    "core.fsmonitor", "core.pager", "core.sshcommand", "core.editor", "core.askpass",
+    "sequence.editor", "diff.external",
+)
+
+
+class GitError(Exception):
+    """git failed unexpectedly (not a plain "not a repo" / "absent" answer)."""
 
 
 @dataclass(frozen=True)
@@ -59,10 +69,17 @@ def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
         r.stderr.decode("utf-8", "replace"))
 
 
-def _git_raw(cwd: Path, *args: str) -> Optional[bytes]:
-    """Raw stdout for -z output, or None on failure."""
+def _check_raw(r: subprocess.CompletedProcess, what: str) -> None:
+    if r.returncode != 0:
+        raise GitError(f"git {what} failed (rc={r.returncode}): "
+                       f"{r.stderr.decode('utf-8', 'replace').strip()[:200]}")
+
+
+def _git_raw(cwd: Path, *args: str) -> bytes:
+    """Raw stdout for -z output; raises GitError on failure."""
     r = _run(cwd, *args)
-    return r.stdout if r.returncode == 0 else None
+    _check_raw(r, " ".join(args[:2]))
+    return r.stdout
 
 
 def repo_id(common_dir: Path) -> str:
@@ -73,6 +90,12 @@ def _nearest_existing_dir(path: Path) -> Optional[Path]:
     p = Path(path)
     if not p.is_absolute():
         p = Path.cwd() / p
+    # A path inside .git is resolved from the directory that holds .git.
+    parts = p.parts
+    for i, part in enumerate(parts):
+        if part.casefold() == ".git" and i > 0:
+            p = Path(*parts[:i])
+            break
     while True:
         if p.is_dir():
             return p
@@ -81,25 +104,53 @@ def _nearest_existing_dir(path: Path) -> Optional[Path]:
         p = p.parent
 
 
+def _check(r: subprocess.CompletedProcess, what: str) -> None:
+    if r.returncode != 0:
+        raise GitError(f"git {what} failed (rc={r.returncode}): {r.stderr.strip()[:200]}")
+
+
+def _one_line(out: str) -> str:
+    return out[:-1] if out.endswith("\n") else out
+
+
 def repo_context(path: Path) -> Optional[RepoContext]:
+    """Context for the repo containing path; None only if positively not a repo.
+
+    Raises GitError on any other git failure so callers can fail closed.
+    """
     start = _nearest_existing_dir(path)
     if start is None:
         return None
-    r = _git(start, "rev-parse", "--show-toplevel", "--git-common-dir")
-    if r.returncode != 0:
+    r = _git(start, "rev-parse", "--show-toplevel")
+    if r.returncode != 0 and "not a git repository" in r.stderr.lower():
+        # git says this for a corrupt .git too: an ancestor holding .git is not "no repo".
+        if any((d / ".git").exists() or (d / ".git").is_symlink()
+               for d in (start, *start.parents)):
+            raise GitError("git rejected a directory that contains .git: "
+                           + r.stderr.strip()[:200])
         return None
-    lines = r.stdout.splitlines()
-    if len(lines) < 2:
-        return None
-    root = Path(lines[0]).resolve()
-    common = Path(lines[1])
+    _check(r, "rev-parse --show-toplevel")
+    root = Path(_one_line(r.stdout)).resolve()
+    c = _git(start, "rev-parse", "--git-common-dir")
+    _check(c, "rev-parse --git-common-dir")
+    common = Path(_one_line(c.stdout))
     if not common.is_absolute():
         common = start / common
     common = common.resolve()
     b = _git(root, "symbolic-ref", "--short", "-q", "HEAD")
-    branch = b.stdout.strip() if b.returncode == 0 and b.stdout.strip() else None
+    if b.returncode == 0:
+        branch = _one_line(b.stdout) or None
+    elif b.returncode == 1:
+        branch = None
+    else:
+        _check(b, "symbolic-ref")
     h = _git(root, "rev-parse", "--verify", "-q", "HEAD")
-    head = h.stdout.strip() if h.returncode == 0 and h.stdout.strip() else None
+    if h.returncode == 0:
+        head = _one_line(h.stdout) or None
+    elif h.returncode == 1:
+        head = None
+    else:
+        _check(h, "rev-parse HEAD")
     return RepoContext(root=root, common_dir=common, branch=branch, head=head,
                        repo_id=repo_id(common))
 
@@ -118,11 +169,12 @@ def branch_slug(ctx: RepoContext) -> str:
 
 
 def _config_records(cwd: Path, *scope: str) -> list:
-    out = _git_raw(cwd, "config", *scope, "--list", "-z")
-    if out is None:
-        return []
+    r = _run(cwd, "config", *scope, "--list", "-z")
+    if r.returncode == 1:
+        return []  # git config exits 1 when the scope's file does not exist
+    _check_raw(r, "config --list")
     records = []
-    for rec in out.decode("utf-8", "replace").split("\0"):
+    for rec in r.stdout.decode("utf-8", "replace").split("\0"):
         if not rec:
             continue
         key, sep, value = rec.partition("\n")
@@ -137,7 +189,8 @@ def unsafe_local_config(ctx: RepoContext) -> tuple:
         records += _config_records(ctx.root, "--worktree")
     found = []
     for key, value in records:
-        if value.strip().lower() in _HARMLESS_VALUES:
+        if (value.strip().lower() in _HARMLESS_VALUES
+                and any(fnmatch.fnmatchcase(key, pat) for pat in _HARMLESS_OK_PATTERNS)):
             continue
         if any(fnmatch.fnmatchcase(key, pat) for pat in UNSAFE_CONFIG_PATTERNS):
             if key not in found:
@@ -146,18 +199,23 @@ def unsafe_local_config(ctx: RepoContext) -> tuple:
 
 
 def base_ref(ctx: RepoContext) -> Optional[str]:
-    r = _git(ctx.root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
     candidates = []
+    r = _git(ctx.root, "symbolic-ref", "--short", "-q", "refs/remotes/origin/HEAD")
     if r.returncode == 0 and r.stdout.strip():
         candidates.append(r.stdout.strip())
+    elif r.returncode != 1:
+        _check(r, "symbolic-ref origin/HEAD")
     candidates += ["main", "master", "trunk"]
     for cand in candidates:
-        if _git(ctx.root, "rev-parse", "--verify", "-q", cand + "^{commit}").returncode == 0:
+        v = _git(ctx.root, "rev-parse", "--verify", "-q", cand + "^{commit}")
+        if v.returncode == 0:
             return cand
+        if v.returncode != 1:
+            _check(v, "rev-parse " + cand)
     return None
 
 
-def _split_z(out: Optional[bytes]) -> set:
+def _split_z(out: bytes) -> set:
     if not out:
         return set()
     return {p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p}
@@ -167,6 +225,8 @@ def changed_files(ctx: RepoContext, base: Optional[str]) -> set:
     files: set = set()
     if base:
         mb = _git(ctx.root, "merge-base", base, "HEAD")
+        if mb.returncode not in (0, 1):
+            _check(mb, "merge-base")
         if mb.returncode == 0 and mb.stdout.strip():
             files |= _split_z(_git_raw(ctx.root, "diff", "-z", "--name-only",
                                        "--diff-filter=d", mb.stdout.strip() + "...HEAD"))

@@ -47,6 +47,15 @@ class StateTests(HarnessTestCase):
             st.session_dir("../etc")
         self.assertEqual(st.session_dir("abc_1-2").name, "abc_1-2")
 
+    def test_bad_file_names_rejected(self):
+        st = StateStore(gitinfo.repo_context(self.make_repo()))
+        for name in ("a/b.json", "..\\x", "..", ".", ""):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    st.write(st.branch_dir(), name, {})
+                with self.assertRaises(ValueError):
+                    st.read(st.branch_dir(), name)
+
 
 if __name__ == "__main__":
     unittest.main()

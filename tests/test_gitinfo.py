@@ -1,5 +1,7 @@
 import hashlib
+import os
 import unittest
+from unittest import mock
 
 from helpers import HarnessTestCase, git
 from alps_harness import gitinfo
@@ -84,6 +86,46 @@ class GitInfoTests(HarnessTestCase):
         git(repo, "config", "core.fsmonitor", f"touch {marker}")
         gitinfo.changed_files(gitinfo.repo_context(repo), None)
         self.assertFalse(marker.exists())
+
+    def test_path_inside_dot_git_resolves_to_repo(self):
+        repo = self.make_repo("main")
+        for rel in (".git/config", ".GIT/hooks/pre-commit"):
+            ctx = gitinfo.repo_context(repo / rel)
+            self.assertIsNotNone(ctx, rel)
+            self.assertEqual(ctx.root, repo.resolve())
+
+    def test_corrupt_head_raises_not_none(self):
+        repo = self.make_repo("main")
+        (repo / ".git" / "HEAD").write_text("garbage\n")
+        with self.assertRaises(gitinfo.GitError):
+            gitinfo.repo_context(repo)
+
+    def test_git_oserror_and_timeout_raise(self):
+        import subprocess
+        repo = self.make_repo("main")
+        for exc in (FileNotFoundError("git"), subprocess.TimeoutExpired("git", 10)):
+            with mock.patch.object(subprocess, "run", side_effect=exc):
+                with self.assertRaises(gitinfo.GitError):
+                    gitinfo.repo_context(repo)
+
+    def test_missing_git_binary_raises(self):
+        repo = self.make_repo("main")
+        with mock.patch.dict(os.environ, {"PATH": str(self.tmp / "empty")}):
+            with self.assertRaises(gitinfo.GitError):
+                gitinfo.repo_context(repo)
+
+    def test_include_path_bypass_reported(self):
+        repo = self.make_repo()
+        git(repo, "config", "include.path", "false")
+        git(repo, "config", "includeIf.gitdir:/x/.path", "0")
+        self.assertEqual(set(gitinfo.unsafe_local_config(gitinfo.repo_context(repo))),
+                         {"include.path", "includeif.gitdir:/x/.path"})
+
+    def test_filter_harmless_value_still_reported(self):
+        repo = self.make_repo()
+        git(repo, "config", "filter.x.clean", "false")
+        self.assertEqual(gitinfo.unsafe_local_config(gitinfo.repo_context(repo)),
+                         ("filter.x.clean",))
 
 
 if __name__ == "__main__":
