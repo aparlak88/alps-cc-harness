@@ -42,19 +42,25 @@ def read_effective(store: StateStore, ctx: gitinfo.RepoContext,
 
 def bind_session_route(store: StateStore, ctx: gitinfo.RepoContext,
                        session_id: str) -> Optional[dict]:
-    """Like read_effective, but binds an unbound session route to a feature branch."""
-    scope = store.branch_dir()
-    with store.locked(scope):
-        branch = store.read(scope, ROUTE_FILE)
+    """Like read_effective, but binds an unbound session route to a feature branch.
+
+    Lock order (fixed; route recording must use the same order): session
+    directory lock first, then branch directory lock. The session lock makes
+    bind-once hold across concurrent hooks of one session on different branches.
+    """
+    sdir = store.session_dir(session_id)
+    bdir = store.branch_dir()
+    with store.locked(sdir), store.locked(bdir):
+        branch = store.read(bdir, ROUTE_FILE)
         if branch is not None:
             return branch
         if gitinfo.is_detached(ctx) or ctx.branch in config.PROTECTED_BRANCHES:
             return None
-        sdir = store.session_dir(session_id)
         session = store.read(sdir, ROUTE_FILE)
         if session is None or session.get("boundTo") is not None:
             return None
         bound = {k: v for k, v in session.items() if k != "boundTo"}
-        store.write(scope, ROUTE_FILE, _stamped(bound))
+        # Session record first: a crash between the writes cannot leave it re-bindable.
         store.write(sdir, ROUTE_FILE, dict(session, boundTo=ctx.branch))
+        store.write(bdir, ROUTE_FILE, _stamped(bound))
         return bound

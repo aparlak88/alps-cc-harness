@@ -71,3 +71,41 @@ class RouteStoreTests(HarnessTestCase):
         self.assertTrue(self.branch_route(repo)["recordedAt"])
         route.save_session(store, "s9", {"route": "quick_fix", "recordedAt": "T"})
         self.assertEqual(store.read(store.session_dir("s9"), "route.json")["recordedAt"], "T")
+
+
+_BIND_SCRIPT = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from alps_harness import gitinfo, route, state
+ctx = gitinfo.repo_context(Path(sys.argv[2]))
+print("bound" if route.bind_session_route(state.StateStore(ctx), ctx, sys.argv[3]) else "none")
+"""
+
+
+class ConcurrentBindTests(HarnessTestCase):
+    def test_concurrent_binds_across_branches_bind_exactly_once(self):
+        import subprocess
+        import sys
+        from helpers import ROOT
+        repo = self.make_repo("main")
+        for i in range(6):
+            wa = self.add_worktree(repo, f"feat/a{i}")
+            wb = self.add_worktree(repo, f"feat/b{i}")
+            sid = f"sess{i}"
+            self.put_session_route(wa, sid, "quick_fix")
+            store = self._store_for(wa)
+            procs = []
+            with store.locked(store.session_dir(sid)):  # both hooks start blocked
+                for wt in (wa, wb):
+                    procs.append(subprocess.Popen(
+                        [sys.executable, "-c", _BIND_SCRIPT, str(ROOT / "lib"), str(wt), sid],
+                        stdout=subprocess.PIPE, text=True, env=dict(os.environ)))
+            outs = [p.communicate()[0].strip() for p in procs]
+            self.assertEqual(sorted(outs), ["bound", "none"], outs)
+            routed = [wt for wt in (wa, wb) if self.branch_route(wt) is not None]
+            self.assertEqual(len(routed), 1)
+
+    def _store_for(self, repo):
+        ctx = gitinfo.repo_context(repo)
+        return state.StateStore(ctx)

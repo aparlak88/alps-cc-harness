@@ -59,7 +59,8 @@ def _route_decision(t: paths.FileTarget, payload: dict) -> Decision:
     return Decision.allow()
 
 
-def _evaluate_target(t: paths.FileTarget, payload: dict) -> Decision:
+def _precheck(t: paths.FileTarget):
+    """Non-binding checks (steps 1-5). Returns a Decision, or None when a route is needed."""
     reason = paths.is_protected(t)
     if reason:
         return Decision.deny(f"protected path: {reason}")
@@ -82,7 +83,7 @@ def _evaluate_target(t: paths.FileTarget, payload: dict) -> Decision:
                              "create a feature branch or worktree first")
     if not production:
         return Decision.allow()
-    return _route_decision(t, payload)
+    return None
 
 
 @hooks.register("pre-tool-use", r"Edit|Write|MultiEdit|NotebookEdit")
@@ -94,6 +95,13 @@ def evaluate(payload: dict) -> Decision:
     file_path = tool_input.get(key)
     cwd = payload.get("cwd")
     cwd = Path(cwd) if isinstance(cwd, str) and cwd else Path(os.getcwd())
-    decisions = [_evaluate_target(t, payload)
-                 for t in paths.resolve_both(file_path, cwd)]
+    targets = paths.resolve_both(file_path, cwd)
+    pre = [_precheck(t) for t in targets]
+    decided = [d for d in pre if d is not None]
+    if any(d.kind == "deny" for d in decided):
+        return hooks.merge(decided)  # a denied edit must not consume the one-time bind
+    decisions = list(decided)
+    for t, d in zip(targets, pre):
+        if d is None:
+            decisions.append(_route_decision(t, payload))
     return hooks.merge(decisions)

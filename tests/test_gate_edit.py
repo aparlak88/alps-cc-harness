@@ -153,3 +153,15 @@ class EditGateTests(HarnessTestCase):
         self.put_branch_route(repo, "quick_fix")
         (repo / "link").symlink_to(repo / ".claude")
         self.assertDenied(self.edit(repo / "link/settings.json", repo), "protected path")
+
+
+class DeniedEditKeepsSessionUnboundTests(HarnessTestCase):
+    def test_denied_symlink_edit_does_not_burn_bind(self):
+        repo = self.active_repo("feat/a")
+        self.put_session_route(repo, "s1", "quick_fix")
+        (repo / "link").symlink_to(repo / ".claude")
+        self.assertDenied(self.edit(repo / "link/settings.json", repo), "protected path")
+        self.assertIsNone(self.branch_route(repo))
+        store = self._store(repo)
+        self.assertIsNone(store.read(store.session_dir("s1"), "route.json").get("boundTo"))
+        self.assertIsNone(self.edit(repo / "src/a.py", repo))
