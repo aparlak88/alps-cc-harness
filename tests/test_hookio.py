@@ -96,7 +96,8 @@ class DispatchTests(HarnessTestCase):
             return Decision.deny("no")
         self.assertEqual(self._run("pre-tool-use", {"tool_name": "Edit"})[1] != "", True)
         self.assertEqual(self._run("pre-tool-use", {"tool_name": "MultiEdit"})[1], "")
-        self.assertEqual(self._run("pre-tool-use", {})[1], "")
+        # missing tool_name is rejected before handlers run (see tests below)
+        self.assertIn("deny", self._run("pre-tool-use", {})[1])
 
     def test_first_deny_stops(self):
         calls = []
@@ -136,6 +137,81 @@ class DispatchTests(HarnessTestCase):
         code, out, err = self._run("post-tool-use", {})
         self.assertEqual((code, out), (0, ""))
         self.assertIn("alps-cc-harness: ValueError: bad", err)
+
+    def _assert_denied(self, payload, expect):
+        code, out, _ = self._run("pre-tool-use", payload)
+        self.assertEqual(code, 0)
+        o = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(o["permissionDecision"], "deny")
+        self.assertIn(expect, o["permissionDecisionReason"])
+
+    def test_handler_module_import_failure_denies(self):
+        old = hooks.HANDLER_MODULES
+        hooks.HANDLER_MODULES = ("nonexistent_mod_xyz",)
+        self.addCleanup(setattr, hooks, "HANDLER_MODULES", old)
+        self._assert_denied({"tool_name": "Edit"}, "internal error: ModuleNotFoundError")
+
+    def test_handler_systemexit_denies(self):
+        @hooks.register("pre-tool-use")
+        def bye(payload):
+            raise SystemExit(0)
+        self._assert_denied({"tool_name": "Edit"}, "internal error: SystemExit")
+
+    def test_invalid_handler_return_denies(self):
+        @hooks.register("pre-tool-use")
+        def bad(payload):
+            return None
+        self._assert_denied({"tool_name": "Edit"}, "internal error")
+
+    def test_invalid_decision_kind_denies(self):
+        @hooks.register("pre-tool-use")
+        def bad(payload):
+            return Decision("maybe")
+        self._assert_denied({"tool_name": "Edit"}, "internal error")
+
+    def test_missing_or_bad_tool_name_denies(self):
+        for payload in ({}, {"tool_name": ""}, {"tool_name": 5}):
+            with self.subTest(payload=payload):
+                self._assert_denied(payload, "internal error: HookInputError")
+
+
+class BinGuardTests(HarnessTestCase):
+    def _load_bin(self):
+        from importlib.machinery import SourceFileLoader
+        from importlib.util import module_from_spec, spec_from_loader
+        from tests.helpers import HARNESS
+        loader = SourceFileLoader("harness_bin", str(HARNESS))
+        mod = module_from_spec(spec_from_loader("harness_bin", loader))
+        loader.exec_module(mod)
+        return mod
+
+    def _guard(self, event, fn):
+        import io
+        import sys
+        old_out, old_err = sys.stdout, sys.stderr
+        sys.stdout, sys.stderr = io.StringIO(), io.StringIO()
+        try:
+            code = self._load_bin()._guarded_hook(event, fn)
+            return code, sys.stdout.getvalue(), sys.stderr.getvalue()
+        finally:
+            sys.stdout, sys.stderr = old_out, old_err
+
+    def test_pretool_failure_prints_deny(self):
+        def boom(event):
+            raise ImportError("x")
+        code, out, _ = self._guard("pre-tool-use", boom)
+        self.assertEqual(code, 0)
+        o = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(o["permissionDecision"], "deny")
+        self.assertEqual(o["permissionDecisionReason"],
+                         "alps-cc-harness: internal error: ImportError")
+
+    def test_other_event_failure_is_stderr_only(self):
+        def boom(event):
+            raise SyntaxError("x")
+        code, out, err = self._guard("session-start", boom)
+        self.assertEqual((code, out), (0, ""))
+        self.assertIn("SyntaxError", err)
 
 
 if __name__ == "__main__":

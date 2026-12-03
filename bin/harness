@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """alps-cc-harness CLI entry point."""
 import argparse
+import json
 import os
 import sys
 
@@ -14,9 +15,30 @@ def _not_implemented(_args) -> int:
     return 2
 
 
-def _hook(args) -> int:
+def _run_hooks_main(event: str) -> int:
     from alps_harness import hooks
-    return hooks.main(args.event)
+    return hooks.main(event)
+
+
+def _guarded_hook(event: str, run=_run_hooks_main) -> int:
+    """Run a hook; any failure (import errors included) fails closed for PreToolUse."""
+    try:
+        return run(event)
+    except BaseException as exc:  # noqa: BLE001 - last-resort fail-closed boundary
+        name = type(exc).__name__
+        if event == "pre-tool-use":
+            sys.stdout.write(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": f"alps-cc-harness: internal error: {name}",
+            }}) + "\n")
+        else:
+            sys.stderr.write(f"alps-cc-harness: {name}: {exc}\n")
+        return 0
+
+
+def _hook(args) -> int:
+    return _guarded_hook(args.event)
 
 
 def build_parser() -> argparse.ArgumentParser:

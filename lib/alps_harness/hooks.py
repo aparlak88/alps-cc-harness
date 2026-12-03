@@ -1,4 +1,5 @@
 """Hook event dispatcher: handler registry and fail-closed execution."""
+import importlib
 import re
 import sys
 
@@ -6,6 +7,10 @@ from . import hookio
 from .hookio import Decision
 
 EVENTS = {"session-start", "user-prompt-submit", "pre-tool-use", "post-tool-use"}
+
+# Modules whose import registers handlers; later tasks append here. They are
+# imported inside main()'s fail-closed boundary, never at import time.
+HANDLER_MODULES: tuple = ()
 
 _HANDLERS: list = []  # (event, compiled tool pattern or None, function)
 
@@ -45,9 +50,14 @@ def _matching(event: str, payload: dict) -> list:
 
 
 def _run_pretool(payload: dict) -> str:
+    tool = payload.get("tool_name")
+    if not isinstance(tool, str) or not tool:
+        raise hookio.HookInputError("missing or invalid tool_name")
     decisions = []
     for fn in _matching("pre-tool-use", payload):
         d = fn(payload)
+        if not isinstance(d, Decision) or d.kind not in ("allow", "deny", "ask"):
+            raise TypeError(f"invalid decision from {getattr(fn, '__name__', fn)}")
         decisions.append(d)
         if d.kind == "deny":
             break
@@ -68,19 +78,24 @@ def main(event: str) -> int:
     if event not in EVENTS:
         sys.stderr.write(f"alps-cc-harness: unknown hook event: {event}\n")
         return 2
+    pretool = event == "pre-tool-use"
     try:
+        for name in HANDLER_MODULES:
+            importlib.import_module(name)
         payload = hookio.read_input()
         if event == "pre-tool-use":
             out = _run_pretool(payload)
         else:
             out = _run_context(event, payload)
-    except Exception as exc:  # noqa: BLE001 - fail-closed boundary
-        if event == "pre-tool-use":
+    except BaseException as exc:  # noqa: BLE001 - fail-closed boundary
+        if pretool:
             out = hookio.emit_pretool(
                 Decision.deny(f"internal error: {type(exc).__name__}"))
-        else:
+        elif isinstance(exc, Exception):
             sys.stderr.write(f"alps-cc-harness: {type(exc).__name__}: {exc}\n")
             return 0
+        else:
+            raise
     if out:
         sys.stdout.write(out + "\n")
     return 0
