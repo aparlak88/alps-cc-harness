@@ -22,6 +22,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from .gitargs import git_subcommand
+
 
 @dataclass(frozen=True)
 class Segment:
@@ -82,6 +84,11 @@ class _Op(str):
 
 class _GlobWord(str):
     """A word with an unquoted glob pattern (`*`, `?`, `[...]`): bash expands it."""
+
+
+def is_glob(word: str) -> bool:
+    """True for a word in a parsed argv that bash may expand as a glob."""
+    return isinstance(word, _GlobWord)
 
 
 # Unquoted `*`, `?`, or a `[` closed by a later `]`; `[` alone is the test builtin.
@@ -393,6 +400,8 @@ def _flush(state: _State, items: List[Tuple[str, bool]], cwd: Path,
         else:
             _parse_into(state, inner, cwd, env, depth + 1)
             return cwd
+    elif name in ("git", "gh") and _glob_in_dispatch(argv):
+        state.flag(f"glob in {name} subcommand or directory", True)
     elif name in _ALWAYS_ASK_COMMANDS:
         state.flag(_ALWAYS_ASK_COMMANDS[name], True)
     elif name == "find" and _FIND_EXEC.intersection(argv[1:]):
@@ -405,6 +414,26 @@ def _flush(state: _State, items: List[Tuple[str, bool]], cwd: Path,
     if name == "cd":
         return _cd_target(state, argv[1:], cwd)
     return cwd
+
+
+def _glob_in_dispatch(argv: Tuple[str, ...]) -> bool:
+    """A glob in the words that pick what git/gh does or where (subcommand, git -C)."""
+    if argv[0] == "git":
+        sub, rest, _, _ = git_subcommand(argv)
+        globals_ = argv[1:len(argv) - len(rest) - (1 if sub is not None else 0)]
+        dirs = [v for o, v in zip(globals_, globals_[1:]) if o == "-C"]
+        return is_glob(sub or "") or any(is_glob(d) for d in dirs)
+    words: List[str] = []
+    args = list(argv[1:])
+    i = 0
+    while i < len(args) and len(words) < 2:
+        if args[i] in ("-R", "--repo"):
+            i += 2
+            continue
+        if not args[i].startswith("-"):
+            words.append(args[i])
+        i += 1
+    return any(is_glob(w) for w in words)
 
 
 def _strip_wrappers(state: _State, words: List[str], env: Dict[str, str]) -> List[str]:

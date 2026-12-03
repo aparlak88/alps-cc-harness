@@ -475,3 +475,18 @@ class ShellParseRound2Test(HarnessTestCase):
         self.assertEqual(argvs(r), [["git", "push", "origin", "main"]])
         self.assertTrue(self.parse("FOO=1 a[0]=x git push").always_ask)
         self.assertFalse(self.parse("a[0]=x").always_ask)
+
+    def test_glob_in_git_or_gh_subcommand_always_asks(self):
+        for cmd in ("git p?sh origin main", "git -C . [p]ush", "/usr/bin/git pu* origin",
+                    "gh p? merge 3", "gh pr m*rge 3", "git -C ../re?o merge feat/x"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.parse(cmd).always_ask, cmd)
+        for cmd in ("git add *.py", "git 'p?sh' origin", "git push origin ma?n",
+                    "gh pr view 3 --json 'a*'"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.parse(cmd).always_ask, cmd)
+
+    def test_is_glob_reports_unquoted_globs_only(self):
+        r = self.parse("git push origin ma?n 'fe?t' [m]ain")
+        self.assertEqual([shellparse.is_glob(w) for w in r.segments[0].argv],
+                         [False, False, False, True, False, True])

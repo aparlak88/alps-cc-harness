@@ -42,6 +42,10 @@ _FETCH_VALUES = frozenset({
 _MERGE_VALUES = frozenset({"--message", "--file", "--strategy", "--strategy-option", "--cleanup",
                            "--into-name"})
 _FEATURE_FIX = "create a feature branch or worktree first"
+_GLOB_CHARS = "*?["
+_REF_SUBCOMMANDS = frozenset({"push", "send-pack", "fetch", "pull", "checkout", "switch", "merge",
+                              "rebase", "reset", "branch", "worktree", "update-ref",
+                              "symbolic-ref"})
 _UNKNOWN_HEAD_MSG = ("command changes the checked-out branch; "
                      "confirm it does not touch a protected branch")
 
@@ -64,14 +68,39 @@ def _complex(reason: str) -> Decision:
 
 
 def _is_protected(name: str) -> bool:
+    full = name
     if name.startswith("refs/heads/"):
         name = name[len("refs/heads/"):]
     elif name.startswith("heads/"):
         name = name[len("heads/"):]
-    if "*" in name:
-        return any(fnmatch.fnmatchcase(b, name) or fnmatch.fnmatchcase(b, name.casefold())
-                   for b in config.PROTECTED_BRANCHES)
+    if any(c in name for c in _GLOB_CHARS):
+        # a pattern is protected when it can match a protected branch, bare or as a ref
+        patterns = {name, name.casefold(), full, full.casefold()}
+        return any(fnmatch.fnmatchcase(cand, p) for b in config.PROTECTED_BRANCHES
+                   for cand in (b, "refs/heads/" + b) for p in patterns)
     return name in config.PROTECTED_BRANCHES or name.casefold() in _PROTECTED_FOLDED
+
+
+def _glob_refs(sub: str, args) -> Optional[Decision]:
+    """Unquoted globs in ref arguments of a branch-sensitive subcommand (bash expands
+    them against files, which the agent can create): deny if one can match a
+    protected branch, ask otherwise. Pathspecs after `--` are left alone."""
+    globs = []
+    for w in args:
+        if w == "--":
+            break
+        if not shellparse.is_glob(w):
+            continue
+        value = w.split("=", 1)[1] if w.startswith("-") and "=" in w else w
+        sides = [x for x in value.lstrip("+^").split(":") if x]
+        hit = next((x for x in sides if _is_protected(x)), None)
+        if hit is not None:
+            return Decision.deny(f"git {sub} argument '{w}' is a glob that can match a "
+                                 "protected branch; name the branch literally")
+        globs.append(w)
+    if globs:
+        return _complex(f"glob in git {sub} ref argument: {globs[0]}")
+    return None
 
 
 def _unreadable_ref(name: str) -> bool:
@@ -624,6 +653,10 @@ def _git(seg: shellparse.Segment, sim: _Sim, later: bool) -> Optional[Decision]:
         return None
     if "$" in sub or (cdir is not None and "$" in str(cdir)):
         return _complex("shell variable in git command")
+    if sub in _REF_SUBCOMMANDS or (sub == "tag" and scan(rest).has("-f", "--force")):
+        d = _glob_refs(sub, rest)
+        if d is not None:
+            return d
     handler = _SUBCOMMANDS.get(sub)
     if handler is None:
         return None

@@ -646,3 +646,21 @@ class BashGateRound2Tests(HarnessTestCase):
                           "protected branch")
         self.assertDenied(self.bash(f"a[0]=x git -C {repo} merge feat/x", self._plain()),
                           "protected branch")
+
+    def test_glob_in_git_arguments(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["git push origin ma?n", "git push origin [m]ain",
+                    "git send-pack origin HEAD:ma?n", "git push origin HEAD:refs/heads/ma*",
+                    "git push origin feat/a:refs/*/main", "git fetch origin feat/a:ma?n",
+                    "git branch -f [m]aster HEAD", "git checkout -B ma?n",
+                    "git tag -f ma?n", "git push origin HEAD:M?in"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "protected")
+        for cmd in ["git p?sh origin main", "git push origin fe?t/b", "git checkout fe?t/b",
+                    "git merge feat/*"]:
+            with self.subTest(cmd=cmd):
+                self.assertAsk(self.bash(cmd, repo))
+        for cmd in ["git add *.py", "git rm src/*.py", "git diff *.py", "git checkout -- *.py",
+                    "git push origin 'feat/a'", "git tag v1.?"]:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd, repo))
