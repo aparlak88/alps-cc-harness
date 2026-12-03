@@ -1,36 +1,60 @@
 """PreToolUse gate for Bash: protected-branch git mutations, hook bypass, unsafe git config.
 
 Works on shellparse segments, so it catches carelessness rather than forming a
-security boundary. Git option parsing is approximate: an unknown option is
-taken as a flag, and a long option abbreviation of four or more characters
-counts as every option it is a prefix of (git rejects ambiguous ones anyway).
+security boundary. Segments run in order: a segment that changes the
+checked-out branch (checkout, switch, symbolic-ref, worktree add, ...) changes
+the branch later segments in that worktree are judged against. When the new
+branch cannot be read literally, later branch-dependent segments ask.
 """
 import fnmatch
 import os
 import re
 import shlex
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, Optional
 
 from .. import config, enforcement, gitinfo, hooks, shellparse
+from ..gitargs import git_subcommand, scan
 from ..hookio import Decision, HookInputError
 
 _GIT_OR_GH = re.compile(r"\b(git|gh)\b")
 _PROTECTED_FOLDED = frozenset(b.casefold() for b in config.PROTECTED_BRANCHES)
 _GIT_ENV = re.compile(r"^GIT_(CONFIG\w*|DIR|WORK_TREE|EXEC_PATH|SSH\w*|HOOKS\w*)$")
 _EXPORTERS = frozenset({"export", "declare", "typeset", "readonly", "local"})
-_GIT_GLOBAL_WITH_VALUE = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace",
-                                    "--config-env", "--super-prefix"})
 _REPO_REDIRECTS = ("--git-dir", "--work-tree", "--exec-path=")
 _DIAGNOSTICS = frozenset({"doctor", "status"})
 _UNSAFE_EXTRA = ("extensions.worktreeconfig",)
+# Keys that change where a push goes or which program talks to the remote.
+_REDIRECT_KEYS = ("remote.*.push", "remote.*.mirror", "push.default", "remote.*.uploadpack",
+                  "remote.*.receivepack", "core.alternaterefscommand", "core.worktree")
 _CONFIG_READ_MODES = frozenset({"--get", "--get-all", "--get-regexp", "--get-urlmatch",
                                 "--get-color", "--get-colorbool", "--list", "-l",
                                 "--unset", "--unset-all", "--remove-section"})
+_CONFIG_UNSET_MODES = frozenset({"--unset", "--unset-all"})
 _CONFIG_READ_SUBCOMMANDS = frozenset({"get", "list", "unset", "remove-section"})
 _MERGE_FAMILY = frozenset({"merge", "rebase", "cherry-pick", "am", "revert"})
 _SEQUENCE_EXITS = frozenset({"--abort", "--quit", "--show-current-patch"})
+_FETCH_VALUES = frozenset({
+    "--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--jobs", "--refmap",
+    "--server-option", "--negotiation-tip", "--upload-pack", "--filter",
+    "--recurse-submodules-default", "--submodule-prefix"})
+_MERGE_VALUES = frozenset({"--message", "--file", "--strategy", "--strategy-option", "--cleanup",
+                           "--into-name"})
+_FEATURE_FIX = "create a feature branch or worktree first"
+_UNKNOWN_HEAD_MSG = ("command changes the checked-out branch; "
+                     "confirm it does not touch a protected branch")
+
+
+class _UnknownType:
+    def __repr__(self) -> str:
+        return "UNKNOWN"
+
+
+UNKNOWN = _UnknownType()  # simulated HEAD that cannot be read literally
+
+
+class _Unverifiable(Exception):
+    """An earlier segment may have created the directory this segment runs in."""
 
 
 def _complex(reason: str) -> Decision:
@@ -49,129 +73,89 @@ def _is_protected(name: str) -> bool:
     return name in config.PROTECTED_BRANCHES or name.casefold() in _PROTECTED_FOLDED
 
 
-# ---- option scanning --------------------------------------------------------
-
-@dataclass
-class _Args:
-    opts: List[Tuple[str, Optional[str]]] = field(default_factory=list)
-    pos: List[str] = field(default_factory=list)       # positionals before `--`
-    after_dd: List[str] = field(default_factory=list)  # everything after `--`
-    dd: bool = False
-
-    def has(self, *names: str) -> bool:
-        return any(_matches(o, n) for o, _ in self.opts for n in names)
-
-    def values(self, *names: str) -> List[Optional[str]]:
-        return [v for o, v in self.opts if any(_matches(o, n) for n in names)]
-
-    @property
-    def positionals(self) -> List[str]:
-        return self.pos + self.after_dd
+def _unreadable_ref(name: str) -> bool:
+    """A ref expression whose branch cannot be read literally."""
+    return "$" in name or name == "-" or "@{" in name or name.startswith("-")
 
 
-def _matches(opt: str, name: str) -> bool:
-    if not name.startswith("--"):
-        return opt == name
-    return opt == name or (len(opt) >= 4 and opt.startswith("--") and name.startswith(opt))
+# ---- simulated repository state ------------------------------------------------
 
+class _Sim:
+    """HEADs as earlier segments of the same command leave them."""
 
-def _scan(args: List[str], short_val: str = "", long_val: frozenset = frozenset(),
-          short_opt: str = "") -> _Args:
-    """Split git subcommand args into options (with values) and positionals.
+    def __init__(self) -> None:
+        self.heads: Dict[Path, object] = {}    # worktree root -> branch | None | UNKNOWN
+        self.created: Dict[Path, object] = {}  # worktree path added by an earlier segment
 
-    short_val/long_val take a value (attached or the next word); short_opt
-    letters take an optional attached value only.
-    """
-    out = _Args()
-    i = 0
-    while i < len(args):
-        a = args[i]
-        i += 1
-        if a == "--":
-            out.dd = True
-            out.after_dd = list(args[i:])
-            break
-        if a.startswith("--"):
-            name, eq, value = a.partition("=")
-            if eq:
-                out.opts.append((name, value))
-            elif name in long_val:
-                out.opts.append((name, args[i] if i < len(args) else None))
-                i += 1
-            else:
-                out.opts.append((name, None))
-        elif a.startswith("-") and len(a) > 1:
-            for j, ch in enumerate(a[1:], start=2):
-                if ch in short_val:
-                    if a[j:]:
-                        out.opts.append(("-" + ch, a[j:]))
-                    else:
-                        out.opts.append(("-" + ch, args[i] if i < len(args) else None))
-                        i += 1
-                    break
-                if ch in short_opt:
-                    out.opts.append(("-" + ch, a[j:] or None))
-                    break
-                out.opts.append(("-" + ch, None))
-        else:
-            out.pos.append(a)
-    return out
-
-
-def _git_subcommand(argv) -> Tuple[Optional[str], List[str], Optional[Path], List[str]]:
-    """(subcommand, its args, accumulated `-C` directory, `-c`/`--config-env` values)."""
-    cdir: Optional[Path] = None
-    cvals: List[str] = []
-    i = 1
-    while i < len(argv):
-        a = argv[i]
-        if a in _GIT_GLOBAL_WITH_VALUE:
-            if i + 1 >= len(argv):
-                return None, [], cdir, cvals
-            value = argv[i + 1]
-            if a == "-C":
-                cdir = (cdir if cdir is not None else Path()) / value
-            elif a in ("-c", "--config-env"):
-                cvals.append(value)
-            i += 2
-            continue
-        if a.startswith("--config-env="):
-            cvals.append(a.split("=", 1)[1])
-        elif not a.startswith("-"):
-            return a, list(argv[i + 1:]), cdir, cvals
-        i += 1
-    return None, [], cdir, cvals
-
-
-# ---- repository of a segment -------------------------------------------------
 
 class _Repo:
-    """The repo a git segment acts on, resolved lazily (GitError propagates)."""
+    """The worktree a git segment acts on, resolved lazily (GitError propagates)."""
 
-    def __init__(self, cwd: Path, cdir: Optional[Path]):
+    def __init__(self, cwd: Path, cdir: Optional[Path], sim: _Sim, later: bool):
         d = Path(cwd)
         if cdir is not None:
             d = d / os.path.expanduser(str(cdir))
-        self.dir = d
+        self.dir = Path(os.path.realpath(d))
+        self.sim = sim
+        self.later = later
         self._ctx = None
         self._loaded = False
+
+    def created_key(self) -> Optional[Path]:
+        for p in self.sim.created:
+            if self.dir == p or p in self.dir.parents:
+                return p
+        return None
 
     @property
     def ctx(self) -> Optional[gitinfo.RepoContext]:
         if not self._loaded:
+            if self.later and not self.dir.exists():
+                raise _Unverifiable(str(self.dir))
             self._ctx = gitinfo.repo_context(self.dir)
             self._loaded = True
         return self._ctx
 
+    def head(self):
+        """Simulated HEAD: branch name, None (detached), UNKNOWN, or None when not a repo."""
+        key = self.created_key()
+        if key is not None:
+            return self.sim.created[key]
+        ctx = self.ctx
+        if ctx is None:
+            return None
+        return self.sim.heads.get(ctx.root, ctx.branch)
+
+    def in_repo(self) -> bool:
+        return self.created_key() is not None or self.ctx is not None
+
+    def set_head(self, value) -> None:
+        key = self.created_key()
+        if key is not None:
+            self.sim.created[key] = value
+            return
+        ctx = self.ctx
+        if ctx is not None:
+            self.sim.heads[ctx.root] = value
+
+    def literal_branch(self, name: str):
+        """Branch a checkout of `name` lands on, or UNKNOWN (tag, commit, path, remote DWIM)."""
+        if _unreadable_ref(name):
+            return UNKNOWN
+        if _is_protected(name):
+            return name  # a protected name is a branch (or becomes one by remote DWIM)
+        if self.created_key() is not None or self.ctx is None:
+            return UNKNOWN
+        return name if gitinfo.local_branch_exists(self.ctx, name) else UNKNOWN
+
 
 def _on_protected(repo: _Repo, what: str, fix: str) -> Optional[Decision]:
-    ctx = repo.ctx
-    if ctx is not None and ctx.branch is not None and _is_protected(ctx.branch):
-        return Decision.deny(f"{what} on protected branch '{ctx.branch}' is not allowed; {fix}")
+    head = repo.head()
+    if head is UNKNOWN:
+        return Decision.ask(_UNKNOWN_HEAD_MSG)
+    if isinstance(head, str) and _is_protected(head):
+        return Decision.deny(f"{what} on protected branch '{head}' is not allowed; {fix}")
     return None
-
-
-_FEATURE_FIX = "create a feature branch or worktree first"
 
 
 # ---- git subcommands -----------------------------------------------------------
@@ -181,14 +165,13 @@ def _no_verify(sub: str) -> Decision:
 
 
 def _commit(args, repo):
-    a = _scan(args, "mFcCt", frozenset({
+    a = scan(args, "mFcCt", frozenset({
         "--message", "--file", "--reuse-message", "--reedit-message", "--fixup", "--squash",
         "--author", "--date", "--template", "--cleanup", "--trailer", "--pathspec-from-file"}),
         short_opt="uS")
     if a.has("--no-verify", "-n"):
         return _no_verify("commit")
-    ctx = repo.ctx
-    if ctx is not None and gitinfo.is_detached(ctx):
+    if repo.in_repo() and repo.head() is None:
         return Decision.deny("git commit on a detached HEAD is not allowed; "
                              "switch to a feature branch first")
     return _on_protected(repo, "git commit", _FEATURE_FIX)
@@ -196,62 +179,179 @@ def _commit(args, repo):
 
 def _merge_family(sub):
     def check(args, repo):
-        a = _scan(args, "msX" if sub == "merge" else "", frozenset({
-            "--message", "--file", "--strategy", "--strategy-option", "--cleanup",
-            "--into-name"}), short_opt="S")
+        a = scan(args, "msX" if sub == "merge" else "", _MERGE_VALUES, short_opt="S")
         if sub == "merge" and a.has("--no-verify"):
             return _no_verify("merge")
-        if _SEQUENCE_EXITS.intersection(o for o, _ in a.opts):
+        if _SEQUENCE_EXITS & a.names():
             return None
         return _on_protected(repo, f"git {sub}", "do it on a feature branch and merge through a PR")
     return check
 
 
+def _rebase(args, repo):
+    a = scan(args, "sXx", _MERGE_VALUES | {"--onto", "--exec"})
+    if _SEQUENCE_EXITS & a.names():
+        return None
+    pos = a.positionals
+    target = (pos[0] if pos else None) if a.has("--root") else (pos[1] if len(pos) >= 2 else None)
+    if target is None:
+        return _on_protected(repo, "git rebase", "do it on a feature branch and merge through a PR")
+    if "$" in target:
+        return _complex("shell variable in rebase branch")
+    if _is_protected(target):
+        return Decision.deny(f"git rebase on protected branch '{target}' is not allowed; "
+                             "rebase a feature branch instead")
+    repo.set_head(repo.literal_branch(target))  # rebase checks the branch out first
+    return None
+
+
+def _pull(args, repo):
+    a = scan(args, "sXjo", _MERGE_VALUES | _FETCH_VALUES)
+    if a.has("--no-verify"):
+        return _no_verify("pull")
+    d = _refspec_targets(a.positionals[1:], "fetch")
+    if d is not None:
+        return d
+    if "--ff-only" in a.names():
+        return None
+    return _on_protected(repo, "git pull", "use git pull --ff-only, or merge on a feature branch")
+
+
 def _reset(args, repo):
-    a = _scan(args, "", frozenset({"--pathspec-from-file"}))
+    a = scan(args, "", frozenset({"--pathspec-from-file"}))
     if a.dd and a.after_dd:
         return None  # path-only reset leaves the branch where it is
     return _on_protected(repo, "git reset", _FEATURE_FIX)
 
 
-def _force_create(letter: str):
-    def check(args, repo):
-        a = _scan(args, letter.lower() + letter, frozenset({
-            "--create", "--force-create", "--orphan", "--pathspec-from-file"}))
-        for value in a.values("-" + letter, "--force-create"):
-            if value is None:
-                continue
-            if "$" in value:
-                return _complex("shell variable in branch name")
-            if _is_protected(value):
-                return Decision.deny(f"force-creating protected branch '{value}' would reset it; "
-                                     "use a feature branch name")
+def _force_created(a, letter: str) -> Optional[Decision]:
+    for value in a.values("-" + letter, "--force-create"):
+        if value is None:
+            continue
+        if "$" in value:
+            return _complex("shell variable in branch name")
+        if _is_protected(value):
+            return Decision.deny(f"force-creating protected branch '{value}' would reset it; "
+                                 "use a feature branch name")
+    return None
+
+
+def _new_branch(a, *names: str):
+    """Branch named by a create option, UNKNOWN if not literal, None when absent."""
+    values = [v for v in a.values(*names) if v is not None]
+    if not values:
         return None
-    return check
+    return UNKNOWN if "$" in values[-1] else values[-1]
 
 
-def _fetch(args, repo):
-    a = _scan(args, "jo", frozenset({
-        "--depth", "--deepen", "--shallow-since", "--shallow-exclude", "--jobs", "--refmap",
-        "--server-option", "--negotiation-tip", "--upload-pack", "--filter",
-        "--recurse-submodules-default", "--submodule-prefix"}))
-    if a.has("--multiple", "--all"):
-        return None  # every positional names a remote
-    for spec in a.positionals[1:]:
+_CREATE_VALUES = frozenset({"--create", "--force-create", "--orphan", "--pathspec-from-file"})
+
+
+def _checkout(args, repo):
+    a = scan(args, "bB", _CREATE_VALUES)
+    d = _force_created(a, "B")
+    if d is not None:
+        return d
+    new = _new_branch(a, "-b", "-B", "--orphan")
+    if new is not None:
+        repo.set_head(new)
+    elif a.has("--detach"):
+        repo.set_head(UNKNOWN)
+    elif a.dd or not a.pos:
+        return None  # `checkout [<tree-ish>] -- <paths>` keeps HEAD
+    elif len(a.pos) > 1:
+        repo.set_head(UNKNOWN)
+    else:
+        repo.set_head(repo.literal_branch(a.pos[0]))
+    return None
+
+
+def _switch(args, repo):
+    a = scan(args, "cC", _CREATE_VALUES)
+    d = _force_created(a, "C")
+    if d is not None:
+        return d
+    new = _new_branch(a, "-c", "-C", "--create", "--force-create", "--orphan")
+    pos = a.positionals
+    if new is not None:
+        repo.set_head(new)
+    elif a.has("--detach", "-d"):
+        repo.set_head(UNKNOWN)
+    elif pos:
+        repo.set_head(UNKNOWN if _unreadable_ref(pos[0]) else pos[0])
+    return None
+
+
+def _symbolic_ref(args, repo):
+    a = scan(args, "m")
+    pos = a.positionals
+    if not pos or pos[0] != "HEAD":
+        return None
+    if a.has("--delete", "-d"):
+        repo.set_head(UNKNOWN)
+    elif len(pos) >= 2:
+        ref = pos[1]
+        literal = ref.startswith("refs/heads/") and "$" not in ref
+        repo.set_head(ref[len("refs/heads/"):] if literal else UNKNOWN)
+    return None
+
+
+def _worktree(args, repo):
+    if not args or args[0] != "add":
+        return None
+    a = scan(args[1:], "bB", frozenset({"--reason"}))
+    d = _force_created(a, "B")
+    if d is not None:
+        return d
+    pos = a.positionals
+    if not pos:
+        return None
+    path = pos[0]
+    if "$" in path:
+        return _complex("shell variable in worktree path")
+    new = _new_branch(a, "-b", "-B")
+    if new is not None:
+        head = new
+    elif a.has("--detach", "-d"):
+        head = UNKNOWN
+    elif len(pos) >= 2:
+        head = repo.literal_branch(pos[1])
+    else:
+        head = os.path.basename(path.rstrip("/"))  # git names the new branch after the path
+    target = Path(os.path.realpath(repo.dir / os.path.expanduser(path)))
+    repo.sim.created[target] = head
+    return None
+
+
+def _bisect(args, repo):
+    repo.set_head(UNKNOWN)
+    return None
+
+
+def _refspec_targets(refspecs, verb: str) -> Optional[Decision]:
+    """fetch/pull refspec rule: no `+`, no protected local destination."""
+    for spec in refspecs:
         if "$" in spec:
-            return _complex("shell variable in fetch refspec")
+            return _complex(f"shell variable in {verb} refspec")
         if spec.startswith("+"):
-            return Decision.deny(f"force fetch refspec '{spec}' can rewrite local branches; "
+            return Decision.deny(f"force {verb} refspec '{spec}' can rewrite local branches; "
                                  "drop the leading '+'")
         _, sep, dst = spec.partition(":")
         if sep and _is_protected(dst):
-            return Decision.deny(f"fetching into protected branch '{dst}' is not allowed; "
+            return Decision.deny(f"{verb} into protected branch '{dst}' is not allowed; "
                                  "fetch into a remote-tracking ref instead")
     return None
 
 
+def _fetch(args, repo):
+    a = scan(args, "jo", _FETCH_VALUES)
+    if a.has("--multiple", "--all"):
+        return None  # every positional names a remote
+    return _refspec_targets(a.positionals[1:], "fetch")
+
+
 def _push(args, repo):
-    a = _scan(args, "o", frozenset({"--repo", "--receive-pack", "--exec", "--push-option"}))
+    a = scan(args, "o", frozenset({"--repo", "--receive-pack", "--exec", "--push-option"}))
     if a.has("--no-verify"):
         return _no_verify("push")
     if a.has("--force", "-f", "--force-with-lease"):
@@ -267,7 +367,7 @@ def _push(args, repo):
         return _complex("shell variable in push arguments")
     refspecs = pos[1:]
     if not refspecs:
-        return _push_current(repo)
+        return _push_current(repo) or _push_redirect(repo, pos[0] if pos else None)
     for spec in refspecs:
         if spec.startswith("+"):
             return Decision.deny(f"force push refspec '{spec}' is not allowed; drop the leading '+'")
@@ -288,21 +388,33 @@ def _push(args, repo):
     return None
 
 
-def _push_current(repo):
-    ctx = repo.ctx
-    if ctx is None:
+def _push_current(repo) -> Optional[Decision]:
+    if not repo.in_repo():
         return None
-    if gitinfo.is_detached(ctx):
+    head = repo.head()
+    if head is UNKNOWN:
+        return Decision.ask(_UNKNOWN_HEAD_MSG)
+    if head is None:
         return Decision.deny("git push from a detached HEAD is not allowed; "
                              "name the feature branch to push")
-    if _is_protected(ctx.branch):
-        return Decision.deny(f"push to protected branch '{ctx.branch}' is not allowed; "
+    if _is_protected(head):
+        return Decision.deny(f"push to protected branch '{head}' is not allowed; "
                              "push a feature branch and open a PR")
     return None
 
 
+def _push_redirect(repo, remote) -> Optional[Decision]:
+    if repo.created_key() is not None or repo.ctx is None:
+        return None
+    key = gitinfo.push_redirect(repo.ctx, remote)
+    if key is None:
+        return None
+    return Decision.deny(f"git config {key} lets a push without a refspec choose its own "
+                         "destination; name the branch: git push <remote> <feature-branch>")
+
+
 def _branch(args, repo):
-    a = _scan(args, "u", frozenset({
+    a = scan(args, "u", frozenset({
         "--set-upstream-to", "--contains", "--no-contains", "--merged", "--no-merged",
         "--points-at", "--sort", "--format"}))
     if not a.has("-f", "--force", "-d", "-D", "--delete", "-m", "-M", "--move",
@@ -316,12 +428,15 @@ def _branch(args, repo):
             return Decision.deny(f"changing protected branch '{p}' with git branch is not "
                                  "allowed; work on a feature branch")
     if a.has("-m", "-M", "--move") and len(pos) == 1:
-        return _on_protected(repo, "renaming the current branch", "work on a feature branch")
+        d = _on_protected(repo, "renaming the current branch", "work on a feature branch")
+        if d is None and repo.in_repo():
+            repo.set_head(pos[0])
+        return d
     return None
 
 
 def _update_ref(args, repo):
-    a = _scan(args, "m")
+    a = scan(args, "m")
     if a.has("--stdin"):
         return _complex("git update-ref --stdin")
     pos = a.positionals
@@ -338,13 +453,18 @@ def _update_ref(args, repo):
     return None
 
 
-def _key_decision(key: str, from_dash_c: bool) -> Optional[Decision]:
+def _key_decision(key: str) -> Optional[Decision]:
+    """Decision for writing config `key` (via git config or git -c)."""
     k = key.lower()
     if k == "core.hookspath":
         return Decision.deny("changing core.hooksPath disables the harness git hooks; "
                              "leave it as .githooks")
-    if from_dash_c and k.startswith("alias."):
-        return Decision.deny("git aliases via -c are not allowed; run the git command directly")
+    if k.startswith("alias."):
+        return Decision.deny("git aliases are not allowed (they hide the real command); "
+                             "run the git command directly")
+    if any(fnmatch.fnmatchcase(k, p) for p in _REDIRECT_KEYS):
+        return Decision.deny(f"this git config key can redirect pushes or run commands ({k}); "
+                             "not allowed")
     if k in _UNSAFE_EXTRA or any(fnmatch.fnmatchcase(k, p) for p in gitinfo.UNSAFE_CONFIG_PATTERNS):
         return Decision.deny(f"this git config key can run commands outside the sandbox ({k}); "
                              "do not set it")
@@ -353,13 +473,14 @@ def _key_decision(key: str, from_dash_c: bool) -> Optional[Decision]:
 
 def _unsafe_section(section: str) -> bool:
     s = section.lower()
-    return any(fnmatch.fnmatchcase(s, p.rsplit(".", 1)[0])
-               for p in gitinfo.UNSAFE_CONFIG_PATTERNS + _UNSAFE_EXTRA + ("core.hookspath",))
+    patterns = gitinfo.UNSAFE_CONFIG_PATTERNS + _UNSAFE_EXTRA + _REDIRECT_KEYS + (
+        "core.hookspath", "alias.x")
+    return any(fnmatch.fnmatchcase(s, p.rsplit(".", 1)[0]) for p in patterns)
 
 
 def _config(args, repo):
-    a = _scan(args, "f", frozenset({"--file", "--blob", "--type", "--default", "--comment",
-                                    "--value"}))
+    a = scan(args, "f", frozenset({"--file", "--blob", "--type", "--default", "--comment",
+                                   "--value"}))
     pos = a.positionals
     if a.has("--edit", "-e") or pos[:1] == ["edit"]:
         return Decision.deny("editing git config in an editor is not allowed: a key set there "
@@ -371,11 +492,15 @@ def _config(args, repo):
             return Decision.deny("this git config key can run commands outside the sandbox "
                                  f"(section {new}); do not rename into it")
         return None
+    if a.names() & _CONFIG_UNSET_MODES or pos[:1] == ["unset"]:
+        if any(p.lower() == "core.hookspath" for p in pos):
+            return _key_decision("core.hookspath")
+        return None
     if pos[:1] == ["set"]:
         keys = pos[1:]
     elif pos[:1] and pos[0] in _CONFIG_READ_SUBCOMMANDS:
         return None
-    elif any(o in _CONFIG_READ_MODES for o, _ in a.opts):
+    elif a.names() & _CONFIG_READ_MODES:
         return None
     elif len(pos) >= 2 or a.has("--add", "--replace-all"):
         keys = pos
@@ -384,7 +509,7 @@ def _config(args, repo):
     for k in keys:
         if "$" in k:
             return _complex("shell variable in git config key")
-        d = _key_decision(k, from_dash_c=False)
+        d = _key_decision(k)
         if d is not None:
             return d
     return None
@@ -393,19 +518,24 @@ def _config(args, repo):
 _SUBCOMMANDS = {
     "commit": _commit,
     "reset": _reset,
-    "checkout": _force_create("B"),
-    "switch": _force_create("C"),
+    "checkout": _checkout,
+    "switch": _switch,
+    "symbolic-ref": _symbolic_ref,
+    "worktree": _worktree,
+    "bisect": _bisect,
     "fetch": _fetch,
+    "pull": _pull,
     "push": _push,
     "branch": _branch,
     "update-ref": _update_ref,
     "config": _config,
-    **{sub: _merge_family(sub) for sub in _MERGE_FAMILY},
+    **{sub: _merge_family(sub) for sub in _MERGE_FAMILY - {"rebase"}},
+    "rebase": _rebase,
 }
 
 
-def _git(seg: shellparse.Segment) -> Optional[Decision]:
-    sub, rest, cdir, cvals = _git_subcommand(seg.argv)
+def _git(seg: shellparse.Segment, sim: _Sim, later: bool) -> Optional[Decision]:
+    sub, rest, cdir, cvals = git_subcommand(seg.argv)
     globals_ = seg.argv[1:len(seg.argv) - len(rest) - (1 if sub is not None else 0)]
     if any(g.startswith(_REPO_REDIRECTS) for g in globals_):
         return Decision.deny("--git-dir/--work-tree/--exec-path are not allowed: the target "
@@ -413,7 +543,7 @@ def _git(seg: shellparse.Segment) -> Optional[Decision]:
     for value in cvals:
         if "$" in value:
             return _complex("shell variable in git -c")
-        d = _key_decision(value.split("=", 1)[0], from_dash_c=True)
+        d = _key_decision(value.split("=", 1)[0])
         if d is not None:
             return d
     if sub is None:
@@ -423,26 +553,28 @@ def _git(seg: shellparse.Segment) -> Optional[Decision]:
     handler = _SUBCOMMANDS.get(sub)
     if handler is None:
         return None
-    return handler(rest, _Repo(seg.cwd, cdir))
+    return handler(rest, _Repo(seg.cwd, cdir, sim, later))
 
 
-def _gh(argv) -> Optional[Decision]:
-    words = list(argv[1:])
-    if not words or words[0] != "pr":
-        return None
-    i = 1
-    while i < len(words):
-        w = words[i]
+def _gh(seg: shellparse.Segment, sim: _Sim, later: bool) -> Optional[Decision]:
+    words = []
+    args = list(seg.argv[1:])
+    i = 0
+    while i < len(args) and len(words) < 2:
+        w = args[i]
         if w in ("-R", "--repo"):
             i += 2
             continue
-        if w.startswith("-"):
-            i += 1
-            continue
-        if w == "merge":
-            return Decision.deny("merges go through the harness merge gate with user approval "
-                                 "(Phase C); merge manually for now")
-        return None
+        if not w.startswith("-"):
+            words.append(w)
+        i += 1
+    if words == ["pr", "merge"]:
+        return Decision.deny("merges go through the harness merge gate with user approval "
+                             "(Phase C); merge manually for now")
+    if words == ["pr", "checkout"]:
+        repo = _Repo(seg.cwd, None, sim, later)
+        if repo.in_repo():
+            repo.set_head(UNKNOWN)
     return None
 
 
@@ -456,13 +588,16 @@ def _git_env_override(seg: shellparse.Segment) -> Optional[Decision]:
     return None
 
 
-def _segment(seg: shellparse.Segment) -> Decision:
+def _segment(seg: shellparse.Segment, sim: _Sim, later: bool) -> Decision:
     d = _git_env_override(seg)
-    if d is None and seg.argv:
-        if seg.argv[0] == "git":
-            d = _git(seg)
-        elif seg.argv[0] == "gh":
-            d = _gh(seg.argv)
+    try:
+        if d is None and seg.argv:
+            if seg.argv[0] == "git":
+                d = _git(seg, sim, later)
+            elif seg.argv[0] == "gh":
+                d = _gh(seg, sim, later)
+    except _Unverifiable as exc:
+        d = _complex(f"git runs in {exc}, which an earlier command may create")
     return d if d is not None else Decision.allow()
 
 
@@ -514,7 +649,8 @@ def evaluate(payload: dict) -> Decision:
         return Decision.deny("enforcement off: " + "; ".join(status.problems)
                              + f". Ask the user to run: python3 {init} init")
 
-    decisions = [_segment(seg) for seg in parsed.segments]
+    sim = _Sim()
+    decisions = [_segment(seg, sim, later=i > 0) for i, seg in enumerate(parsed.segments)]
     if parsed.always_ask or (parsed.opaque and _GIT_OR_GH.search(command)):
         decisions.append(_complex(parsed.opaque_reason))
     return hooks.merge(decisions)  # a visible violation denies even when the rest is opaque
