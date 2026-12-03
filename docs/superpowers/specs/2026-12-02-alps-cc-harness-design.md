@@ -1,7 +1,7 @@
 # `alps-cc-harness` — Claude Code Mühendislik Harness Eklentisi Tasarım Dokümanı
 
 - **Tarih:** 2026-12-02
-- **Durum:** Taslak (onay bekliyor)
+- **Durum:** Onaylandı; 2026-12-03'te çapraz model inceleme bulguları ve proje kapsamlı kurulum işlendi
 - **Kaynak:** `aparlak88/alps-agy-harness` @ `a3270b7` (v1.3.2, Faz 1 öncesi)
 
 ---
@@ -45,8 +45,8 @@ AGY sürümü bu hedefe kabuk komutlarını giderek daha derin ayrıştırarak y
 
 Aşağıdakiler 2026-12-02 tarihli Claude Code dokümantasyonundan doğrulandı ve tasarımı belirler:
 
-1. **Plugin sandbox/izin ayarı taşıyamaz.** Bunlar projenin `.claude/settings.json` (commit edilir), kullanıcı veya managed ayarlarında olmalıdır → bir `harness-init` kurulum adımı gerekir.
-2. **Sandbox:** `sandbox.enabled`, `sandbox.filesystem.{allowWrite,denyWrite,denyRead}`, `sandbox.network.allowedDomains`, `sandbox.allowUnsandboxedCommands: false`. Varsayılan olarak Bash yalnızca proje klasörüne ve geçici dizinlere yazabilir. `.claude/settings*.json`, `.mcp.json`, `.git/hooks` her zaman yazmaya kapalıdır. Göreli yolların `denyWrite` içindeki anlamı belgelenmemiştir.
+1. **Plugin sandbox/izin ayarı taşıyamaz.** Bunlar projenin `.claude/settings.json` (commit edilir), kullanıcı veya managed ayarlarında olmalıdır → bir `harness-init` kurulum adımı gerekir. Ayar öncelik sırası: managed > yerel proje (`settings.local.json`) > proje (`settings.json`) > kullanıcı (`~/.claude/settings.json`).
+2. **Sandbox:** `sandbox.enabled`, `sandbox.filesystem.{allowWrite,denyWrite,denyRead}`, `sandbox.network.{allowedDomains,deniedDomains}`, `sandbox.excludedCommands`, `sandbox.allowUnsandboxedCommands: false`. `allowedDomains` dışındaki bir alan adı izin moduna göre kullanıcıya sorulur (manual/acceptEdits), reddedilir (auto/dontAsk) veya sorulmadan izin alır (bypassPermissions); `deniedDomains` ise her modda reddeder. SSH gibi proxy kullanmayan trafik de bu kurallara tabidir (Linux/WSL2'de izinli hosta bağlanabilir). `excludedCommands` içindeki komutlar sandbox dışında, tam ağ erişimiyle çalışır. Varsayılan olarak Bash yalnızca proje klasörüne ve geçici dizinlere yazabilir. `.claude/settings*.json`, `.mcp.json`, `.git/hooks` her zaman yazmaya kapalıdır. Göreli yolların `denyWrite` içindeki anlamı belgelenmemiştir.
 3. **Hook'lar ve MCP sunucuları sandbox dışında çalışır.** Güvenilir yazar bunlardır.
 4. **İzin kuralları:** `permissions.deny` önceliklidir. `Edit(...)` kuralı tüm dosya düzenleme araçlarını kapsar. Bash için bir sınır değildir (bunu sandbox sağlar). Kişi başına `Bash(dangerouslyDisableSandbox:true)` kuralı ile kaçış çağrıları reddedilebilir.
 5. **Hook olayları:** PreToolUse (`permissionDecision: allow|deny|ask`, `updatedInput`), PostToolUse (MCP araçlarına `mcp__<sunucu>__<araç>` ile eşleşir; `tool_input` ve `tool_response` gelir), SubagentStop (`agent_type`, `last_assistant_message`, `agent_transcript_path`; engelleyebilir), Stop (`decision: block`, `stop_hook_active`; art arda 8 engelleme sınırı), SessionStart/UserPromptSubmit (`additionalContext`, 10.000 karakter sınırı).
@@ -54,8 +54,9 @@ Aşağıdakiler 2026-12-02 tarihli Claude Code dokümantasyonundan doğrulandı 
 7. **Plugin agent'ları** `model`, `effort`, `tools` alanlarını kullanır; `hooks`, `mcpServers`, `permissionMode` alanlarını yok sayar.
 8. **Plugin bağımlılıkları:** `plugin.json` içinde `dependencies`; başka marketplace'ten bağımlılık için kendi `marketplace.json`'ımızda `allowCrossMarketplaceDependenciesOn` gerekir.
 9. Resmi LSP eklentileri: `typescript-lsp`, `csharp-lsp`, `swift-lsp`, `kotlin-lsp` (`claude-plugins-official`).
+10. **Kurulum kapsamı:** Eklentiler `--scope project` ile kurulabilir; bu, projenin `.claude/settings.json` dosyasına `enabledPlugins` (ve gerekirse `extraKnownMarketplaces`) yazar ve eklenti yalnız o projede yüklenir. Plugin kendi `.mcp.json`'ında MCP sunucusu taşıyabilir; araç adları `mcp__plugin_<eklenti>_<sunucu>__<araç>` biçimindedir. `disableAllHooks: true` ayarı tüm hook'ları kapatır.
 
-Ortam: `bash`, `git`, `gh` (oturum açık), `python3 >= 3.10`, `node >= 20`, `jq`. `jev` için `TYPESAFE_API_KEY`, yedek inceleyici için OpenRouter API anahtarı.
+Ortam: `bash`, `git`, `gh` (oturum açık), `python3 >= 3.10`, `node >= 20`, `jq`; Linux'ta `bubblewrap`. `jev` için `TYPESAFE_API_KEY`, yedek inceleyici için OpenRouter API anahtarı.
 
 ## 4. Değerlendirilen Yaklaşımlar
 
@@ -78,6 +79,7 @@ Ortam: `bash`, `git`, `gh` (oturum açık), `python3 >= 3.10`, `node >= 20`, `jq
 7. **Harness Seviye II** tanımına uygun çalışır; **canlıya alma kapsam dışı**.
 8. **Belirsizlik kapısı teknik ve teknik olmayan tüm soruları kullanıcıya sorar.**
 9. **Onay noktaları otomatikleştirilmez, kullanıcıya sorulur** ("kontrol bende olsun").
+10. **Proje bazında kurulum:** Harness Claude Code'a global (kullanıcı kapsamında) değil, her projeye ayrı kurulur. Eklenti ve bağımlılıkları projenin `.claude/settings.json` dosyasında etkinleştirilir; harness yalnız etkinleştirildiği projelerde çalışır (bkz. 6.8, 6.9.2).
 
 ## 6. Mimari
 
@@ -103,7 +105,7 @@ flowchart TD
 1. **Gözlem:** Skill'de tavsiye olarak yazan her adım, Claude Code'un gördüğü gerçek bir olaya bağlanır (MCP çağrısı, subagent bitişi, harness MCP aracı). Olay olmadan kayıt olmaz.
 2. **Güvenilir yazar:** Damgaları yalnızca hook'lar ve harness MCP sunucusu yazar. Ajanın damga yazan bir komutu yoktur.
 3. **Niyet kapıları:** Yalın PreToolUse kontrolleri dikkatsizliği yakalar ve damga şartlarını uygular.
-4. **Uzak repo kapısı:** Bash'in GitHub'a ağ erişimi yoktur; push, PR açma, merge ve fetch/pull yalnızca kapıları kendisi doğrulayan harness MCP araçlarıyla yapılır. CI her PR'da deterministik kapıları yeniden hesaplar. Public repolarda ruleset, private ücretsiz repolarda `main` koruma Action'ı ek güvencedir.
+4. **Uzak repo kapısı:** Bash'in GitHub'a ağ erişimi yoktur (`deniedDomains`); push, PR açma, merge ve fetch/pull yalnızca kapıları kendisi doğrulayan harness MCP araçlarıyla yapılır. CI her PR'da deterministik kapıları yeniden hesaplar. Public repolarda ruleset, private ücretsiz repolarda `main` koruma Action'ı ek güvencedir.
 
 ### 6.2. Durum ve Attestation
 
@@ -119,25 +121,26 @@ flowchart TD
 | :--- | :--- | :--- |
 | `SessionStart` | — | Zorlama altyapısını doğrula (sandbox açık mı, deny kuralları, git hook'ları, `jev` ve inceleyici erişimi). Eksikse `enforcement: off` kaydet ve uyarı enjekte et. Dal, rota, kanon durumu, bekleyen damgalar ve kuralların özetini (`≤ 10.000` karakter) enjekte et. |
 | `UserPromptSubmit` | — | Geçerli dalda rota yoksa `jev_classify` hatırlatması enjekte et. |
-| `PreToolUse` | `Edit\|Write\|MultiEdit\|NotebookEdit` | (a) `enforcement: off` → üretim dosyası düzenlemesini reddet. (b) `main/master/trunk` üzerinde doküman dışı düzenlemeyi reddet (`docs/superpowers/`, `docs/canon/`, `docs/parking-lot.md` serbest). (c) Korumalı yollar: durum deposu, `.harness/attestations/`, `.claude/settings*.json`, `.githooks/`, CI workflow dosyası → reddet. (d) Rota şartı: rota yoksa üretim kodu düzenlemeyi reddet; `full_project` ise spec + plan + `spec-plan-review` PASS olmadan, `small_change` ise plan olmadan reddet. |
-| `PreToolUse` | `Bash` | Yalın ayrıştırıcı (bkz. 6.6): `main` üzerinde commit ve yerel merge, `--no-verify`, `core.hooksPath` değişikliği → reddet. Paket kurulumu → o paket için `context7` kaydı yoksa ve paket lockfile'da zaten kilitli değilse reddet. `git push`, `gh pr ...`, `gh api` → ağ zaten kapalı olduğu için anlaşılır bir yönlendirme mesajıyla reddet ("`harness_push` / `harness_pr_create` kullanın"). |
+| `PreToolUse` | `Edit\|Write\|MultiEdit\|NotebookEdit` | (a) `enforcement: off` → üretim dosyası düzenlemesini reddet. (b) `main/master/trunk` üzerinde doküman dışı düzenlemeyi reddet (`docs/superpowers/`, `docs/canon/`, `docs/parking-lot.md` serbest). (c) Korumalı yollar: durum deposu, `.harness/attestations/`, `.claude/**`, `.mcp.json`, `.git/**`, `.githooks/`, harness CI workflow dosyaları → reddet; karşılaştırma büyük/küçük harf duyarsızdır (macOS) ve hem sözcüksel yol hem `realpath` denetlenir. (d) Detached HEAD'de üretim düzenlemesi reddedilir. (e) Rota şartı: rota yoksa üretim kodu düzenlemeyi reddet; `full_project` ise spec + plan + `spec-plan-review` PASS olmadan, `small_change` ise plan olmadan reddet; `pr_review` ve `entropy_sweep` rotalarında üretim düzenlemesi reddedilir. |
+| `PreToolUse` | `Bash` | `enforcement: off` → reddet (onarım komutuyla). Yalın ayrıştırıcı (bkz. 6.6): korunan dalda veya detached HEAD'de commit, yerel merge/rebase/reset, korunan dalı yeniden yazan `checkout -B`/`switch -C`/`branch -f`/`fetch . x:main`, `--no-verify`, `core.hooksPath` değişikliği → reddet. Paket kurulumu → o paket için `context7` kaydı yoksa ve paket lockfile'da zaten kilitli değilse reddet. `git push`, `gh pr ...`, `gh api` → ağ zaten kapalı olduğu için anlaşılır bir yönlendirme mesajıyla reddet ("`harness_push` / `harness_pr_create` kullanın"). |
 | `PreToolUse` | GitHub MCP yazma araçları (ör. `mcp__.*github.*__(create_pull_request\|merge_pull_request\|push_files\|create_or_update_file\|delete_file\|create_branch\|update_pull_request_branch)`) | Reddet; okuma araçları serbest. Tam araç adları uygulama sırasında eklentiden doğrulanır; matcher sunucu adına değil araç adına göre geniş tutulur. |
 | `PreToolUse` | `Agent` | Denetçi tiplerinde (`canon-auditor`, `security-reviewer`, `pr-auditor`) `model` parametresi tanımdaki modelden düşükse reddet; prompt'ta verdict dikte eden ifadeler (ör. "PASS ver") varsa reddet (en iyi çaba). |
 | `UserPromptSubmit` (ek görev) | — | Kullanıcının son mesajını oturum durumuna kaydet (rota doğrulaması için). |
-| `PostToolUse` | `mcp__jev__jev_classify` | Rota kaydı (bkz. 6.9.1). |
+| `PostToolUse` | `mcp__plugin_alps-cc-harness_jev__jev_classify` | Rota kaydı (bkz. 6.9.1). `jev` sunucusu eklentiyle birlikte gelir (6.11). |
+| `PostToolUse` | `harness_pr_create` | Açılan PR'ın `pr-audit-pending.json` kaydına oturum kimliğini (`session_id`) yazar. |
 | `PostToolUse` | context7 araçları | Sorgulanan kütüphane adını (`resolve-library-id` girdisindeki ad) ve sürümü `context7.json`'a ekle. |
 | `SubagentStop` | denetçi tipleri | `last_assistant_message` içindeki zorunlu JSON verdict bloğunu ayrıştır; şema geçerliyse ilgili damgayı yaz (`canon`, `security`) veya `pr-audit-pending`'i temizle (`pr-auditor`). Blok yoksa veya bozuksa engelle ve denetçiden düzeltmesini iste. |
 | `Stop` | — | `pr-audit-pending` varsa `decision: block` (yalnızca PR'ı açan oturum için; `session_id` ile ayrım). `stop_hook_active` ile döngü korunur. |
 
 ### 6.4. Harness MCP Sunucusu (plugin içinde, stdio, yalnız stdlib Python)
 
-Sandbox dışında çalışan güvenilir yürütücü. Araçlar:
-- `harness_review(kind: "spec-plan" | "tdd", targets?: string[])` — çapraz model incelemeyi çalıştırır (6.5), sonucu `spec-plan-review.json` veya (temizse) `tdd-pass.json` olarak damgalar, bulguları ajana döner.
-- `harness_ui_check()` — koşullu UI kapısı: `impeccable detect --json` çalıştırır (`DO_NOT_TRACK=1`, `IMPECCABLE_LIVE_COPY_AGENT=off`), `P0=0, P1=0` ise `ui-pass.json` yazar.
+Sandbox dışında çalışan güvenilir yürütücü. **Yol kısıtı:** Araçların isteğe bağlı `path` parametresi yalnızca oturumun proje dizinini (`CLAUDE_PROJECT_DIR`) ve o reponun `git worktree list` ile kayıtlı worktree'lerini kabul eder; aksi halde hata döner. Sunucu ve hook'lar git'i güvenli ayarlarla çağırır (`-c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.sshCommand=false -c diff.external= -c protocol.ext.allow=never`, `--no-ext-diff --no-textconv`), repodaki hook ve yapılandırma kodunu sandbox dışında çalıştırmaz. Ajan sandbox içinden `.git/config`'e yazabildiği için, repo yerel yapılandırmasında komut çalıştırabilen bir anahtar (`core.fsmonitor`, `filter.*`, `diff.*.command`, `include.path`, `credential.helper`, `url.*.insteadOf`, `remote.*.pushurl` vb.) bulunursa zorlama `off` olur ve araçlar hata döner; Bash kapısı bu anahtarların yazılmasını reddeder. Uzak araçlar `origin`'in `harness init`'te kaydedilen GitHub reposu olduğunu her çağrıda doğrular. Sunucunun başlattığı alt süreçlere (testler, mutasyon, `impeccable`) anahtar içeren ortam değişkenleri geçirilmez. Araçlar:
+- `harness_review(kind: "spec-plan" | "tdd")` — incelenecek dosyaları ajandan almaz, kendisi belirler (spec-plan: dalda değişen tüm `docs/superpowers/{specs,plans}/*.md`; tdd: dal diff'i ve değişen test dosyalarının içeriği); çapraz model incelemeyi çalıştırır (6.5), sonucu `spec-plan-review.json` veya (temizse) `tdd-pass.json` olarak damgalar, bulguları ajana döner.
+- `harness_ui_check()` — koşullu UI kapısı: `impeccable`'ı repo dışındaki güvenilir bir yoldan (yapılandırılmış mutlak yol veya global kurulum; `node_modules/.bin` değil) `detect --json -- <dosyalar>` ile çalıştırır (`DO_NOT_TRACK=1`, `IMPECCABLE_LIVE_COPY_AGENT=off`), `P0=0, P1=0` ise `ui-pass.json` yazar.
 - `harness_status()` — rota, damgalar, bayat olanlar, PR için eksikler.
 - `harness_attest()` — 6.2'deki attestation dosyasını üretir.
 - `harness_sync(op: "fetch" | "pull", ref?)` — uzak repodan okuma.
-- `harness_push(branch)` — `main/master/trunk`'a ve force push'a izin vermez; mevcut dal dışında dal push etmez.
+- `harness_push()` — yalnız mevcut dalı push eder; `main/master/trunk`'a, detached HEAD'e ve force push'a izin vermez.
 - `harness_pr_create(title, body, base?)` — `verify-pr-stamps` (damgalar güncel, attestation commit'li ve imzalı, walkthrough tam, çalışma ağacı temiz) geçerse PR'ı `gh` ile açar ve `pr-audit-pending.json` yazar.
 - `harness_pr_merge(number)` — `pr-auditor` tamamlanmış, PR'ın CI kontrolleri (`harness-gates` dahil) yeşil ve attestation PR başındaki commit'le eşleşiyorsa merge eder. `harness-init` bu aracı `permissions.ask` listesine ekler: her merge kullanıcı onayı ister.
 
@@ -153,26 +156,27 @@ Bu araçlar kullanıcının `gh` oturumunu kullanır (MCP sandbox dışında ça
 
 ### 6.6. Yalın Bash Ayrıştırıcısı
 
-Amaç dikkatsizliği yakalamaktır; güvenlik sınırı değildir (sınır = sandbox + güvenilir yazar + CI). Kapsam: `&&`, `||`, `;`, `|`, `bash -c`/`sh -c` bir seviye, `cd`/`git -C` ile çalışma dizini takibi, `env` önekleri, tırnaklar. Tanımadığı karmaşık sözdiziminde (iç içe komut ikamesi, `eval`, heredoc içinde `git`) **korumalı bir eylem içeriyor olabilecek** komutlar için `ask` döner — reddetmez, kullanıcıya sorar. AGY'deki `harness_core.py` ayrıştırıcısı başlangıç referansıdır, ancak Faz 2 sertleştirmesi taşınmaz.
+Amaç dikkatsizliği yakalamaktır; güvenlik sınırı değildir (sınır = sandbox + güvenilir yazar + CI). Kapsam: `&&`, `||`, `;`, `|`, alt kabuk `( )` ve `{ }` grupları, `bash/sh/zsh -c` bir seviye (birleşik bayraklar `-lc`, `-ec` dahil), komut adının `basename`'i (`/usr/bin/git` = `git`), `cd`/`git -C` ile çalışma dizini takibi, `env` önekleri, tırnaklar. `eval`, `source`, `-c`'siz kabuk çağrısı, komut konumunda değişken (`$G commit`), `xargs` ve `find -exec` her zaman `ask` döner. Diğer karmaşık sözdiziminde (komut ikamesi, heredoc) içerikte `git`/`gh` geçiyorsa `ask` döner — reddetmez, kullanıcıya sorar. AGY'deki `harness_core.py` ayrıştırıcısı başlangıç referansıdır, ancak Faz 2 sertleştirmesi taşınmaz.
 
 ### 6.7. Uzak Repo Kapısı, Git ve Sunucu Tarafı
 
-- **Ağ kapısı:** `harness-init`, sandbox ağ izin listesini (`sandbox.network.allowedDomains`) proje türüne göre paket kayıt sunucularıyla (npm, NuGet, PyPI, Maven/Gradle, CocoaPods/SPM vb.) doldurur; `github.com`, `api.github.com`, `*.githubusercontent.com` listede **yoktur**. Böylece Bash'ten push, PR, merge ve GitHub API çağrısı işletim sistemi düzeyinde imkânsızdır. Uzak repo işlemleri 6.4'teki harness MCP araçlarıyla yapılır. GitHub dışı uzak repo (GitLab vb.) v1 kapsamı dışıdır.
+- **Ağ kapısı:** `harness-init`, GitHub alan adlarını `sandbox.network.deniedDomains` listesine yazar: `github.com`, `*.github.com` (`api`, `uploads`, `codeload`, `ssh`, `gist` dahil), `*.githubusercontent.com`. Ret listesi seçildi, çünkü izin listesinin dışında kalan bir alan adı kullanıcıya sorulur ve onaylanabilir; `deniedDomains` her izin modunda engeller. Paket kayıt sunucuları `allowedDomains`'e eklenebilir (sürtünme azaltma; güvenlik için gerekmez). `enforcement.check`, kullanıcı/proje/yerel ayarlarda `excludedCommands` içinde `git`, `gh` veya bir kabuk bulunmamasını ve `disableAllHooks` açık olmamasını da denetler. Böylece Bash'ten push, PR, merge ve GitHub API çağrısı işletim sistemi düzeyinde imkânsızdır. Uzak repo işlemleri 6.4'teki harness MCP araçlarıyla yapılır. GitHub dışı uzak repo (GitLab vb.) v1 kapsamı dışıdır.
 - **Git hook'ları (ek savunma):** `harness-init`, repoya `.githooks/pre-commit` ekler ve `core.hooksPath=.githooks` ayarlar: `main/master/trunk` üzerinde commit'i reddeder. `.githooks/` sandbox ile kapatılmaz (dal değişimini bozar); `Edit` deny ile korunur, `SessionStart` ve `harness-doctor` içeriğini plugin'deki sürümün hash'iyle ve `core.hooksPath` ayarını doğrular, sapma varsa `enforcement: off`.
-- **CI workflow (`.github/workflows/harness-gates.yml`, `harness-init` ile kopyalanır):** PR'larda çalışır ve şunları doğrular:
+- **CI workflow (`.github/workflows/harness-gates.yml`, `harness-init` ile kopyalanır):** `pull_request_target` olayıyla çalışır; böylece workflow tanımı PR dalından değil taban daldan gelir ve PR içinde değiştirilerek etkisizleştirilemez. PR kodu çalıştırılmaz, yalnızca git verisi ve dosyalar okunur. PR'dan gelen değerler (`head_ref` vb.) `run:` satırına doğrudan değil, ortam değişkeniyle geçirilir. Şunları doğrular:
   - `.harness/attestations/<branch>.json` mevcut, imzası geçerli, `codeTreeSha` CI'ın yeniden hesapladığıyla eşleşiyor;
   - `canon`, `security` PASS (`critical = important = 0`); kod/betik değiştiyse `tdd` PASS; UI dosyası değiştiyse ve attestation'da UI kapısı etkinse `ui` PASS;
   - `docs/walkthroughs/*.md` diff'teki her dosyayı `Ne`/`Neden` ile kapsıyor, `≥ 2` Mermaid, sonda `## Teknik Terimler Sözlüğü`;
   - değişen Türkçe dokümanlar sözlük bölümüyle bitiyor.
-  - Doğrulama mantığı plugin'deki Python paketiyle aynıdır; CI, public `aparlak88/alps-cc-harness` reposunu sabit bir tag/commit ile çeker (ek token gerekmez).
+  - Doğrulama mantığı plugin'deki Python paketiyle aynıdır; CI, public `aparlak88/alps-cc-harness` reposunu tam commit SHA'sıyla çeker (etiket değil; ek token gerekmez). SHA, `harness-init` sırasında kurulu eklentinin sürümünden yazılır.
 - **Public repolar — GitHub ruleset (`main`):** PR zorunlu, `harness-gates` zorunlu durum kontrolü, force-push ve silme yasak. `harness-init` kullanıcı onayıyla `gh api` ile kurar; `harness-doctor` denetler.
-- **Private ücretsiz repolar — `main` koruma Action'ı (`.github/workflows/harness-main-guard.yml`):** `main`'e her push'ta çalışır; commit, `harness-gates` kontrolü yeşil olan bir PR'ın merge commit'i değilse (veya attestation imzası geçersizse) otomatik bir revert PR'ı açar ve workflow'u başarısız işaretler (GitHub bildirimi). Bu bir engelleme değil, tespit ve geri alma güvencesidir; asıl engel ağ kapısıdır.
+- **Private ücretsiz repolar — `main` koruma Action'ı (`.github/workflows/harness-main-guard.yml`):** `main`'e her push'ta çalışır ve push'taki **tüm** commit'leri (`before..after`) denetler; bir commit, `harness-gates` kontrolü yeşil olan bir PR'ın merge commit'i değilse (veya attestation imzası geçersizse) otomatik bir revert PR'ı açar ve workflow'u başarısız işaretler (GitHub bildirimi). Action'ın kendi açtığı `harness-revert-*` dalından gelen ve yalnızca revert içeren PR'ların merge'ü geçerli sayılır (aksi halde revert'ün revert'ü döngüsü oluşur). Bu bir engelleme değil, tespit ve geri alma güvencesidir; asıl engel ağ kapısıdır.
 - **Kapsam:** Hedef ajanın kendisidir. Kullanıcı kendi terminalinden veya GitHub arayüzünden her şeyi yapabilir; bu bilinçli bir insan eylemi sayılır.
 
 ### 6.8. `harness-init` ve `harness-doctor`
 
-- **`/harness-init` (slash komutu + betik):** Projeye `.claude/settings.json` zorlama bloğunu yazar/birleştirir (sandbox açık, `allowUnsandboxedCommands: false`, ağ izin listesi (GitHub hariç), `denyWrite`/`denyRead` yolları, `permissions.deny`: `Edit` korumalı yollar, `Read` anahtar yolları, `Bash(dangerouslyDisableSandbox:true)`), git hook'unu ve CI workflow'larını kurar, attestation anahtarını üretip secret'a yazar, repo public ise ruleset'i, private ise `main` koruma Action'ını kurar. İdempotenttir. `settings.json` ve `.claude/` dosyaları sandbox ve deny ile korunduğu için ajan sonradan gevşetemez. `harness init` kullanıcı tarafından kendi terminalinde çalıştırılır (`python3 <plugin-kökü>/bin/harness init`); sandbox açıldıktan sonra ajan ayar dosyalarına zaten yazamaz. `/harness-init` slash komutu ve `SessionStart` tam komut yolunu gösterir.
-- **`harness-doctor`:** araçlar, Python sürümü, sandbox ve deny kuralları, git hook'ları, CI dosyası, ruleset, `jev` + `TYPESAFE_API_KEY`, `agy` erişimi, OpenRouter anahtarı ve o an seçilecek ücretsiz model, bağımlı eklentiler. Metin ve `--json` çıktısı; eksiklerde kopyala-yapıştır onarım komutları.
+- **Kurulum (proje bazında):** Kullanıcı eklentiyi proje kapsamında kurar (`/plugin install alps-cc-harness@alps-cc-harness --scope project`). `harness-init` ayrıca projenin `.claude/settings.json` dosyasına `extraKnownMarketplaces` (harness marketplace'i) ve `enabledPlugins` (`alps-cc-harness`, `superpowers`, `context7`) girdilerini yazar; böylece repo klonlandığında aynı eklentiler aynı projede etkinleşir. Kullanıcı kapsamında hiçbir şey yazılmaz; kullanıcı düzeyindeki dosyalar yalnızca anahtarlar (`~/.config/alps-cc-harness/`, `~/.config/typesafe/key`) ve repo başına durum deposudur.
+- **`/harness-init` (slash komutu + betik):** Projeye `.claude/settings.json` zorlama bloğunu yazar/birleştirir (sandbox açık, `allowUnsandboxedCommands: false`, `deniedDomains` (GitHub), `denyWrite`/`denyRead` yolları, `permissions.deny`: `Edit` korumalı yollar, `Read` anahtar dizinleri (tüm `~/.config/alps-cc-harness/` ve `~/.config/typesafe/`), `Bash(dangerouslyDisableSandbox:true)`), git hook'unu ve CI workflow'larını kurar, attestation anahtarını üretip secret'a yazar, repo public ise ruleset'i, private ise `main` koruma Action'ını kurar. İdempotenttir. `settings.json` ve `.claude/` dosyaları sandbox ve deny ile korunduğu için ajan sonradan gevşetemez. `harness init` kullanıcı tarafından kendi terminalinde çalıştırılır (`python3 <plugin-kökü>/bin/harness init`); sandbox açıldıktan sonra ajan ayar dosyalarına zaten yazamaz. `/harness-init` slash komutu ve `SessionStart` tam komut yolunu gösterir.
+- **`harness-doctor`:** araçlar, Python sürümü, sandbox ve deny kuralları, git hook'ları, CI dosyası, ruleset, `jev` + `TYPESAFE_API_KEY`, `agy` erişimi, OpenRouter anahtarı ve o an seçilecek ücretsiz model, sandbox arka ucu (`sandbox-exec`/`bwrap`), mutasyon aracı, bağımlı eklentilerin **projenin** `.claude/settings.json` `enabledPlugins` girdisinde etkin olması, yerel/kullanıcı ayarlarında harness'ı veya hook'ları kapatan (`enabledPlugins: false`, `disableAllHooks`) ya da sandbox'ı delen (`excludedCommands`) girdiler. Metin ve `--json` çıktısı; eksiklerde kopyala-yapıştır onarım komutları.
 - **Ayar kapsamı sorunu:** Göreli `denyWrite` yolları belgelenmediği için `harness-init` mutlak yolları kullanıcıya özel `.claude/settings.local.json`'a yazar; commit edilen `settings.json`'da yalnızca yol bağımsız kurallar durur. `SessionStart` ikisini de doğrular.
 
 ### 6.9. Rotalar ve Akış
@@ -184,9 +188,10 @@ flowchart TD
     J -->|quick_fix| QF["Dal aç → TDD"]
     J -->|bug_investigation| BI["superpowers:systematic-debugging → TDD"]
     J -->|small_change| SC["Plan (≤ 5 görev) → TDD"]
-    J -->|full_project| FP["brainstorming → ADR → Spec → writing-plans"]
-    FP --> RV["harness_review spec-plan (çapraz model)"]
-    RV --> WT["Worktree / feat/* dalı → SDD/TDD"]
+    J -->|full_project| FP["brainstorming → ADR → Spec → writing-plans (main'de, commit'siz)"]
+    FP --> BR["git switch -c feat/* → spec/plan commit"]
+    BR --> RV["harness_review spec-plan (çapraz model)"]
+    RV --> WT["(isteğe bağlı) bu daldan worktree → SDD/TDD"]
     QF & BI & SC & WT --> PR1["pre-pr-readiness: run-quiet testler, walkthrough"]
     PR1 --> AUD["canon-auditor + security-reviewer (SubagentStop → damga)"]
     AUD --> TDD["harness_review tdd → tdd-pass"]
@@ -200,17 +205,19 @@ flowchart TD
     CI --> MG["harness_pr_merge"]
 ```
 
+**Spec'ten dala geçiş:** `main`'de commit yasak olduğundan spec ve plan `main`'de commit'lenmeden yazılır, `git switch -c feat/<ad>` ile commit'lenmemiş halleriyle yeni dala taşınır ve orada commit edilir. Worktree gerekiyorsa bu feature dalından açılır. Rota şartındaki "spec/plan değişti" kontrolü silinmiş dosyaları saymaz.
+
 #### 6.9.1. Rota Yaşam Döngüsü (benim kararım)
 
-- **Doğrulama:** PostToolUse hook'u `jev_classify` girdisinin tam sınıf listesini (`quick_fix`, `bug_investigation`, `small_change`, `full_project`, `pr_review`, `entropy_sweep`) ve `act_above: 0.80` içerdiğini, `query` alanının `UserPromptSubmit`'te kaydedilen kullanıcı mesajını içerdiğini kontrol eder. Uymazsa rota kaydedilmez ve ajana nedeni bildirilir.
-- **Bağlama:** Rota önce oturuma (`session_id`) kaydedilir; oturumda ilk dal açıldığında (`git checkout -b`, `git switch -c`, `git worktree add` PostToolUse'u) o dala bağlanır. Dalda rota zaten varsa korunur.
+- **Doğrulama:** PostToolUse hook'u `jev_classify` girdisinin tam sınıf listesini (`quick_fix`, `bug_investigation`, `small_change`, `full_project`, `pr_review`, `entropy_sweep`) ve `act_above: 0.80` içerdiğini, `query` alanının `UserPromptSubmit`'te kaydedilen kullanıcı mesajını içerdiğini ve ondan en fazla 64 karakter uzun olduğunu kontrol eder (ajan mesajı yönlendirici bir metne gömemez). Slash komutları son mesaj olarak kaydedilmez. Uymazsa rota kaydedilmez ve ajana nedeni bildirilir.
+- **Bağlama:** Rota önce oturuma (`session_id`) kaydedilir; o oturumda rotası olmayan bir feature dalında ilk kapı kontrolünde o dala bağlanır ve oturum rotası "bağlandı" olarak işaretlenir. Bağlanmış bir oturum rotası ikinci bir dala kopyalanmaz; yeni dal yeni `jev_classify` ister. Detached HEAD ve korunan dallara bağlama yapılmaz. Dalda rota zaten varsa korunur.
 - **Yalnızca yukarı:** Yeniden sınıflandırma rotayı yalnızca daha ağır bir rotaya taşıyabilir (`quick_fix < bug_investigation < small_change < full_project`). Daha hafif sonuç uygulanmaz, `pendingDowngrade` olarak kaydedilir. Düşürme yalnızca kullanıcının yazdığı `/harness-route <rota>` komutuyla olur: `UserPromptSubmit` hook'u bu komutu kullanıcının prompt'unda görünce uygular. (Hook `ask` yanıtı kullanıcının onay verip vermediğini harness'a bildirmediği için bu yol seçildi; ajan kullanıcı adına prompt yazamaz.)
 
 #### 6.9.2. Etkinleşme
 
-Harness, projenin `.claude/settings.json` dosyasında `harness-init`'in yazdığı işaret kuralı (`permissions.deny` içinde `Edit(.harness/attestations/**)`) varsa **etkindir**. Bu dosya sandbox tarafından her zaman yazmaya kapalı ve Edit kapısıyla korunduğu için ajan harness'ı kapatamaz. İşaret yoksa harness **pasiftir** (kapılar izin verir) ve `SessionStart` `harness init` komutunu önerir. AGY'deki `.harness-ignore` kaçışı taşınmaz (ajan tarafından oluşturulabilir).
+Harness yalnızca eklentinin etkinleştirildiği projelerde yüklenir (proje kapsamlı kurulum, 6.8). Yüklendiği projede, `.claude/settings.json` dosyasında `harness-init`'in yazdığı işaret kuralı (`permissions.deny` içinde `Edit(.harness/attestations/**)`) varsa **etkindir**. Bu dosya sandbox tarafından her zaman yazmaya kapalı ve Edit kapısıyla korunduğu için ajan harness'ı kapatamaz. İşaret yoksa harness **pasiftir** (kapılar izin verir) ve `SessionStart` `harness init` komutunu önerir. AGY'deki `.harness-ignore` kaçışı taşınmaz (ajan tarafından oluşturulabilir).
 
-`pr_review` ve `entropy_sweep` sınıfları ilgili skill'e yönlenir ve üretim kodu kapısı açmaz (entropy-sweep mikro-PR'ları normal PR kapılarından geçer).
+`pr_review` ve `entropy_sweep` sınıfları ilgili skill'e yönlenir ve üretim kodu kapısı açmaz: bu rotalarda üretim kodu düzenlemesi reddedilir. Entropy taramasının bulduğu her temizlik ayrı bir iş olarak yeniden sınıflandırılır (çoğunlukla `quick_fix`) ve kendi kapılarından geçer (kullanıcı kararı, 2026-12-03).
 
 ### 6.10. Bileşenler (taşıma haritası)
 
@@ -224,14 +231,16 @@ Harness, projenin `.claude/settings.json` dosyasında `harness-init`'in yazdığ
 | `agents/*.md` (3) | `agents/*.md` | `model: opus`, `effort: max` (security, pr-auditor), `high` (canon); çıktının sonunda zorunlu JSON verdict bloğu; `jev_*` araçları. |
 | `skills/*` (11) | `skills/*` | Swarm, Gemini, `run_workflow`, `claude -p`, `stamp-gate --verdict` bölümleri çıkarılır; damgalama talimatları harness MCP araçlarına çevrilir. |
 | `rules/AGENTS.md` + platform kuralları | `skills/harness-rules/` (+ platform alt dosyaları) ve `SessionStart` özeti | Platform kuralları ilgili dosya türleri düzenlenirken skill olarak yüklenir. |
-| `mcp_config.json` (elle) | Eklenti bağımlılıkları + README | Bkz. 6.11. |
+| `mcp_config.json` (elle) | Eklenti bağımlılıkları + eklentinin `.mcp.json`'ı (`harness`, `jev`) + README | Bkz. 6.11. |
 | `sidecars/`, swarm, kota | — | Taşınmaz. |
 
 ### 6.11. Eklenti ve MCP Bağımlılıkları
 
 - **`dependencies` (zorunlu):** `superpowers`, `context7`.
 - **Önerilen (doctor INFO, kurulum komutuyla):** `playwright`, `chrome-devtools-mcp`, `github`, `typescript-lsp`, `csharp-lsp`, `swift-lsp`, `kotlin-lsp`, `security-guidance`, `pr-review-toolkit`, `frontend-design`.
-- **Marketplace dışı (README'de elle `claude mcp add`):** `jev` (zorunlu; `run-jev-mcp.sh` anahtar sarmalayıcı deseni korunur), `revenuecat` (yalnız RevenueCat projeleri), `XcodeBuildMCP` (iOS), `graphify` (opsiyonel; AGY'deki PR sonrası güncelleme v1'de yok).
+- **Eklentiyle gelen MCP:** `jev` (zorunlu) eklentinin `.mcp.json`'ında `${CLAUDE_PLUGIN_ROOT}/bin/run-jev-mcp.sh` ile tanımlanır; sarmalayıcı anahtarı `TYPESAFE_API_KEY` ortam değişkeninden veya `~/.config/typesafe/key` (izin 600) dosyasından okur ve sabitlenmiş sürümle `npx -y jev-mcp@<sürüm>` çalıştırır. Böylece `jev` de proje kapsamında gelir; elle `claude mcp add` gerekmez.
+- **Marketplace dışı (README'de, `claude mcp add --scope project`):** `revenuecat` (yalnız RevenueCat projeleri), `XcodeBuildMCP` (iOS), `graphify` (opsiyonel; AGY'deki PR sonrası güncelleme v1'de yok, skill'lerde de yer almaz).
+- Önerilen eklentiler de `--scope project` ile kurulur.
 - Bağımlılık isimleri ve marketplace kimlikleri uygulama sırasında `claude plugin` ile doğrulanır.
 
 ### 6.12. Dil ve Doküman Kuralı
@@ -243,9 +252,9 @@ AGY ile aynı: kod, tanımlayıcılar ve kod içi dokümantasyon İngilizce; rep
 #### 6.13.1. Belirsizlik Kapısı (Clarification Gate)
 
 - **Ne zaman:** Her rotada üretim kodu düzenlemesinden önce. `full_project`'te spec + plan üzerinde; `small_change`'de plan üzerinde; `quick_fix` ve `bug_investigation`'da kullanıcı isteği + kök neden notu üzerinde.
-- **Nasıl:** `harness_clarify(targets)` (harness MCP) çapraz model inceleyiciyi (6.5 ile aynı sağlayıcı zinciri) **yalnızca belirsizlik avı** için çalıştırır: tanımsız terimler, çelişkiler, eksik kenar durumlar, ölçülemeyen kabul kriterleri, sessiz varsayımlar, teknik seçim belirsizlikleri. Çıktı `clarifications.json`: her soru için `id`, `soru`, `neden önemli`, `durum: open|answered`.
+- **Nasıl:** `harness_clarify(request?)` (harness MCP; hedef dosyaları ajandan almaz, dalda değişen spec/plan dosyalarını kendisi belirler; `request` yalnızca spec/plan'ı olmayan rotalarda kullanılır) çapraz model inceleyiciyi (6.5 ile aynı sağlayıcı zinciri) **yalnızca belirsizlik avı** için çalıştırır: tanımsız terimler, çelişkiler, eksik kenar durumlar, ölçülemeyen kabul kriterleri, sessiz varsayımlar, teknik seçim belirsizlikleri. Çıktı `clarifications.json`: her soru için `id`, `soru`, `neden önemli`, `durum: open|answered`.
 - **Kapı:** `open` soru varken üretim kodu düzenlemesi reddedilir (PreToolUse Edit).
-- **Soru sormak gözlenir:** Ajan soruları kullanıcıya `AskUserQuestion` ile sorar. PostToolUse(`AskUserQuestion`) hook'u yanıtı alır ve soru metni bir `clarifications.json` maddesiyle eşleşiyorsa (`id` soru metninde etiket olarak yer alır, ör. `[C-3]`) maddeyi `answered` yapar ve yanıtı kaydeder. Ajan bir soruyu kendi kendine "yanıtlanmış" işaretleyemez.
+- **Soru sormak gözlenir:** Ajan soruları kullanıcıya `AskUserQuestion` ile sorar. PostToolUse(`AskUserQuestion`) hook'u yanıtı alır ve sorulan metin hem `[C-n]` etiketini hem de kayıtlı soru metnini birebir (boşluk normalize edilerek) içeriyorsa maddeyi `answered` yapar ve yanıtı kaydeder. Ajan bir soruyu kendi kendine "yanıtlanmış" işaretleyemez.
 - **Kapsam:** Teknik ve teknik olmayan tüm sorular kullanıcıya sorulur (kullanıcı kararı). Yanıtlar spec/plan'a işlenir; spec değişirse `harness_clarify` yeniden çalışır ve yeni sorular kapıyı tekrar kapatır.
 - **Yürütme sırasında ortaya çıkan belirsizlik:** Ajan `harness_clarify_add(soru, neden)` ile yeni bir `open` madde açar; kapı yeniden kapanır, soru sorulup yanıtlanınca açılır. `pr-auditor` ve TDD incelemesi, spec'te karşılığı olmayan davranışları "kayıt dışı varsayım" bulgusu olarak raporlar (Important).
 
@@ -298,7 +307,10 @@ Her faz kendi spec bölümüne referans veren ayrı bir plan ve PR'dır. **Dogfo
 - **Private ücretsiz repolarda sunucu engeli yok:** `main` koruma Action'ı engellemez, tespit edip revert PR'ı açar. Ajan için asıl engel ağ kapısıdır.
 - **Sandbox dışındaki diğer MCP sunucuları:** Yeni eklenen bir MCP sunucusu GitHub'a yazabiliyorsa ağ kapısını atlatabilir. Azaltma: GitHub yazma araçları adına göre geniş matcher ile reddedilir; `harness-doctor` GitHub'a yazabilecek yeni MCP sunucularını uyarı olarak listeler.
 - **Ücretsiz model gizliliği:** TDD incelemesinde diff, OpenRouter ücretsiz modellerine gidebilir; kullanıcı bunu kabul etti.
-- **Sandbox desteklenmeyen platform:** Harness `enforcement: off` durumunda kalır ve üretim kodu düzenlemeyi reddeder.
+- **Sandbox desteklenmeyen platform:** Harness `enforcement: off` durumunda kalır ve üretim kodu düzenlemeyi reddeder. WSL1 `/proc/version` ile ayırt edilir.
+- **Proje kapsamlı kurulumun sınırı:** Kullanıcı kendi yerel veya kullanıcı ayarlarında eklentiyi (`enabledPlugins: false`) ya da hook'ları (`disableAllHooks`) kapatırsa yerel kapılar hiç çalışmaz; ajan bu dosyalara yazamaz. Bu bilinçli bir kullanıcı eylemidir; CI ve `main` koruma Action'ı yine çalışır, `harness-doctor` durumu raporlar.
+- **`main` koruma Action'ı ve güvenilmeyen commit:** `push` olayında workflow, `main`'e gelen commit'teki tanımdan çalışır; kapı dışı bir commit workflow dosyasını da değiştirmişse koruma etkisizleşebilir. Ücretsiz private repolarda bunun sunucu tarafı çözümü yoktur; asıl engel ajanın GitHub'a ulaşamamasıdır.
+- **Bash ile repo içi dosya yazımı:** Bash, proje içinde Edit kapısını atlayarak dosya yazabilir (ör. `.github/workflows/`). Bu yerel olarak engellenmez; `harness-gates` `pull_request_target` ile taban daldaki tanımdan çalıştığı ve imzalı attestation'ı doğruladığı için uzak tarafta yakalanır.
 
 ## Teknik Terimler Sözlüğü
 
@@ -316,6 +328,7 @@ Her faz kendi spec bölümüne referans veren ayrı bir plan ve PR'dır. **Dogfo
 | **Uzak Repo Kapısı** | Bash'in GitHub'a ağ erişimi kapatılarak push, PR ve merge işlemlerinin yalnızca kapıları doğrulayan harness MCP araçlarıyla yapılması. |
 | **Belirsizlik Kapısı (Clarification Gate)** | Spec/plan'daki açık sorular kullanıcıya sorulup yanıtlanmadan üretim kodu yazılmasını engelleyen kapı. |
 | **Harness Seviye II (İş Hattı Otonomisi)** | Ajanın tasarım, kodlama, test ve güvenlik denetimini devraldığı; insanın gereksinimi verip soruları yanıtladığı ve onay noktalarında karar verdiği işleyiş. |
+| **Proje Kapsamlı Kurulum** | Eklentinin kullanıcının tüm projelerine değil, yalnızca `.claude/settings.json` dosyasında etkinleştirildiği projeye kurulması. |
 | **Mutasyon Testi** | Koda küçük bilinçli hatalar enjekte edip testlerin bunları yakalayıp yakalamadığını ölçen yöntem; test kalitesinin göstergesi. |
 | **Test Kahini (Test Oracle)** | Uygulamadan bağımsız yazılmış ve mühürlenmiş, kodun doğru davranıp davranmadığına karar veren kabul testleri. |
 | **Ruleset** | GitHub'da dal koruma ve zorunlu durum kontrollerini tanımlayan kural seti. |

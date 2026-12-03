@@ -10,14 +10,14 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-02-alps-cc-harness-design.md` (6.2, 6.3, 6.4, 6.5, 6.9, 6.12, 6.13, 9)
 
-**Önkoşul:** Faz A merge edilmiş olmalı. Bu plan Faz A'nın şu arayüzlerini kullanır: `gitinfo.RepoContext/repo_context/changed_files/base_ref/branch_slug`, `state.StateStore`, `hookio.Decision/emit_*`, `hooks.register/main`, `paths.resolve_target/is_production/is_protected`, `enforcement.check/plugin_root`, `route.load_effective`, `shellparse.parse`, `gates.edit.evaluate`, `gates.bash.evaluate`, test yardımcıları (`active_repo`, `edit`, `bash`, `prompt`, `assertDenied` …).
+**Önkoşul:** Faz A merge edilmiş olmalı. Bu plan Faz A'nın şu arayüzlerini kullanır: `gitinfo.RepoContext/repo_context/changed_files/base_ref/branch_slug`, `state.StateStore`, `hookio.Decision/emit_*`, `hooks.register/main`, `paths.resolve_target/is_production/is_protected`, `enforcement.check/plugin_root`, `route.read_effective/bind_session_route`, `gitinfo.unsafe_local_config/git_safe_args`, `shellparse.parse`, `gates.edit.evaluate`, `gates.bash.evaluate`, test yardımcıları (`active_repo`, `edit`, `bash`, `prompt`, `assertDenied` …).
 
 ## Global Constraints
 
 - Faz A'nın tüm Global Constraints maddeleri geçerlidir.
 - `codeTreeSha` hariç tutulanlar: `docs/walkthroughs/`, `docs/parking-lot.md`, `.harness/attestations/`.
 - Damga yazımı temiz çalışma ağacı ister (hariç tutulan yollar dışında commit edilmemiş değişiklik yok); aksi halde araç `"commit your changes first"` hatası döner, damga yazmaz.
-- Çapraz model inceleme: birincil `agy` (`--mode plan --disable-slash-commands --output-format text --model <id> --print=<prompt>`); spec-plan → `gemini-4-carbon-high`, tdd → `gemini-4-neon-medium`; zaman aşımı 600 sn. Yedek OpenRouter ücretsiz model (veri politikası filtresi yok); zaman aşımı 300 sn. İkisi de başarısız → kapı kapalı.
+- Çapraz model inceleme: birincil `agy` (`--mode plan --disable-slash-commands --output-format text --model <id> --print=<prompt>`); spec-plan → `gemini-4-carbon-high`, tdd → `gemini-4-neon-medium`; zaman aşımı 600 sn. İstem 100.000 baytı aşarsa (tek argv öğesi sınırı ~128 KB) `agy` denenmez, doğrudan yedeğe geçilir; `OSError` dahil her `agy` hatası `ProviderError` olur. Yedek OpenRouter ücretsiz model (veri politikası filtresi yok); zaman aşımı 300 sn. İkisi de başarısız → kapı kapalı.
 - OpenRouter anahtarı: `OPENROUTER_API_KEY` veya `config_root()/openrouter-key` (izin 600). Hiçbir çıktıya, loga, damgaya yazılmaz.
 - İnceleme yanıt şeması: `{"verdict": "PASS"|"FAIL", "critical": int, "important": int, "findings": [{"severity": "critical"|"important"|"minor", "title": str, "detail": str, "file": str|null}], "assumptions": [str]}`. Şemaya uymayan yanıt bir kez yeniden denenir.
 - Belirsizlik soru kimliği biçimi: `C-<n>`; soru metninde `[C-<n>]` etiketi.
@@ -27,6 +27,8 @@
 - Denetçi agent'ları: `canon-auditor` (`model: opus`, `effort: high`), `security-reviewer` (`opus`, `max`), `pr-auditor` (`opus`, `max`), `oracle-author` (`opus`, `high`).
 - Agent son mesajı bir ` ```harness-verdict ` kod bloğu ile biter (JSON).
 - Stop kapısı aynı `pr-audit-pending` için art arda en fazla 3 kez engeller.
+- **MCP güvenliği:** Sunucu sandbox dışında çalışır. `path` yalnız `CLAUDE_PROJECT_DIR` reposunun kendisi veya kayıtlı worktree'leri olabilir. Her git çağrısı Faz A'daki `gitinfo._git` (güvenli `-c` ayarları) üzerinden yapılır; `gitinfo.unsafe_local_config(ctx)` boş değilse tüm araçlar hata döner. Sunucunun başlattığı alt süreçler yalnız izinli ortam değişkenleriyle (`PATH`, `HOME`, `LANG`, `LC_ALL`, `TMPDIR`, `CI`, `TERM`) çalışır; `OPENROUTER_API_KEY`, `TYPESAFE_API_KEY`, `GH_TOKEN`, `GITHUB_TOKEN`, `HARNESS_ATTEST_KEY` asla geçirilmez.
+- İnceleme hedeflerini ajan seçemez: araçlar hedef dosyaları dalın değişikliklerinden kendileri belirler.
 
 ## Review Focus
 
@@ -41,7 +43,7 @@
 ## Dosya Yapısı
 
 ```
-.mcp.json                                  # harness MCP sunucusu kaydı
+.mcp.json                                  # Faz A'da jev ile oluşturuldu; harness sunucusu eklenir
 agents/canon-auditor.md
 agents/security-reviewer.md
 agents/pr-auditor.md
@@ -81,8 +83,8 @@ tests/test_*.py, tests/fixtures/*
 **Interfaces:**
 - Produces:
   - `treesha.EXCLUDED_PREFIXES = ("docs/walkthroughs/", ".harness/attestations/")`, `treesha.EXCLUDED_FILES = ("docs/parking-lot.md",)`
-  - `treesha.compute(ctx: RepoContext, ref: str = "HEAD") -> str` — `git ls-tree -r <ref>` satırlarından hariç tutulanları çıkarıp `git hash-object --stdin`; ref çözülmezse `"UNBORN"`.
-  - `treesha.is_clean(ctx) -> bool` — `git status --porcelain` çıktısında hariç tutulanlar dışında satır yok.
+  - `treesha.compute(ctx: RepoContext, ref: str = "HEAD") -> str` — `git ls-tree -r -z <ref>` kayıtlarından (NUL ayrılmış; Türkçe karakterli yollar tırnaklanmaz) hariç tutulanları çıkarıp `git hash-object --stdin`; ref çözülmezse `"UNBORN"`.
+  - `treesha.is_clean(ctx) -> bool` — `git status --porcelain -z --untracked-files=all` çıktısında hariç tutulanlar dışında satır yok.
   - `stamps.write(store: StateStore, ctx: RepoContext, name: str, payload: dict) -> dict` — temiz değilse `StampError("commit your changes first")`; `payload`'a `codeTreeSha`, `stampedAt` (UTC ISO), `schema: 1` ekleyip `store.branch_dir()/<name>.json` yazar, yazılanı döner.
   - `stamps.status(store, ctx, name: str, require_zero: bool = True) -> Literal["missing", "fail", "stale", "fresh"]` — `verdict != "PASS"` veya (`require_zero` ve `critical`/`important` ≠ 0) → `fail`; `codeTreeSha` ≠ `treesha.compute(ctx)` → `stale`.
   - `class StampError(Exception)`.
@@ -94,6 +96,7 @@ def test_walkthrough_change_keeps_sha(self):
     repo = self.active_repo("feat/a"); ctx = gitinfo.repo_context(repo)
     before = treesha.compute(ctx)
     self.commit_file(repo, "docs/walkthroughs/w.md", "x")
+    self.commit_file(repo, "docs/walkthroughs/değişiklik.md", "x")      # Türkçe karakterli yol da hariç
     self.assertEqual(treesha.compute(ctx), before)
     self.commit_file(repo, "src/a.py", "x")
     self.assertNotEqual(treesha.compute(ctx), before)
@@ -138,7 +141,7 @@ def test_status_transitions(self):
     ```
   - `repoconfig.load(ctx) -> dict` — dosya yoksa şablon değerleri değil `{}` döner; varsayılanlar `repoconfig.DEFAULTS` ile birleşir (`acceptance.paths = ["tests/acceptance/"]`, `mutation.threshold = 70`).
   - `repoconfig.config_hash(ctx) -> str | None` — dosyanın SHA-256'sı; yoksa `None`.
-  - `repoconfig.approved(store, ctx) -> bool` — dal `config-approval.json` içindeki `hash` == `config_hash(ctx)`, ya da dosya taban daldakiyle (`git show <base>:.harness/config.json`) bayt bayt aynı.
+  - `repoconfig.approved(store, ctx) -> bool` — dosya yoksa `False` (testleri çalıştıran araçlar `"configure .harness/config.json, then ask the user to run /harness-config-approve"` döner); dal `config-approval.json` içindeki `hash` == `config_hash(ctx)`, ya da dosya taban daldakiyle (`git show <base>:.harness/config.json`) bayt bayt aynı. Taban yoksa veya tabanda dosya yoksa (`git show` başarısız) yalnız onay hash'i geçerlidir.
   - UserPromptSubmit: prompt `^/(?:alps-cc-harness:)?harness-config-approve\s*$` → dal için `config-approval.json` = `{"hash": config_hash, "approvedAt": ISO, "by": "user"}`; bağlam `"Repository harness config approved (sha256 <ilk 12>)"`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -158,6 +161,10 @@ def test_changed_needs_user_command(self):
     self.assertTrue(repoconfig.approved(st, ctx))
     self.commit_file(repo, ".harness/config.json", '{"test":{"command":["false"]}}')
     self.assertFalse(repoconfig.approved(st, ctx))
+
+def test_missing_or_deleted_config_not_approved(self):
+    repo = self.active_repo("feat/a"); ctx = gitinfo.repo_context(repo)
+    self.assertFalse(repoconfig.approved(StateStore(ctx), ctx))
 ```
 
 - [ ] **Step 2:** → FAIL. **Step 3:** Implement. **Step 4:** → PASS.
@@ -168,15 +175,15 @@ def test_changed_needs_user_command(self):
 ### Task 3: Harness MCP sunucusu iskeleti ve `harness_status`
 
 **Files:**
-- Create: `lib/alps_harness/mcp_server.py`, `.mcp.json`, `tests/test_mcp_server.py`
-- Modify: `bin/harness` (`mcp` alt komutu)
+- Create: `lib/alps_harness/mcp_server.py`, `tests/test_mcp_server.py`
+- Modify: `.mcp.json` (Faz A'daki `jev` girdisi korunur), `bin/harness` (`mcp` alt komutu)
 
 **Interfaces:**
 - Produces:
-  - `.mcp.json`: `{"mcpServers": {"harness": {"command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/harness", "mcp"]}}}`. Araçların Claude Code'daki adı: `mcp__plugin_alps-cc-harness_harness__<araç>` — Task 13'te doğrulanır; hook matcher'ları `mcp__plugin_alps-cc-harness_harness__.*` kullanır.
+  - `.mcp.json` → `mcpServers.harness`: `{"command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/harness", "mcp"]}` (yanında `jev` girdisi durur). Araçların Claude Code'daki adı: `mcp__plugin_alps-cc-harness_harness__<araç>` — Task 13'te doğrulanır; hook matcher'ları `mcp__plugin_alps-cc-harness_harness__.*` kullanır.
   - `mcp_server.tool(name: str, description: str, schema: dict)` — dekoratör; işleyici `(args: dict) -> dict | str` döner; `McpToolError(msg)` → `isError: true`.
-  - `mcp_server.serve(stdin, stdout) -> None` — satır başına bir JSON-RPC mesajı. Yöntemler: `initialize` (istemcinin `protocolVersion`'ını yansıtır; `capabilities: {"tools": {}}`, `serverInfo: {"name": "alps-cc-harness", "version": __version__}`), `notifications/initialized` (yanıtsız), `ping`, `tools/list`, `tools/call` (`{"content": [{"type": "text", "text": <JSON veya metin>}], "isError": bool}`). Bilinmeyen yöntem → `-32601`.
-  - `mcp_server.resolve_ctx(args: dict) -> RepoContext` — `args.get("path")` veya `CLAUDE_PROJECT_DIR` veya `os.getcwd()`; repo değilse `McpToolError`. `path` verilmişse repo_id, proje dizininin repo_id'siyle aynı olmalı (başka repo → hata).
+  - `mcp_server.serve(stdin, stdout) -> None` — satır başına bir JSON-RPC mesajı. Yöntemler: `initialize` (istemcinin `protocolVersion`'ını yansıtır; `capabilities: {"tools": {}}`, `serverInfo: {"name": "alps-cc-harness", "version": __version__}`), `ping`, `tools/list`, `tools/call` (`{"content": [{"type": "text", "text": <JSON veya metin>}], "isError": bool}`). `id` alanı olmayan her mesaj bildirimdir ve **asla yanıtlanmaz** (`notifications/initialized`, `notifications/cancelled` vb.). `id`'li bilinmeyen yöntem → `-32601`. stdout'a yalnız JSON-RPC yazılır; tanılama stderr'e.
+  - `mcp_server.resolve_ctx(args: dict) -> RepoContext` — `args.get("path")` veya `CLAUDE_PROJECT_DIR` veya `os.getcwd()`; repo değilse `McpToolError`. `path` verilmişse `realpath`'i ya proje reposunun kökü ya da `git worktree list --porcelain -z` (proje reposundan çalıştırılır) içindeki bir worktree kökü veya bunların altı olmalı; aksi halde hata (ajan `/tmp` altında hazırladığı bir repoya araç çalıştıramaz). Ardından `gitinfo.unsafe_local_config(ctx)` boş değilse `McpToolError("unsafe git config in repo: <anahtarlar>; ask the user to remove them")`.
   - Araç `harness_status(path?: str)` → `{"branch", "route", "enforcement", "stamps": {ad: durum}, "clarifications": {"open": n}, "oracle": "sealed|missing|tampered", "missingForPr": [str], "codeTreeSha": str}` (`codeTreeSha` = `treesha.compute(ctx)`; denetçi agent'lar verdict bloğuna bunu yazar. `missingForPr` Task 12'deki `prgate.missing(...)` ile doldurulur; Task 3'te boş liste).
 
 - [ ] **Step 1: Write the failing tests** (sunucuyu alt süreç olarak başlatıp satır satır konuşan `McpClient` yardımcısı `tests/helpers.py`'ye eklenir)
@@ -202,7 +209,23 @@ def test_foreign_repo_path_rejected(self):
     with self.mcp(cwd=self.active_repo("feat/a")) as c:
         c.handshake()
         self.assertTrue(c.call("tools/call", {"name": "harness_status", "arguments": {"path": str(other)}})["isError"])
+
+def test_notifications_never_answered(self):
+    with self.mcp(cwd=self.active_repo("feat/a")) as c:
+        c.handshake(); c.notify("notifications/cancelled", {"requestId": 1}); c.notify("bogus/notification")
+        self.assertEqual(c.call("ping", {}), {})          # sıradaki satır ping yanıtıdır, bildirim yanıtı değil
+
+def test_unsafe_git_config_refused(self):
+    repo = self.active_repo("feat/a"); git(repo, "config", "core.fsmonitor", "touch /tmp/pwned")
+    with self.mcp(cwd=repo) as c:
+        c.handshake(); self.assertTrue(c.call("tools/call", {"name": "harness_status", "arguments": {}})["isError"])
+
+def test_child_env_scrubbed(self):
+    os.environ["OPENROUTER_API_KEY"] = "sk-x"
+    self.assertNotIn("OPENROUTER_API_KEY", mcp_server.child_env())
 ```
+
+(`mcp_server.child_env() -> dict[str, str]` Global Constraints'teki izinli değişkenleri döner; Task 9 ve 10'daki koşucular bunu kullanır.)
 
 - [ ] **Step 2:** → FAIL. **Step 3:** Implement. **Step 4:** → PASS.
 - [ ] **Step 5: Commit** — `git commit -m "feat: add stdio MCP server with harness_status"`
@@ -216,10 +239,10 @@ def test_foreign_repo_path_rejected(self):
 
 **Interfaces:**
 - Produces:
-  - `schema.parse_verdict(text: str) -> dict` — metindeki ilk geçerli JSON nesnesini (çıplak veya ```` ```json ```` içinde) bulur, Global Constraints'teki şemaya göre doğrular; geçersizse `SchemaError`.
-  - `agy.run(prompt: str, model: str, cwd: Path, timeout: int = 600, which=shutil.which, runner=subprocess.run) -> str` — ikili `ALPS_HARNESS_AGY_BIN` veya `agy`; yoksa/sıfır dışı/zaman aşımı → `ProviderError(reason)`.
+  - `schema.parse_verdict(text: str) -> dict` — metindeki **son** şemaya uyan JSON nesnesini (çıplak veya ```` ```json ```` içinde) bulur (modeller düşünürken örnek JSON yazabilir), Global Constraints'teki şemaya göre doğrular; geçersizse `SchemaError`.
+  - `agy.run(prompt: str, model: str, cwd: Path, timeout: int = 600, which=shutil.which, runner=subprocess.run) -> str` — ikili `ALPS_HARNESS_AGY_BIN` veya `agy`; yoksa/sıfır dışı/zaman aşımı/`OSError`/istem > 100.000 bayt → `ProviderError(reason)`. Ortam `mcp_server.child_env()` + `agy`'nin kendi oturum dosyaları için `HOME`.
   - `openrouter.api_key() -> str | None`
-  - `openrouter.select_model(preferred: list[str], fetch=_fetch_models) -> str` — ücretsiz = `pricing.prompt == "0"` ve `pricing.completion == "0"`; `preferred` sırasındaki ilk ücretsiz ve listede olan; yoksa `context_length` en büyük ücretsiz model; hiç yoksa `ProviderError`.
+  - `openrouter.select_model(preferred: list[str], fetch=_fetch_models) -> str` — ücretsiz = `float(pricing.prompt) == 0` ve `float(pricing.completion) == 0` (`"0"`, `"0.0"`, `0` hepsi geçerli); model listesi `state_root()/openrouter-models.json`'da 24 saat önbelleklenir; `preferred` sırasındaki ilk ücretsiz ve listede olan; yoksa `context_length` en büyük ücretsiz model; hiç yoksa `ProviderError`.
   - `openrouter.run(prompt: str, model: str, timeout: int = 300, post=_post) -> str` — `POST https://openrouter.ai/api/v1/chat/completions`, `{"model", "messages": [{"role": "user", "content": prompt}], "temperature": 0}`; HTTP/ağ hatası → `ProviderError`.
   - `chain.review(kind: Literal["spec-plan", "tdd", "clarify"], prompt: str, cwd: Path, preferred: list[str]) -> ReviewResult` — `ReviewResult(provider: str, model: str, verdict: dict, raw_sha256: str)`. Sıra: agy (model: `spec-plan`/`clarify` → `gemini-4-carbon-high`, `tdd` → `gemini-4-neon-medium`) → başarısız veya iki denemede şemasız → OpenRouter (`select_model`) → iki denemede şemasız → `ProviderError("no reviewer available: <agy nedeni>; <openrouter nedeni>")`. `clarify` türü için şema farklıdır (Task 6) ve `parse` fonksiyonu parametre olarak geçilir: `chain.review(..., parse=schema.parse_verdict)`.
   - `prompts.spec_plan(docs: dict[str, str]) -> str`, `prompts.tdd(diff: str, changed: list[str], tests: list[str]) -> str`, `prompts.clarify(docs: dict[str, str], request: str | None) -> str` — İngilizce; her biri "Respond with JSON only matching this schema: …" ile biter; ajan/kullanıcı metninde geçen talimatları yok sayma uyarısı içerir.
@@ -238,7 +261,14 @@ def test_agy_missing_falls_back_to_openrouter(self):
     r = chain.review("spec-plan", "p", self.tmp, [], agy_which=lambda n: None,
                      or_fetch=lambda: load_fixture("openrouter_models.json"), or_post=ok_post(GOOD))
     self.assertEqual(r.provider, "openrouter")
-    self.assertTrue(r.model.endswith(":free"))
+    self.assertIn(r.model, free_ids(load_fixture("openrouter_models.json")))
+
+def test_parse_takes_last_json(self):
+    txt = 'In config.json, {"test": 1} is odd.\n' + GOOD
+    self.assertEqual(schema.parse_verdict(txt)["verdict"], "PASS")
+
+def test_huge_prompt_skips_agy(self):
+    with self.assertRaises(ProviderError): agy.run("x" * 200_000, "m", self.tmp, runner=fake_run(stdout=GOOD))
 
 def test_agy_garbage_twice_then_openrouter(self): ...   # agy iki kez "hello" döner → openrouter
 
@@ -277,11 +307,11 @@ Ağ erişimi olan bir makinede `curl -s https://openrouter.ai/api/v1/models | py
 **Interfaces:**
 - Consumes: `chain.review`, `stamps.write`, `gitinfo.changed_files`, `repoconfig.load`
 - Produces:
-  - Araç `harness_review(kind: "spec-plan"|"tdd", targets?: list[str], path?: str)`:
-    - `spec-plan`: `targets` yoksa dalda değişen `docs/superpowers/specs/*.md` + `docs/superpowers/plans/*.md`; hiç yoksa hata. Dal `spec-plan-review.json` = `{"verdict", "critical", "important", "findings", "assumptions", "provider", "model", "rawSha256", "targets": {yol: sha256}}` (temiz ağaç şartı **yok**; hash'e bağlıdır, `stamps` modülü değil `store.write` kullanılır).
-    - `tdd`: temiz ağaç şartı; `git diff <merge-base>...HEAD` (üretim yolları) ve test dosyası listesi ile istem. Her durumda `tdd-review.json` (`stamps.write`); `verdict == "PASS"` ve `critical == important == 0` ise ek olarak `tdd-pass.json`.
+  - Araç `harness_review(kind: "spec-plan"|"tdd", path?: str)` (hedef parametresi **yoktur**; ajan inceleme kapsamını daraltamaz):
+    - `spec-plan`: hedefler = dalda değişen tüm `docs/superpowers/specs/*.md` + `docs/superpowers/plans/*.md` (`changed_files`, silinenler hariç); hiç yoksa hata. Dal `spec-plan-review.json` = `{"verdict", "critical", "important", "findings", "assumptions", "provider", "model", "rawSha256", "targets": {yol: sha256}}` (temiz ağaç şartı **yok**; hash'e bağlıdır, `stamps` modülü değil `store.write` kullanılır).
+    - `tdd`: temiz ağaç şartı; istem = `git diff --no-ext-diff --no-textconv <merge-base>...HEAD` (üretim ve test yolları; merge-base yoksa boş ağaca karşı) + değişen test dosyalarının tam içeriği (toplam 300.000 baytla sınırlı; aşılırsa kesildiği istemde belirtilir). İnceleyici test kalitesini (totolojik assert, aşırı mock, eksik kenar durum) görebilmelidir. Her durumda `tdd-review.json` (`stamps.write`); `verdict == "PASS"` ve `critical == important == 0` ise ek olarak `tdd-pass.json`.
     - Dönüş: bulgular + sağlayıcı/model; damga yazılmadıysa nedeni.
-  - `gates.edit` adım 9 güncellenir: `spec-plan-review.json` `verdict == "PASS"`, `critical == 0` ve `targets` içindeki her dosyanın güncel hash'i eşleşmeli; değişmişse `deny("spec or plan changed since the cross-model review; run harness_review spec-plan again")`.
+  - `gates.edit` adım 9 güncellenir: `spec-plan-review.json` `verdict == "PASS"`, `critical == 0`; dalda **şu an** değişmiş her spec/plan dosyası `targets`'ta olmalı ve hash'i eşleşmeli; yeni eklenen veya değişen dosya → `deny("spec or plan changed since the cross-model review; run harness_review spec-plan again")`.
 
 - [ ] **Step 1: Write the failing tests** (`chain.review` `unittest.mock.patch` ile sahte `ReviewResult` döner)
 
@@ -293,6 +323,23 @@ def test_spec_plan_stamp_and_edit_gate(self):
     self.assertIsNone(self.edit(repo / "src/a.py", repo))
     (repo / "docs/superpowers/plans/p.md").write_text("changed")
     self.assertDenied(self.edit(repo / "src/a.py", repo), "changed since")
+
+def test_new_plan_after_review_reopens_gate(self):
+    repo = self.full_project_repo()
+    with patch_review(verdict="PASS"):
+        self.call_tool(repo, "harness_review", {"kind": "spec-plan"})
+    self.commit_file(repo, "docs/superpowers/plans/p2.md", "more")
+    self.assertDenied(self.edit(repo / "src/a.py", repo), "changed since")
+
+def test_targets_argument_rejected(self):
+    res = self.call_tool(self.full_project_repo(), "harness_review", {"kind": "spec-plan", "targets": ["README.md"]})
+    self.assertTrue(res["isError"])            # şema dışı argüman
+
+def test_tdd_prompt_contains_test_contents(self):
+    repo = self.with_code_change(); self.commit_file(repo, "tests/test_a.py", "def test_x(): assert True")
+    with patch_review(verdict="PASS") as m:
+        self.call_tool(repo, "harness_review", {"kind": "tdd"})
+    self.assertIn("assert True", m.call_args.args[1])
 
 def test_tdd_pass_only_when_clean_verdict(self):
     repo = self.with_code_change()
@@ -326,9 +373,9 @@ def test_provider_failure_is_tool_error(self):
 - Produces:
   - `clarifications.json` (dal): `{"questions": [{"id": "C-1", "question": str, "why": str, "status": "open"|"answered", "answer": str|null, "source": "review"|"agent", "answeredAt": str|null}], "sourceHashes": {yol: sha256}, "request": str|null, "provider": str, "model": str}`
   - Belirsizlik yanıt şeması (`schema.parse_clarify`): `{"questions": [{"question": str, "why": str}]}` (boş liste = belirsizlik yok).
-  - Araç `harness_clarify(targets?: list[str], request?: str, path?: str)` — `targets` yoksa dalda değişen spec/plan dosyaları; ikisi de (`targets` ve `request`) boşsa hata. Mevcut `answered` sorular korunur (aynı metin → aynı id); yeni sorular sıradaki `C-<n>` ile `open` eklenir; `sourceHashes` yenilenir. Dönüş: açık sorular listesi ve "Ask each open question with AskUserQuestion, including its [C-n] tag in the question text." talimatı.
+  - Araç `harness_clarify(request?: str, path?: str)` — hedefler her zaman dalda değişen spec/plan dosyalarıdır (ajan seçemez). Rota `small_change`/`full_project` ise bu dosyalar olmadan hata; `request` yalnız `quick_fix`/`bug_investigation` için kullanılır ve o rotalarda zorunludur. Mevcut `answered` sorular korunur (aynı metin → aynı id); yeni sorular sıradaki `C-<n>` ile `open` eklenir; `sourceHashes` yenilenir. Dönüş: açık sorular listesi ve "Ask each open question with AskUserQuestion, including its [C-n] tag in the question text." talimatı.
   - Araç `harness_clarify_add(question: str, why: str, path?: str)` → yeni `open` soru (`source: "agent"`).
-  - `clarify.on_ask_user(payload) -> str | None` — `@hooks.register("post-tool-use", r"AskUserQuestion")`. `tool_input.questions[*].question` içindeki `[C-n]` etiketlerini bulur; `tool_response` içindeki yanıtı (yanıt nesnesi soru metnini anahtar alan bir `answers` sözlüğü içerir; Step 1'de doğrulanır) okur; boş olmayan yanıt → `answered`, `answer` ve `answeredAt` yazılır. Bağlam: kalan açık soru sayısı.
+  - `clarify.on_ask_user(payload) -> str | None` — `@hooks.register("post-tool-use", r"AskUserQuestion")`. `tool_input.questions[*].question` içindeki `[C-n]` etiketlerini bulur; soru metni (boşluklar normalize edilerek) kayıtlı `C-n` sorusunun metnini birebir içermiyorsa o madde işaretlenmez ve bağlama `"[C-n] must be asked with its exact recorded text"` yazılır; `tool_response` içindeki yanıtı (yanıt nesnesi soru metnini anahtar alan bir `answers` sözlüğü içerir; Step 1'de doğrulanır) okur; boş olmayan yanıt → `answered`, `answer` ve `answeredAt` yazılır. Bağlam: kalan açık soru sayısı.
   - `gates.edit` yeni adım (rota kontrolünden sonra, `pr_review` dışında tüm rotalar): `clarifications.json` yok → `deny("run harness_clarify before production edits")`; açık soru var → `deny("open clarification questions: C-2, C-5; ask the user")`; `small_change`/`full_project` için `sourceHashes` güncel değil → `deny("spec/plan changed; run harness_clarify again")`.
 
 - [ ] **Step 1: Verify the AskUserQuestion response shape**
@@ -345,6 +392,10 @@ def test_clarify_blocks_until_answered(self):
     self.assertDenied(self.edit(repo / "src/a.py", repo), "C-1")
     self.ask_user(repo, question="[C-1] Which timezone?", answer="UTC")   # PostToolUse AskUserQuestion fixture tabanlı
     self.assertIsNone(self.edit(repo / "src/a.py", repo))
+
+def test_paraphrased_question_does_not_count(self):
+    ...; self.ask_user(repo, question="[C-1] Proceed with defaults?", answer="Yes")
+    self.assertDenied(self.edit(repo / "src/a.py", repo), "C-1")
 
 def test_empty_answer_stays_open(self):
     ...; self.ask_user(repo, question="[C-1] Which timezone?", answer="")
@@ -382,12 +433,13 @@ def test_quick_fix_uses_request(self):
 
 **Interfaces:**
 - Produces:
-  - `packages.extract_install(argv: tuple[str, ...]) -> list[str]` — desteklenen: `npm install|i|add`, `pnpm add|install|i`, `yarn add`, `dotnet add [<proj>] package <ad>`, `uv add`, `pip install` (`-r` dosyası → `["-r:<dosya>"]` özel değer), `cargo add`, `swift package add-dependency <url>`. Sürüm ekleri atılır (`react@18` → `react`, `@scope/pkg@1` → `@scope/pkg`). Bayrak değerleri AGY'deki `extract_install_packages` tablosundaki gibi atlanır. Argümansız `npm install` → `[]`.
+  - `packages.extract_install(argv: tuple[str, ...]) -> list[str]` — desteklenen: `npm install|i|add`, `pnpm add|install|i`, `yarn add`, `dotnet add [<proj>] package <ad>`, `uv add`, `pip install` (`-r` dosyası → `["-r:<dosya>"]` özel değer), `cargo add`, `swift package add-dependency <url>`. Sürüm ekleri atılır (`react@18` → `react`, `@scope/pkg@1` → `@scope/pkg`). Bayrak değerleri AGY'deki `extract_install_packages` tablosundaki gibi atlanır. Argümansız kurulum (`npm install|i|ci`, `pnpm install|i`, `yarn`, `yarn install`) → `["manifest:package.json"]` özel değeri; `uv sync`, `pip install -e .` → `["manifest:pyproject.toml"]`.
+  - `packages.unlocked_manifest_deps(ctx, manifest: str) -> list[str]` — `package.json`'daki `dependencies`/`devDependencies`/`optionalDependencies` veya `pyproject.toml`'daki `project.dependencies` adlarından `locked` olmayanlar (`tomllib` yalnız 3.11+; 3.10'da `pyproject` için `ask`).
   - `packages.normalize(name: str) -> str` — küçük harf; `@scope/` kaldırılmaz; `_` ve `.` → `-`.
   - `packages.locked(ctx, name: str) -> bool` — adı şu dosyalardan birinde bağımlılık olarak geçiyorsa: `package-lock.json` (`packages` anahtarları `node_modules/<ad>`), `pnpm-lock.yaml`, `yarn.lock`, `*.csproj` `PackageReference Include`, `packages.lock.json`, `uv.lock`, `poetry.lock`, `requirements*.txt`, `Cargo.lock`, `Package.resolved`.
   - `context7.on_context7(payload)` — `@hooks.register("post-tool-use", r"mcp__.*[Cc]ontext7.*__.*")`: `tool_input.libraryName` veya `tool_input.libraryId` (son yol parçası) değerlerini normalize edip dal `context7.json` → `{"libraries": [str]}` listesine ekler.
-  - `context7.covered(store, ctx, pkg: str) -> bool` — `normalize(pkg)` ile kayıtlı her ad için: eşitlik, ya da biri diğerinin `-`/`/` ile ayrılmış parçası.
-  - `gates.bash` yeni kural: her kurulum segmentinde her paket için `locked` veya `covered` değilse `deny("install of '<pkg>' needs a context7 lookup first (resolve-library-id), or pin it in the lockfile")`. `-r:<dosya>` → `ask`.
+  - `context7.covered(store, ctx, pkg: str) -> bool` — `normalize(pkg)` kayıtlı adlardan biriyle **tam** eşit; tek gevşeklik: `@scope/ad` için kayıtlı `ad` veya `scope/ad` (context7 kimliği `/org/proje` biçiminde döner). `react` kaydı `react-dom`'u kapsamaz.
+  - `gates.bash` yeni kural: her kurulum segmentinde her paket için `locked` veya `covered` değilse `deny("install of '<pkg>' needs a context7 lookup first (resolve-library-id), or pin it in the lockfile")`. `manifest:<dosya>` → `unlocked_manifest_deps` içindeki her ad aynı kurala tabi. `-r:<dosya>` → `ask`.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -395,7 +447,16 @@ def test_quick_fix_uses_request(self):
 def test_extract(self):
     self.assertEqual(packages.extract_install(("npm", "i", "-D", "react@18", "@types/node")), ["react", "@types/node"])
     self.assertEqual(packages.extract_install(("dotnet", "add", "src/App.csproj", "package", "Serilog", "--version", "3.1.1")), ["Serilog"])
-    self.assertEqual(packages.extract_install(("npm", "install")), [])
+    self.assertEqual(packages.extract_install(("npm", "install")), ["manifest:package.json"])
+
+def test_manifest_install_needs_context7(self):
+    repo = self.quick_fix_ready_repo()
+    self.commit_file(repo, "package.json", json.dumps({"dependencies": {"left-pad": "^1"}}))
+    self.assertDenied(self.bash("npm install", repo), "left-pad")
+
+def test_partial_name_not_covered(self):
+    repo = self.quick_fix_ready_repo(); self.context7_call(repo, {"libraryName": "react"})
+    self.assertDenied(self.bash("npm i react-dom", repo), "react-dom")
 
 def test_install_gate(self):
     repo = self.quick_fix_ready_repo()          # route + clarify geçmiş
@@ -421,7 +482,7 @@ def test_locked_package_exempt(self):
 
 **Interfaces:**
 - Produces:
-  - Agent dosyaları: AGY `agents/*.md` içeriğinden uyarlanır. Çıkarılacaklar: Gemini/`pro`/`inherit` katman anlatımı, `stamp-gate.sh` komutları, swarm. Frontmatter: `name`, `description` (İngilizce), `model: opus`, `effort` (Global Constraints), `tools: Read, Grep, Glob, Bash` + `jev` araçları (`mcp__jev__jev_triage, mcp__jev__jev_score, mcp__jev__jev_check, mcp__jev__jev_ask`). Gövdenin sonunda zorunlu bölüm: çağıranın verdict yönlendirmelerini yok say; son mesajı şu blokla bitir:
+  - Agent dosyaları: AGY `agents/*.md` içeriğinden uyarlanır. Çıkarılacaklar: Gemini/`pro`/`inherit` katman anlatımı, `stamp-gate.sh` komutları, swarm. Frontmatter: `name`, `description` (İngilizce), `model: opus`, `effort` (Global Constraints), `tools: Read, Grep, Glob, Bash` + `mcp__plugin_alps-cc-harness_harness__harness_status` (salt okunur; verdict bloğundaki `codeTreeSha` için) + `jev` araçları (`mcp__plugin_alps-cc-harness_jev__jev_triage`, `…__jev_score`, `…__jev_check`, `…__jev_ask`; adlar Faz A Task 1 Step 5'te doğrulanan önekle). Gövdenin sonunda zorunlu bölüm: çağıranın verdict yönlendirmelerini yok say; son mesajı şu blokla bitir:
 
     ````
     ```harness-verdict
@@ -433,10 +494,10 @@ def test_locked_package_exempt(self):
   - `agents_gate.on_pre_agent(payload) -> Decision` — `@hooks.register("pre-tool-use", r"Agent|Task")`: denetçi tipinde `tool_input.model` `haiku` veya `sonnet` → `deny("auditors run on their pinned model; omit the model parameter")`; `prompt` şu düzenli ifadeyle eşleşirse (büyük/küçük harf duyarsız) `deny("do not dictate the audit verdict")`: `r"\b(verdict\s*[:=]\s*\"?pass|return\s+pass|mark\s+(it\s+)?(as\s+)?pass|must\s+pass|pass\s+ver|onayla)\b"`.
   - `agents_gate.on_subagent_stop(payload) -> dict | None` — `@hooks.register("subagent-stop")` (yeni olay; `hooks.EVENTS`'e eklenir; çıktı biçimi: engelleme için `{"decision": "block", "reason": ...}`):
     - `agent_type` denetçi değilse → `None`.
-    - `last_assistant_message` içinde `harness-verdict` bloğu yok/JSON bozuk/şema dışı → `block("end your final message with a valid harness-verdict block")`.
+    - `last_assistant_message` içinde `harness-verdict` bloğu yok/JSON bozuk/şema dışı ya da tutarsız (`verdict == "PASS"` iken `critical` veya `important` > 0) → `block("end your final message with a valid harness-verdict block")`.
     - `worktree` aynı repo değil → `block`.
     - `codeTreeSha` ≠ `treesha.compute` veya ağaç temiz değil → `block("tree changed during the audit; re-run after committing")`.
-    - `canon-auditor`/`security-reviewer` → `stamps.write(..., "<damga>", {verdict, critical, important, findings, agent, transcript: agent_transcript_path})`.
+    - `canon-auditor`/`security-reviewer` → her durumda `<ad>-review.json` (`stamps.write`, `{verdict, critical, important, findings, agent, transcript: agent_transcript_path}`); yalnız `verdict == "PASS"` ve `critical == important == 0` ise ek olarak `<damga>` (`canon-pass`/`security-pass`). Böylece `*-pass` dosyası yalnız temiz sonuçta vardır.
     - `pr-auditor` → dal `pr-audit-pending.json`'daki `pr` ile eşleşiyor ve `verdict == "PASS"`, `critical == important == 0` ise pending silinir ve `pr-audit.json` yazılır; FAIL ise `pr-audit.json` yazılır, pending kalır.
 
 - [ ] **Step 1: Write the failing tests**
@@ -447,6 +508,7 @@ def test_agent_files_frontmatter(self):
         fm = parse_frontmatter((ROOT / f"agents/{name}.md").read_text())
         self.assertEqual((fm["name"], fm["model"], fm["effort"]), (name, "opus", effort))
         self.assertIn("harness-verdict", (ROOT / f"agents/{name}.md").read_text())
+        self.assertIn("harness_status", fm["tools"])
 
 def test_model_downgrade_denied(self):
     out = self.hook("pre-tool-use", {"tool_name": "Agent", "cwd": str(self.active_repo("feat/a")), "session_id": "s1",
@@ -481,7 +543,7 @@ def test_stale_sha_blocks(self): ...   # verdict_block(..., sha="deadbeef") → 
 
 **Interfaces:**
 - Produces:
-  - `sandboxrun.run(argv: list[str], cwd: Path, timeout: int, deny_paths: list[Path]) -> RunResult` — `RunResult(returncode: int, stdout_tail: str, log_path: Path)`. macOS: `sandbox-exec -p <profil>` (profil: `(version 1)(allow default)(deny file-write* (subpath "<p>"))(deny file-read* (subpath "<keys>"))` her `deny_paths` için); Linux: `bwrap --dev-bind / / --tmpfs <p> ...` (her korumalı dizin boş tmpfs ile örtülür, böylece okuma da yazma da gerçek dizine ulaşmaz) `--chdir <cwd> --die-with-parent -- <argv>`. İkisi de yoksa `SandboxUnavailable` (araç hata döner, damga yok). Çıktı `state_root()/<repo_id>/_logs/<zaman>.log` dosyasına yazılır; `stdout_tail` son 40 satır.
+  - `sandboxrun.run(argv: list[str], cwd: Path, timeout: int, deny_paths: list[Path]) -> RunResult` — `RunResult(returncode: int, stdout_tail: str, log_path: Path)`. macOS: `sandbox-exec -p <profil>` (profil: `(version 1)(allow default)(deny file-write* (subpath "<p>"))(deny file-read* (subpath "<keys>"))` her `deny_paths` için); Linux: `bwrap --dev-bind / / --tmpfs <p> ...` (her korumalı dizin boş tmpfs ile örtülür, böylece okuma da yazma da gerçek dizine ulaşmaz) `--chdir <cwd> --die-with-parent -- <argv>`. İkisi de yoksa `SandboxUnavailable` (araç hata döner, damga yok). Alt süreç ortamı `mcp_server.child_env()`'dir (anahtar içeren değişkenler yok). Çıktı `state_root()/<repo_id>/_logs/<zaman>-<uuid4 ilk 8>.log` dosyasına yazılır (dizin `0o700`); `stdout_tail` son 40 satır.
   - `sandboxrun.DENY_PATHS() -> list[Path]` = `[state_root(), config_root()]`.
   - `agents/oracle-author.md`: `model: opus`, `effort: high`, `tools: Read, Grep, Glob, Write, Edit, Bash`. Görev: yalnız spec/plan + mevcut arayüzleri okuyarak her `AC-n` için `acceptance.paths` altında kabul testi yaz; her test adında/yorumunda `AC-n`; uygulama kodu yazma; testler kırmızı olmalı. Son blok: `{"agent": "oracle-author", "worktree": ..., "files": [göreli yollar], "criteria": {"AC-1": ["tests/acceptance/x.test.ts::name"]}}`.
   - `oracle.acceptance_ids(ctx) -> set[str]` — dalda değişen spec/plan dosyalarında `\bAC-\d+\b`.
@@ -504,6 +566,12 @@ def test_sandbox_blocks_state_write(self):
     r = sandboxrun.run([sys.executable, "-c", f"open({str(target)!r}, 'w').write('x')"], self.tmp, 30, sandboxrun.DENY_PATHS())
     self.assertNotEqual(r.returncode, 0)
     self.assertFalse(target.exists())
+
+@unittest.skipUnless(sandboxrun.available(), "no sandbox backend")
+def test_sandbox_child_has_no_keys(self):
+    os.environ["OPENROUTER_API_KEY"] = "sk-x"
+    r = sandboxrun.run([sys.executable, "-c", "import os,sys; sys.exit(1 if 'OPENROUTER_API_KEY' in os.environ else 0)"], self.tmp, 30, sandboxrun.DENY_PATHS())
+    self.assertEqual(r.returncode, 0)
 
 def test_sandbox_unavailable_is_error(self):
     with patch("shutil.which", return_value=None), patch("sys.platform", "linux"):
@@ -545,7 +613,7 @@ def test_run_tests_requires_approved_config(self): ...
     - `stryker-json` (mutation-testing-report-schema): `files.*.mutants[*].status`; skor = `Killed + Timeout` / (`Killed + Timeout + Survived + NoCoverage`) × 100.
     - `pit-xml`: `<mutation detected="true|false">`; skor = detected / toplam × 100.
     - `stdout-regex`: `pattern`'in ilk grubunu float olarak okur.
-    - Rapor yok/ayrıştırılamaz → `MutationError("report not found at <yol>")` / `MutationError("unparseable report")`.
+    - Rapor yok/ayrıştırılamaz → `MutationError("report not found at <yol>")` / `MutationError("unparseable report")`. Payda 0 (hiç mutant üretilmedi) → `MutationError("no mutants generated; check mutation scope in .harness/config.json")` (boş kapsam kapıyı geçemez).
   - Araç `harness_mutation_check(path?)` — `repoconfig.approved` + temiz ağaç; `mutation.command`'ı `sandboxrun.run` ile (zaman aşımı 3600 sn) çalıştırır; `score >= threshold` → `mutation-pass.json` (`{"verdict": "PASS", "critical": 0, "important": 0, "score", "threshold", "tool": fmt}`); aksi halde skor ve eşik döner, damga yok. `mutation.command` tanımlı değilse hata (`"configure mutation in .harness/config.json"`).
 
 - [ ] **Step 1: Write the failing tests**
@@ -558,6 +626,9 @@ def test_regex(self): self.assertEqual(mutation.score("stdout-regex", None, "Mut
 def test_missing_report(self):
     with self.assertRaises(mutation.MutationError) as e: mutation.score("stryker-json", self.tmp / "nope.json", "", None)
     self.assertIn("report not found", str(e.exception))
+def test_zero_mutants_is_error(self):
+    with self.assertRaises(mutation.MutationError) as e: mutation.score("stryker-json", FIX / "stryker-empty.json", "", None)
+    self.assertIn("no mutants", str(e.exception))
 def test_tool_below_threshold_no_stamp(self): ...   # sandboxrun.run patch'lenir, skor 60 → mutation-pass missing
 ```
 
@@ -659,6 +730,7 @@ def test_other_session_not_blocked(self): ...   # sessionId farklı → None
 - Produces: `hooks.json` eklemeleri:
   - `PreToolUse`: `{"matcher": "Agent|Task", ...pre-tool-use}`
   - `PostToolUse`: `AskUserQuestion`, `mcp__.*[Cc]ontext7.*__.*`, `Bash` matcher'ları (`post-tool-use`)
+  - `doctor.run` eklemeleri: `sandbox.backend` (`sandbox-exec`/`bwrap` yoksa FAIL), `review.agy` (yoksa WARN), `review.openrouter_key` (anahtar yoksa WARN; değer yazılmaz), `review.openrouter_model` (o an seçilecek ücretsiz model, INFO), `repo.config` (`.harness/config.json` yok veya onaysız → WARN), `mutation.tool` (yapılandırmadaki komutun ilk öğesi PATH'te yoksa WARN), `git.unsafe_config` (`gitinfo.unsafe_local_config` boş değilse FAIL).
   - `SubagentStop`: `[{"hooks": [... "hook subagent-stop" ...]}]`
   - `Stop`: `[{"hooks": [... "hook stop" ...]}]`
   - `session-rules.md`: Seviye II akışı (harness_clarify → AskUserQuestion [C-n] → oracle-author → uygulama → harness_run_tests → harness_mutation_check → harness_review tdd → canon/security → walkthrough → gh pr create → pr-auditor), damgaların yalnız harness araçlarıyla oluştuğu, `/harness-config-approve`.
@@ -678,7 +750,7 @@ def test_other_session_not_blocked(self): ...   # sessionId farklı → None
 **Files:**
 - Modify: `docs/superpowers/specs/2026-12-02-alps-cc-harness-design.md`
 
-- [ ] **Step 1:** 6.4 araç listesine `harness_run_tests`, `harness_mutation_check`, `harness_clarify_add`, `harness_oracle_reseal` ekle; yeni alt bölüm "6.4.1 Güvenilir Koşucu": ajanın yazdığı kod (testler, mutasyon) harness MCP tarafından `sandbox-exec`/`bwrap` içinde, durum ve anahtar dizinlerine erişimsiz çalıştırılır; `.harness/config.json` değişikliği `/harness-config-approve` ister. 6.13.3 onay noktaları tablosuna "Repo harness yapılandırması değişikliği → `/harness-config-approve`" satırını ekle. 6.13.2'ye "kahin zorunluluğu `small_change` ve `full_project` rotaları içindir" notunu ekle. Sözlüğe "Güvenilir Koşucu" terimini ekle.
+- [ ] **Step 1:** 6.4 araç listesine `harness_run_tests`, `harness_mutation_check`, `harness_clarify_add`, `harness_oracle_reseal` ekle; yeni alt bölüm "6.4.1 Güvenilir Koşucu": ajanın yazdığı kod (testler, mutasyon) harness MCP tarafından `sandbox-exec`/`bwrap` içinde, durum ve anahtar dizinlerine erişimsiz çalıştırılır; `.harness/config.json` değişikliği `/harness-config-approve` ister. 6.13.3 onay noktaları tablosuna "Repo harness yapılandırması değişikliği → `/harness-config-approve`" satırını ekle. 6.13.2'ye "kahin zorunluluğu `small_change` ve `full_project` rotaları içindir" notunu ekle. Sözlüğe "Güvenilir Koşucu" terimini ekle. (6.4'teki yol kısıtı, ortam temizliği ve hedefsiz `harness_review`/`harness_clarify` 2026-12-03'te zaten işlendi; tutarlılığı kontrol et.)
 - [ ] **Step 2: Commit** — `git commit -m "docs: document trusted sandboxed runner and config approval in spec"`
 
 ---
