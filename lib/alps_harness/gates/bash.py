@@ -505,6 +505,23 @@ def _unsafe_section(section: str) -> bool:
     return any(fnmatch.fnmatchcase(s, p.rsplit(".", 1)[0]) for p in patterns)
 
 
+def _section_source_decision(a, pos, rename: bool) -> Optional[Decision]:
+    """Removing or renaming away core, alias, remote.*, ... drops keys the harness relies on."""
+    values = [v for v in a.values("--rename-section" if rename else "--remove-section")
+              if v is not None]
+    rest = pos[1:] if pos[:1] in (["rename-section"], ["remove-section"]) else pos
+    source = values[0] if values else (rest[0] if rest else "")
+    if "$" in source:
+        return _complex("shell variable in git config section")
+    if source.lower() == "core":
+        return _key_decision("core.hookspath")
+    if _unsafe_section(source):
+        verb = "rename" if rename else "remove"
+        return Decision.deny(f"this git config section guards pushes or command execution "
+                             f"(section {source}); do not {verb} it")
+    return None
+
+
 def _config(args, repo):
     a = scan(args, "f", frozenset({"--file", "--blob", "--type", "--default", "--comment",
                                    "--value"}))
@@ -513,7 +530,11 @@ def _config(args, repo):
         return Decision.deny("editing git config in an editor is not allowed: a key set there "
                              "could run commands outside the sandbox; "
                              "set keys with git config <key> <value>")
-    if a.has("--rename-section") or pos[:1] == ["rename-section"]:
+    rename = a.has("--rename-section") or pos[:1] == ["rename-section"]
+    if rename or a.has("--remove-section") or pos[:1] == ["remove-section"]:
+        d = _section_source_decision(a, pos, rename)
+        if d is not None or not rename:
+            return d
         new = pos[-1] if pos else ""
         if _unsafe_section(new):
             return Decision.deny("this git config key can run commands outside the sandbox "

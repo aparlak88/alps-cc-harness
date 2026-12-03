@@ -267,6 +267,27 @@ class BashGateGitTests(HarnessTestCase):
             with self.subTest(cmd=cmd):
                 self.assertDenied(self.bash(cmd, repo), "hooksPath")
 
+    def test_remove_or_rename_protected_section_denied(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["git config --remove-section core", "git config --remove-section=core",
+                    "git config remove-section core", "git config --local --remove-section CORE",
+                    "git config --rename-section core x", "git config --rename-section=core x",
+                    "git config rename-section core x", "git config rename-section Core x"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "hooksPath")
+        for cmd in ["git config --remove-section alias", "git config remove-section push",
+                    "git config --rename-section remote.origin x",
+                    "git config --remove-section=Remote.origin",
+                    "git config rename-section filter.lfs x",
+                    "git config --remove-section credential"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "section")
+        for cmd in ["git config --remove-section user", "git config remove-section color",
+                    "git config --rename-section user people",
+                    "git config --remove-section=user"]:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd, repo))
+
     def test_alias_via_dash_c_denied(self):
         repo = self.active_repo("feat/a")
         self.assertDenied(self.bash("git -c alias.ci=commit ci -m x", repo), "alias")
