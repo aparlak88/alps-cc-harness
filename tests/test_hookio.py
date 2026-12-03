@@ -65,8 +65,14 @@ class HookIoTests(HarnessTestCase):
 class DispatchTests(HarnessTestCase):
     def setUp(self):
         super().setUp()
+        # Import the real handlers first (hooks.main does), so the snapshot holds them
+        # and each test then sees only the handlers it registers itself.
+        import importlib
+        for name in hooks.HANDLER_MODULES:
+            importlib.import_module(name)
         saved = list(hooks._HANDLERS)
         self.addCleanup(lambda: hooks._HANDLERS.__setitem__(slice(None), saved))
+        hooks._HANDLERS.clear()
 
     def _run(self, event, payload):
         import io
