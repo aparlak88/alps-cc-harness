@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT / "lib") not in sys.path:
+    sys.path.insert(0, str(ROOT / "lib"))
 HARNESS = ROOT / "bin" / "harness"
 
 
@@ -21,9 +23,11 @@ def git(cwd, *args) -> str:
     return r.stdout.strip()
 
 
-def _git_env(base=None) -> dict:
-    env = dict(os.environ if base is None else base)
+def _git_env() -> dict:
+    """Hermetic git environment: no system/global config, no inherited GIT_* vars."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = "/dev/null"
     return env
 
 
@@ -63,6 +67,12 @@ class HarnessTestCase(unittest.TestCase):
             subprocess.run(["git", "commit", "-q", "-m", "initial"], cwd=str(repo),
                            check=True, env=git_env)
         return repo
+
+    def write(self, repo, rel: str, text: str = "x") -> Path:
+        p = Path(repo) / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding="utf-8")
+        return p
 
     def run_harness(self, *args, stdin=None, cwd=None, env=None):
         if isinstance(stdin, dict):

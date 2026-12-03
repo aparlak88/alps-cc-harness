@@ -1,5 +1,4 @@
 import json
-import re
 import unittest
 
 from helpers import ROOT, HarnessTestCase

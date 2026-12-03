@@ -1,0 +1,90 @@
+import hashlib
+import unittest
+
+from helpers import HarnessTestCase, git
+from alps_harness import gitinfo
+
+
+class GitInfoTests(HarnessTestCase):
+    def test_repo_context_main(self):
+        repo = self.make_repo("main")
+        ctx = gitinfo.repo_context(repo / "src" / "new.py")  # does not exist yet
+        self.assertEqual(ctx.root, repo.resolve())
+        self.assertEqual(ctx.branch, "main")
+        self.assertIsNotNone(ctx.head)
+
+    def test_unborn_repo(self):
+        repo = self.make_repo("main", commit=False)
+        ctx = gitinfo.repo_context(repo)
+        self.assertEqual(ctx.branch, "main")
+        self.assertIsNone(ctx.head)
+        self.assertFalse(gitinfo.is_detached(ctx))
+
+    def test_worktree_shares_repo_id(self):
+        repo = self.make_repo("main")
+        wt = self.tmp / "wt"
+        git(repo, "worktree", "add", "-b", "feat/x", str(wt))
+        a, b = gitinfo.repo_context(repo), gitinfo.repo_context(wt / "f.py")
+        self.assertEqual(a.repo_id, b.repo_id)
+        self.assertEqual(b.branch, "feat/x")
+        self.assertEqual(gitinfo.branch_slug(b),
+                         "feat__x-" + hashlib.sha256(b"feat/x").hexdigest()[:6])
+
+    def test_plain_branch_slug_unchanged(self):
+        ctx = gitinfo.repo_context(self.make_repo("main"))
+        self.assertEqual(gitinfo.branch_slug(ctx), "main")
+
+    def test_detached_slug(self):
+        repo = self.make_repo("main")
+        git(repo, "checkout", "-q", "--detach")
+        ctx = gitinfo.repo_context(repo)
+        self.assertTrue(gitinfo.is_detached(ctx))
+        self.assertEqual(gitinfo.branch_slug(ctx), "detached-" + ctx.head[:7])
+
+    def test_outside_repo(self):
+        self.assertIsNone(gitinfo.repo_context(self.tmp / "nothing" / "x.py"))
+
+    def test_changed_files_includes_untracked_and_committed(self):
+        repo = self.make_repo("main")
+        git(repo, "checkout", "-b", "feat/y")
+        (repo / "a.py").write_text("x"); git(repo, "add", "a.py"); git(repo, "commit", "-m", "a")
+        (repo / "b.py").write_text("y")
+        ctx = gitinfo.repo_context(repo)
+        self.assertEqual(gitinfo.changed_files(ctx, gitinfo.base_ref(ctx)), {"a.py", "b.py"})
+
+    def test_slug_collision_avoided(self):
+        a = self.make_repo("main"); git(a, "checkout", "-b", "feat/a")
+        b = self.make_repo("main"); git(b, "checkout", "-b", "feat__a")
+        self.assertNotEqual(gitinfo.branch_slug(gitinfo.repo_context(a)),
+                            gitinfo.branch_slug(gitinfo.repo_context(b)))
+
+    def test_deleted_and_turkish_paths(self):
+        repo = self.make_repo("main"); self.write(repo, "docs/eski.md")
+        git(repo, "add", "."); git(repo, "commit", "-m", "d")
+        git(repo, "checkout", "-b", "feat/z"); git(repo, "rm", "-q", "docs/eski.md")
+        self.write(repo, "docs/değişiklik.md")
+        ctx = gitinfo.repo_context(repo)
+        self.assertEqual(gitinfo.changed_files(ctx, gitinfo.base_ref(ctx)),
+                         {"docs/değişiklik.md"})
+
+    def test_unsafe_local_config_detected(self):
+        repo = self.make_repo()
+        git(repo, "config", "core.fsmonitor", "touch /tmp/pwned")
+        git(repo, "config", "filter.x.smudge", "sh -c id")
+        self.assertEqual(set(gitinfo.unsafe_local_config(gitinfo.repo_context(repo))),
+                         {"core.fsmonitor", "filter.x.smudge"})
+
+    def test_harmless_values_not_flagged(self):
+        repo = self.make_repo()
+        git(repo, "config", "core.fsmonitor", "false")
+        self.assertEqual(gitinfo.unsafe_local_config(gitinfo.repo_context(repo)), ())
+
+    def test_fsmonitor_not_executed(self):
+        repo = self.make_repo(); marker = self.tmp / "ran"
+        git(repo, "config", "core.fsmonitor", f"touch {marker}")
+        gitinfo.changed_files(gitinfo.repo_context(repo), None)
+        self.assertFalse(marker.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
