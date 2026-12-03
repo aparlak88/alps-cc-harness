@@ -635,3 +635,14 @@ class BashGateRound2Tests(HarnessTestCase):
             with self.subTest(cmd=cmd):
                 self.assertDenied(self.bash(cmd, self._plain()), "")
         self.assertIsNone(self.bash("git status", self._plain()))
+
+    def test_array_assignment_prefix_does_not_hide_git(self):
+        repo = self.active_repo("main")
+        wt = self.add_worktree(repo, "feat/w")
+        self.install_full_enforcement(wt)
+        git(repo, "branch", "feat/x")
+        self.assertDenied(self.bash("a[0]=x git push origin main", wt), "protected branch")
+        self.assertDenied(self.bash(f"a[0]=x git -C ../{repo.name} merge feat/x", wt),
+                          "protected branch")
+        self.assertDenied(self.bash(f"a[0]=x git -C {repo} merge feat/x", self._plain()),
+                          "protected branch")

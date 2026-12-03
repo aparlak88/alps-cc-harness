@@ -468,3 +468,10 @@ class ShellParseRound2Test(HarnessTestCase):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.parse(cmd).always_ask, cmd)
         self.assertFalse(self.parse("timeout 5 ls '*.txt'").always_ask)
+
+    def test_array_assignment_prefix_always_asks_and_rest_is_parsed(self):
+        r = self.parse("a[0]=x git push origin main")
+        self.assertTrue(r.always_ask)
+        self.assertEqual(argvs(r), [["git", "push", "origin", "main"]])
+        self.assertTrue(self.parse("FOO=1 a[0]=x git push").always_ask)
+        self.assertFalse(self.parse("a[0]=x").always_ask)

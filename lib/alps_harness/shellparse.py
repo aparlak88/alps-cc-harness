@@ -356,15 +356,22 @@ def _flush(state: _State, items: List[Tuple[str, bool]], cwd: Path,
     if words and words[0] in _HEADER_KEYWORDS:
         words = []
     env = dict(base_env)
-    while words and _ASSIGNMENT.match(words[0]):
-        name, value = _ASSIGNMENT.match(words[0]).groups()
-        env[name] = value
+    while words:
+        if _ASSIGNMENT.match(words[0]):
+            name, value = _ASSIGNMENT.match(words[0]).groups()
+            env[name] = value
+        elif _ARRAY_ASSIGNMENT.match(words[0]) and len(words) > 1:
+            # bash rejects a subscript before a command but still runs the rest
+            state.flag(f"array assignment before a command: {words[0]}", True)
+        else:
+            break
         words = words[1:]
     words = _strip_wrappers(state, words, env)
     if not words:
         state.segments.append(Segment((), cwd, env))
         return cwd
-    if isinstance(words[0], _GlobWord) and not _ARRAY_ASSIGNMENT.match(words[0]):
+    if isinstance(words[0], _GlobWord) and not (len(words) == 1
+                                                 and _ARRAY_ASSIGNMENT.match(words[0])):
         _flag_glob(state, words[0])
     if "$" in words[0]:
         state.flag(f"variable in command position: {words[0]}", True)
