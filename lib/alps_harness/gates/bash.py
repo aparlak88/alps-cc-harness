@@ -670,6 +670,98 @@ def _is_harness_diagnostic(command: str, parsed: shellparse.ParseResult) -> bool
             and words[1] in _DIAGNOSTICS)
 
 
+def _off_deny(status: enforcement.Status) -> Decision:
+    init = enforcement.plugin_root() / "bin" / "harness"
+    return Decision.deny("enforcement off: " + "; ".join(status.problems)
+                         + f". Ask the user to run: python3 {init} init")
+
+
+_ON = enforcement.Status("on")
+
+
+class _Targets:
+    """Enforcement of the repo each segment acts on, for a session cwd outside any repo."""
+
+    def __init__(self) -> None:
+        self._by_root: Dict[Path, enforcement.Status] = {}
+
+    def _status(self, ctx: Optional[gitinfo.RepoContext]) -> Optional[enforcement.Status]:
+        if ctx is None:
+            return None
+        if ctx.root not in self._by_root:
+            self._by_root[ctx.root] = enforcement.check(ctx)
+        return self._by_root[ctx.root]
+
+    def of_dir(self, d: Path) -> Optional[enforcement.Status]:
+        return self._status(gitinfo.repo_context(d))
+
+    def of_segment(self, seg: shellparse.Segment, sim: _Sim,
+                   later: bool) -> Optional[enforcement.Status]:
+        """Status of the repo a git/gh segment acts on; None when it acts on none.
+
+        Raises _Unverifiable when that repo may be created by an earlier segment.
+        """
+        if seg.argv[:1] == ("git",):
+            cdir = git_subcommand(seg.argv)[2]
+        elif seg.argv[:1] == ("gh",):
+            cdir = None
+        else:
+            return None
+        if cdir is not None and "$" in str(cdir):
+            return _ON  # unknown target: the normal rules ask
+        repo = _Repo(seg.cwd, cdir, sim, later)
+        if repo.created_key() is not None:
+            return _ON  # added by an earlier segment that was judged under "on"
+        return self._status(repo.ctx)
+
+
+def _judge_all(parsed: shellparse.ParseResult, judge) -> list:
+    """Judge each segment in every cwd it may run in (an earlier cd may have failed)."""
+    sim = _Sim()
+    decisions = []
+    alt_cwds: set = set()      # cwds possible because an earlier cd may have failed
+    pending_cwds: set = set()  # pre-cd cwds while the && chain after the cd holds
+    for i, seg in enumerate(parsed.segments):
+        cwds = {seg.cwd} | alt_cwds
+        for c in sorted(cwds, key=str):  # judge in every possible cwd; worst wins
+            s = seg if c == seg.cwd else dataclasses.replace(seg, cwd=c)
+            decisions.append(judge(s, sim, i > 0))
+        if seg.argv[:1] == ("cd",):
+            pending_cwds |= cwds
+        if seg.connector != "&&":
+            sim.chain_break()
+            alt_cwds |= pending_cwds
+            pending_cwds = set()
+    return decisions
+
+
+def _evaluate_outside_repo(command: str, cwd: Path) -> Decision:
+    """Session cwd in no repo: judge each git/gh segment by the repo it targets."""
+    parsed = shellparse.parse(command, cwd)
+    targets = _Targets()
+    touched = []  # an enforced repo the command runs in or acts on
+
+    def judge(seg: shellparse.Segment, sim: _Sim, later: bool) -> Decision:
+        here = targets.of_dir(seg.cwd)
+        if here is not None and here.state != "inactive":
+            touched.append(here)
+        try:
+            status = targets.of_segment(seg, sim, later)
+        except _Unverifiable as exc:
+            return _complex(f"git runs in {exc}, which an earlier command may create")
+        if status is None or status.state == "inactive":
+            return Decision.allow()
+        touched.append(status)
+        if status.state == "off":
+            return _off_deny(status)
+        return _segment(seg, sim, later)
+
+    decisions = _judge_all(parsed, judge)
+    if touched and (parsed.always_ask or (parsed.opaque and _GIT_OR_GH.search(command))):
+        decisions.append(_complex(parsed.opaque_reason))
+    return hooks.merge(decisions)
+
+
 @hooks.register("pre-tool-use", r"Bash")
 def evaluate(payload: dict) -> Decision:
     tool_input = payload.get("tool_input")
@@ -683,7 +775,7 @@ def evaluate(payload: dict) -> Decision:
 
     ctx = gitinfo.repo_context(cwd)
     if ctx is None:
-        return Decision.allow()
+        return _evaluate_outside_repo(command, cwd)
     status = enforcement.check(ctx)
     if status.state == "inactive":
         return Decision.allow()
@@ -691,25 +783,9 @@ def evaluate(payload: dict) -> Decision:
     if status.state == "off":
         if _is_harness_diagnostic(command, parsed):
             return Decision.allow()
-        init = enforcement.plugin_root() / "bin" / "harness"
-        return Decision.deny("enforcement off: " + "; ".join(status.problems)
-                             + f". Ask the user to run: python3 {init} init")
+        return _off_deny(status)
 
-    sim = _Sim()
-    decisions = []
-    alt_cwds: set = set()      # cwds possible because an earlier cd may have failed
-    pending_cwds: set = set()  # pre-cd cwds while the && chain after the cd holds
-    for i, seg in enumerate(parsed.segments):
-        cwds = {seg.cwd} | alt_cwds
-        for c in sorted(cwds, key=str):  # judge in every possible cwd; worst wins
-            s = seg if c == seg.cwd else dataclasses.replace(seg, cwd=c)
-            decisions.append(_segment(s, sim, later=i > 0))
-        if seg.argv[:1] == ("cd",):
-            pending_cwds |= cwds
-        if seg.connector != "&&":
-            sim.chain_break()
-            alt_cwds |= pending_cwds
-            pending_cwds = set()
+    decisions = _judge_all(parsed, _segment)
     if parsed.always_ask or (parsed.opaque and _GIT_OR_GH.search(command)):
         decisions.append(_complex(parsed.opaque_reason))
     return hooks.merge(decisions)  # a visible violation denies even when the rest is opaque

@@ -538,3 +538,48 @@ class BashGateCommandGlobTests(HarnessTestCase):
             with self.subTest(cmd=cmd):
                 self.assertAsk(self.bash(cmd, repo))
         self.assertIsNone(self.bash("ls *.py", repo))
+
+
+class BashGateOutsideRepoTests(HarnessTestCase):
+    """Session cwd outside any repo: each git segment is judged in the repo it targets."""
+
+    def _plain(self):
+        d = self.tmp / "plain"
+        d.mkdir(exist_ok=True)
+        return d
+
+    def test_dash_C_into_active_repo_judged(self):
+        repo = self.active_repo("feat/a")
+        cmd = (f"git -C {repo} checkout main && "
+               f"git -C {repo} commit --allow-empty -m x")
+        self.assertDenied(self.bash(cmd, self._plain()), "protected branch")
+
+    def test_cd_into_active_repo_judged(self):
+        repo = self.active_repo("feat/a")
+        cmd = f"cd {repo} && git checkout main && git commit --allow-empty -m x"
+        self.assertDenied(self.bash(cmd, self._plain()), "protected branch")
+
+    def test_plain_command_allowed(self):
+        self.assertIsNone(self.bash("ls", self._plain()))
+
+    def test_inactive_target_has_no_rules(self):
+        other = self.make_repo("main")
+        self.assertIsNone(self.bash(f"git -C {other} commit -m x", self._plain()))
+        self.assertIsNone(self.bash(f"cd {other} && git push origin main", self._plain()))
+
+    def test_off_target_denied_with_off_message(self):
+        repo = self.active_repo("feat/a")
+        (repo / ".githooks/pre-commit").write_text("x")
+        self.assertDenied(self.bash(f"git -C {repo} status", self._plain()), "harness init")
+        self.assertIsNone(self.bash("ls", self._plain()))
+
+    def test_on_target_feature_branch_allowed(self):
+        repo = self.active_repo("feat/a")
+        self.assertIsNone(self.bash(f"git -C {repo} commit -m x", self._plain()))
+        self.assertDenied(self.bash(f"git -C {repo} push origin main", self._plain()),
+                          "protected branch")
+
+    def test_opacity_asks_only_when_an_enforced_repo_is_touched(self):
+        repo = self.active_repo("feat/a")
+        self.assertAsk(self.bash(f"cd {repo} && g?t commit -m x", self._plain()))
+        self.assertIsNone(self.bash('eval "git push origin main"', self._plain()))
