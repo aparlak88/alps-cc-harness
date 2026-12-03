@@ -302,6 +302,59 @@ class ShellParseTest(HarnessTestCase):
         self.assertIn("eval", r.opaque_reason)
         self.assertIn("substitution", r.opaque_reason)
 
+    # ---- review fix round 1 ------------------------------------------------------
+    def test_double_dash_after_wrappers(self):
+        for w in ("nohup", "time", "time -p", "builtin", "exec", "command", "env"):
+            with self.subTest(wrapper=w):
+                self.assertClear(f"{w} -- git push origin main", [["git", "push", "origin", "main"]])
+
+    def test_option_in_command_position_always_asks(self):
+        self.assertOpaque("nohup -x git push origin main", always_ask=True)
+        self.assertOpaque("time -- -- git push origin main", always_ask=True)
+
+    def test_brace_expansion_always_asks(self):
+        for cmd in ("{git,} push origin main", "{g,}it push origin main",
+                    "git push origin {main,}", "git push origin HEAD:{main,}",
+                    "git push origin {m..n}ain", 'echo "x"{a,b}'):
+            with self.subTest(cmd=cmd):
+                self.assertOpaque(cmd, always_ask=True)
+
+    def test_quoted_braces_and_parameter_expansion_are_not_brace_expansion(self):
+        self.assertClear("git commit -m '{a,b}'", [["git", "commit", "-m", "{a,b}"]])
+        self.assertClear('git commit -m "{a,b}"', [["git", "commit", "-m", "{a,b}"]])
+        self.assertClear("git log --format=${FMT,,}", [["git", "log", "--format=${FMT,,}"]])
+        self.assertClear("find . -exec_not {} x", [["find", ".", "-exec_not", "{}", "x"]])
+
+    def test_heredoc_delimiter_is_whole_unquoted_word(self):
+        r = self.parse("cat <<E\"X\"\nbody\nEX\ng''it push origin main")
+        self.assertTrue(r.always_ask or ["git", "push", "origin", "main"] in argvs(r))
+        self.assertIn(["git", "push", "origin", "main"], argvs(r))
+        r = self.parse("cat <<'E'X\nE\nEX\ngit push origin main")
+        self.assertIn(["git", "push", "origin", "main"], argvs(r))
+
+    def test_unterminated_heredoc_always_asks(self):
+        self.assertOpaque("cat <<EOF\nbody\ngit push origin main", always_ask=True)
+        self.assertOpaque("cat <<", always_ask=True)
+
+    def test_shift_in_arithmetic_is_not_heredoc(self):
+        r = self.parse("((x<<2))\ng''it push origin main")
+        self.assertTrue(r.always_ask or ["git", "push", "origin", "main"] in argvs(r))
+        self.assertIn(["git", "push", "origin", "main"], argvs(r))
+        r = self.parse("[[ a << b ]]\ngit push origin main")
+        self.assertIn(["git", "push", "origin", "main"], argvs(r))
+        self.assertNotIn("heredoc", r.opaque_reason)
+
+    def test_interpreter_code_strings_are_opaque(self):
+        for cmd in ("python -c 'import os'", "python3 -c 'x'", "python3.12 -c 'x'",
+                    "perl -e 'x'", "ruby -e 'x'", "node -e 'x'", "node --eval 'x'",
+                    "script -c 'git push origin main' /dev/null"):
+            with self.subTest(cmd=cmd):
+                self.assertOpaque(cmd, always_ask=False)
+        self.assertClear("python3 script.py", [["python3", "script.py"]])
+
+    def test_cd_other_users_home_always_asks(self):
+        self.assertOpaque("cd ~root && git push origin main", always_ask=True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -47,7 +47,10 @@ _REDIRECTS = frozenset({">", ">>", "<", ">&", "<&", "&>", "&>>", ">|", "<>", "<<
 _GROUP_WORDS = frozenset({"{", "}"})
 
 _ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$", re.DOTALL)
-_HEREDOC_DELIM = re.compile(r"""'([^']*)'|"([^"]*)"|\\?([^\s;&|()<>'"]+)""")
+# Unquoted `{a,b}` / `{x..y}`; `${...}` is parameter expansion, not brace expansion.
+_BRACE_EXPANSION = re.compile(r"(?<!\$)\{[^{}\s]*(?:,|\.\.)[^{}\s]*\}")
+_QUOTED_SPANS = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\\.""", re.DOTALL)
+_INTERPRETER = re.compile(r"^(?:python[0-9.]*|perl|ruby|node)$")
 
 # Dropped in command position so the command that follows becomes the segment.
 _KEYWORDS = frozenset({"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!"})
@@ -102,6 +105,8 @@ def _prescan(text: str, state: _State) -> str:
     out: List[str] = []
     pending: List[Tuple[str, bool]] = []  # heredoc (delimiter, strip_tabs) awaiting a newline
     quote: Optional[str] = None
+    arith_depth = 0      # inside (( )): `<<` is a shift, not a heredoc
+    in_test = False      # inside [[ ]]
     i, n = 0, len(text)
     while i < n:
         c = text[i]
@@ -130,6 +135,22 @@ def _prescan(text: str, state: _State) -> str:
             quote = c
         elif text.startswith(("<(", ">("), i):
             state.flag("process substitution", False)
+        elif text.startswith(("((", "))", "[[", "]]"), i):
+            pair = text[i:i + 2]
+            if pair == "((":
+                arith_depth += 1
+            elif pair == "))":
+                arith_depth = max(0, arith_depth - 1)
+            else:
+                in_test = pair == "[["
+            out.append(pair)
+            i += 2
+            continue
+        elif text.startswith("<<<", i) or (text.startswith("<<", i) and (arith_depth or in_test)):
+            op = "<<<" if text.startswith("<<<", i) else "<<"
+            out.append(op)
+            i += len(op)
+            continue
         elif text.startswith("<<<", i):
             out.append("<<<")
             i += 3
@@ -141,37 +162,68 @@ def _prescan(text: str, state: _State) -> str:
             j += 1 if strip_tabs else 0
             while j < n and text[j] in " \t":
                 j += 1
-            m = _HEREDOC_DELIM.match(text, j)
-            if m:
-                delim = next(g for g in m.groups() if g is not None)
+            k = _word_end(text, j)
+            delim = _unquote(text[j:k])
+            if delim:
                 pending.append((delim, strip_tabs))
-                j = m.end()
-            out.append(text[i:j])
+            else:
+                state.flag("heredoc without a delimiter", True)
+            out.append(text[i:k])
+            j = k
             i = j
             continue
         elif c == "\n" and pending:
             out.append(c)
-            i = _skip_heredoc_bodies(text, i + 1, pending)
+            i, terminated = _skip_heredoc_bodies(text, i + 1, pending)
+            if not terminated:
+                state.flag("unterminated heredoc", True)
             pending = []
             continue
         out.append(c)
         i += 1
+    if pending:
+        state.flag("unterminated heredoc", True)
     return "".join(out)
 
 
-def _skip_heredoc_bodies(text: str, pos: int, pending: List[Tuple[str, bool]]) -> int:
+def _word_end(text: str, j: int) -> int:
+    """End index of the shell word starting at j (quotes and escapes included)."""
+    n = len(text)
+    while j < n and text[j] not in " \t\n" and text[j] not in _PUNCT:
+        if text[j] in "'\"":
+            close = text.find(text[j], j + 1)
+            j = n if close < 0 else close + 1
+        else:
+            j += 2 if text[j] == "\\" else 1
+    return min(j, n)
+
+
+def _unquote(word: str) -> Optional[str]:
+    """The word with quotes removed, as bash compares heredoc delimiters."""
+    try:
+        parts = shlex.split(word)
+    except ValueError:
+        return None
+    return "".join(parts) if parts else None
+
+
+def _skip_heredoc_bodies(text: str, pos: int,
+                         pending: List[Tuple[str, bool]]) -> Tuple[int, bool]:
+    """Skip the bodies; return (next index, every terminator line found)."""
     for delim, strip_tabs in pending:
-        while pos < len(text):
+        found = False
+        while pos < len(text) and not found:
             end = text.find("\n", pos)
             end = len(text) if end < 0 else end
             line = text[pos:end]
             pos = end + 1
-            if (line.lstrip("\t") if strip_tabs else line) == delim:
-                break
-    return min(pos, len(text))
+            found = (line.lstrip("\t") if strip_tabs else line) == delim
+        if not found:
+            return len(text), False
+    return min(pos, len(text)), True
 
 
-def _tokenize(text: str) -> List[Tuple[str, bool]]:
+def _tokenize(text: str, state: _State) -> List[Tuple[str, bool]]:
     """(token, spaced_before) pairs; operators are `_Op`, words plain `str`.
 
     Raises ValueError on an unclosed quote or a trailing escape.
@@ -188,6 +240,7 @@ def _tokenize(text: str) -> List[Tuple[str, bool]]:
         if tok is None:
             break
         # Raw source span of this token; shlex may have read one char ahead.
+        # _pushback_chars is private shlex state; tested on Python 3.10-3.13.
         end = lex.instream.tell() - len(lex._pushback_chars)
         raw = text[start:end]
         start = end
@@ -199,6 +252,8 @@ def _tokenize(text: str) -> List[Tuple[str, bool]]:
             tokens.append((ops[0], spaced))
             tokens.extend((op, False) for op in ops[1:])
         else:
+            if _BRACE_EXPANSION.search(_QUOTED_SPANS.sub("", raw)):
+                state.flag(f"brace expansion: {tok}", True)
             tokens.append((tok, spaced))
     return tokens
 
@@ -218,7 +273,7 @@ def _split_operators(run: str) -> List[_Op]:
 def _parse_into(state: _State, text: str, cwd: Path, base_env: Dict[str, str], depth: int) -> None:
     cleaned = _prescan(text, state)
     try:
-        tokens = _tokenize(cleaned)
+        tokens = _tokenize(cleaned, state)
     except ValueError as e:
         state.flag(f"unparseable shell syntax ({e})", True)
         return
@@ -281,6 +336,10 @@ def _flush(state: _State, items: List[Tuple[str, bool]], cwd: Path,
         state.flag(f"variable in command position: {words[0]}", True)
         state.segments.append(Segment(tuple(words), cwd, env))
         return cwd
+    if words[0].startswith("-"):
+        state.flag("unrecognized option in command position", True)
+        state.segments.append(Segment(tuple(words), cwd, env))
+        return cwd
     argv = (os.path.basename(words[0]),) + tuple(words[1:])
     name = argv[0]
 
@@ -299,6 +358,8 @@ def _flush(state: _State, items: List[Tuple[str, bool]], cwd: Path,
         state.flag("find -exec", True)
     elif name in ("pushd", "popd"):
         state.flag(name, False)
+    elif _runs_code_string(argv):
+        state.flag(f"{name} code string", False)
     state.segments.append(Segment(argv, cwd, env))
     if name == "cd":
         return _cd_target(state, argv[1:], cwd)
@@ -321,9 +382,10 @@ def _strip_wrappers(state: _State, words: List[str], env: Dict[str, str]) -> Lis
                 rest = rest[1:]
             words = rest
         elif name in ("nohup", "builtin"):
-            words = rest
+            words = rest[1:] if rest[:1] == ["--"] else rest
         elif name == "time":
-            words = rest[1:] if rest[:1] == ["-p"] else rest
+            rest = rest[1:] if rest[:1] == ["-p"] else rest
+            words = rest[1:] if rest[:1] == ["--"] else rest
         elif name == "exec":
             while rest and rest[0].startswith("-"):
                 rest = rest[2:] if rest[0] == "-a" else rest[1:]
@@ -368,6 +430,21 @@ def _strip_env(state: _State, args: List[str], env: Dict[str, str]) -> Optional[
     return args[i:]
 
 
+def _runs_code_string(argv: Tuple[str, ...]) -> bool:
+    """`python -c`, `perl/ruby/node -e`, `script -c`: code the parser cannot see into."""
+    if argv[0] == "script":
+        return any(a == "-c" or a.startswith("--command") for a in argv[1:])
+    if not _INTERPRETER.match(argv[0]):
+        return False
+    for a in argv[1:]:
+        if a in ("--eval", "--print") or (a.startswith("-") and not a.startswith("--")
+                                          and ("c" in a or "e" in a or "p" in a)):
+            return True
+        if not a.startswith("-"):
+            return False  # a script path; later arguments belong to the script
+    return False
+
+
 def _shell_command_string(argv: Tuple[str, ...]) -> Optional[str]:
     """The text after `-c`, or None when the shell runs a script or stdin."""
     has_c = False
@@ -406,5 +483,8 @@ def _cd_target(state: _State, args: Tuple[str, ...], cwd: Path) -> Path:
         return cwd
     if "$" in target:
         state.flag(f"variable in cd target: {target}", True)
+        return cwd
+    if target.startswith("~") and target != "~" and not target.startswith("~/"):
+        state.flag(f"cd to another user's home: {target}", True)
         return cwd
     return (cwd / os.path.expanduser(target)).resolve()
