@@ -700,3 +700,10 @@ class BashGateRound2Tests(HarnessTestCase):
                           "protected")
         self.assertDenied(self.bash("git pull origin refs/heads/*:refs/heads/ma?n", repo),
                           "protected")
+
+    def test_fetch_glob_without_colon_asks(self):
+        repo = self.active_repo("feat/a")
+        self.assertAsk(self.bash("git fetch origin HEA*", repo))  # `*` can match `HEAD:master`
+        self.assertAsk(self.bash("git pull origin x*", repo))
+        self.assertAsk(self.bash("git fetch origin ma?n", repo))
+        self.assertIsNone(self.bash("git fetch origin refs/heads/*:refs/remotes/origin/*", repo))

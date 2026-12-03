@@ -95,8 +95,11 @@ def _glob_refs(sub: str, args) -> Optional[Decision]:
         src, sep, dst = value.lstrip("+^").partition(":")
         if sub in ("fetch", "pull"):
             # only the destination is written; an expansion keeps the `:` and the
-            # destination pattern, so a safe destination pattern stays safe
-            if sep and dst and _is_protected(dst):
+            # destination pattern, so a safe destination pattern stays safe. Without
+            # a `:` the expansion may add one (`HEA*` -> `HEAD:master`): ask.
+            if not sep:
+                globs.append(w)
+            elif dst and _is_protected(dst):
                 return Decision.deny(f"git {sub} argument '{w}' is a glob that can fetch into "
                                      "a protected branch; name the branch literally")
             continue
