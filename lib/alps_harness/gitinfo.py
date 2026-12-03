@@ -209,6 +209,11 @@ def local_config_get(ctx: RepoContext, key: str) -> Optional[str]:
     return _one_line(r.stdout)
 
 
+def set_local_config(ctx: RepoContext, key: str, value: str) -> None:
+    """Set key in the repo-local config file; raises GitError on failure."""
+    _check(_git(ctx.root, "config", "--local", key, value), "config --local")
+
+
 def worktree_config_enabled(ctx: RepoContext) -> bool:
     """True when extensions.worktreeConfig is truthy in the local config."""
     v = local_config_get(ctx, "extensions.worktreeConfig")

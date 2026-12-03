@@ -27,7 +27,7 @@ class CliTests(HarnessTestCase):
         self.assertIn(".config/typesafe/key", body)
 
     def test_unimplemented_subcommands_exit_2(self):
-        for args in (("init",), ("doctor",), ("doctor", "--json")):
+        for args in (("doctor",), ("doctor", "--json")):
             with self.subTest(args=args):
                 r = self.run_harness(*args)
                 self.assertEqual(r.returncode, 2)
