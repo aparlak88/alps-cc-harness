@@ -416,6 +416,20 @@ def _push(args, repo):
     return None
 
 
+def _send_pack(args, repo):
+    """Plumbing push: the push rules apply; refs it cannot name ask."""
+    a = scan(args, "", frozenset({"--receive-pack", "--exec", "--push-option"}))
+    if a.has("--stdin"):
+        return _complex("git send-pack --stdin reads its refs from stdin")
+    d = _push(args, repo)
+    if d is not None:
+        return d
+    if len(a.positionals) < 2:
+        # without refs send-pack updates every ref both sides have, protected ones too
+        return _complex("git send-pack without refs")
+    return None
+
+
 def _push_current(repo) -> Optional[Decision]:
     heads = repo.heads()
     branch = _protected_head(heads)
@@ -574,6 +588,7 @@ _SUBCOMMANDS = {
     "fetch": _fetch,
     "pull": _pull,
     "push": _push,
+    "send-pack": _send_pack,
     "branch": _branch,
     "update-ref": _update_ref,
     "config": _config,

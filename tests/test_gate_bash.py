@@ -583,3 +583,31 @@ class BashGateOutsideRepoTests(HarnessTestCase):
         repo = self.active_repo("feat/a")
         self.assertAsk(self.bash(f"cd {repo} && g?t commit -m x", self._plain()))
         self.assertIsNone(self.bash('eval "git push origin main"', self._plain()))
+
+
+class BashGateSendPackTests(HarnessTestCase):
+    def test_send_pack_to_protected_denied(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["git send-pack origin HEAD:main", "git send-pack origin refs/heads/main",
+                    "git send-pack origin feat/a:refs/heads/main", "git send-pack --all origin",
+                    "git send-pack --mirror origin", "git send-pack --force origin feat/a",
+                    "git send-pack origin +feat/a:feat/a", "git send-pack origin :feat/old",
+                    "git -C . send-pack origin HEAD:master"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "")
+
+    def test_send_pack_to_feature_allowed(self):
+        repo = self.active_repo("feat/a")
+        self.assertIsNone(self.bash("git send-pack origin HEAD:feat/x", repo))
+        self.assertIsNone(self.bash("git send-pack origin feat/a", repo))
+
+    def test_send_pack_from_protected_head_denied(self):
+        repo = self.active_repo("main")
+        self.assertDenied(self.bash("git send-pack origin HEAD", repo), "protected branch")
+
+    def test_send_pack_undetermined_refs_ask(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["git send-pack origin", "git send-pack --stdin origin",
+                    "git send-pack origin $REF"]:
+            with self.subTest(cmd=cmd):
+                self.assertAsk(self.bash(cmd, repo))
