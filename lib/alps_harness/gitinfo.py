@@ -186,8 +186,7 @@ def _config_records(cwd: Path, *scope: str) -> list:
 
 def unsafe_local_config(ctx: RepoContext) -> tuple:
     records = _config_records(ctx.root, "--local")
-    if any(k == "extensions.worktreeconfig" and v.strip().lower() in ("true", "1", "yes", "on")
-           for k, v in records):
+    if worktree_config_enabled(ctx):
         records += _config_records(ctx.root, "--worktree")
     found = []
     for key, value in records:
@@ -215,9 +214,17 @@ def set_local_config(ctx: RepoContext, key: str, value: str) -> None:
 
 
 def worktree_config_enabled(ctx: RepoContext) -> bool:
-    """True when extensions.worktreeConfig is truthy in the local config."""
-    v = local_config_get(ctx, "extensions.worktreeConfig")
-    return v is not None and v.strip().lower() in ("true", "1", "yes", "on", "")
+    """True unless git reads extensions.worktreeConfig in the local config as false or unset.
+
+    git parses the key as a bool (`2`, `On` and a bare key are true); anything git
+    rejects or answers unexpectedly counts as enabled, so config.worktree is scanned.
+    """
+    r = _git(ctx.root, "config", "--local", "--type=bool", "--get", "extensions.worktreeConfig")
+    if r.returncode == 1:
+        return False
+    if r.returncode == 0 and _one_line(r.stdout) == "false":
+        return False
+    return True
 
 
 def worktree_config_get(ctx: RepoContext, key: str) -> Optional[str]:

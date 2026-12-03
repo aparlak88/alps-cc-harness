@@ -163,6 +163,16 @@ class EnforcementTest(HarnessTestCase):
         self.assertEqual(st.state, "off")
         self.assertIn("core.hooksPath overridden in worktree config", st.problems)
 
+    def test_worktree_config_non_literal_true_still_checked(self):
+        for value in ("2", "On"):
+            with self.subTest(value=value):
+                repo = self.make_repo(); self.install_full_enforcement(repo)
+                git(repo, "config", "extensions.worktreeConfig", value)
+                (repo / ".git" / "config.worktree").write_text("[core]\n\thooksPath = /dev/null\n")
+                st = enforcement.check(self.ctx(repo), "linux")
+                self.assertEqual(st.state, "off")
+                self.assertIn("core.hooksPath overridden in worktree config", st.problems)
+
     def test_worktree_config_enabled_without_override_is_on(self):
         repo = self.make_repo(); self.install_full_enforcement(repo)
         git(repo, "config", "extensions.worktreeConfig", "true")

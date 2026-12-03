@@ -128,5 +128,46 @@ class GitInfoTests(HarnessTestCase):
                          ("filter.x.clean",))
 
 
+class WorktreeConfigFlagTests(HarnessTestCase):
+    """extensions.worktreeConfig is read as git reads it (bool), failing closed."""
+
+    def _repo(self, value):
+        repo = self.make_repo()
+        cfg = repo / ".git" / "config"
+        if value is None:  # bare key: git reads it as true
+            cfg.write_text(cfg.read_text() + "[extensions]\n\tworktreeConfig\n")
+        else:
+            git(repo, "config", "extensions.worktreeConfig", value)
+        (repo / ".git" / "config.worktree").write_text(
+            '[filter "x"]\n\tclean = sh -c id\n[core]\n\thooksPath = /dev/null\n')
+        return gitinfo.repo_context(repo)
+
+    def test_truthy_spellings_enable_worktree_scan(self):
+        for value in ("2", None, "On", "yes"):
+            with self.subTest(value=value):
+                ctx = self._repo(value)
+                self.assertTrue(gitinfo.worktree_config_enabled(ctx))
+                self.assertIn("filter.x.clean", gitinfo.unsafe_local_config(ctx))
+
+    def test_false_skips_worktree_scan(self):
+        ctx = self._repo("false")
+        self.assertFalse(gitinfo.worktree_config_enabled(ctx))
+        self.assertEqual(gitinfo.unsafe_local_config(ctx), ())
+
+    def test_unset_is_disabled(self):
+        ctx = gitinfo.repo_context(self.make_repo())
+        self.assertFalse(gitinfo.worktree_config_enabled(ctx))
+
+    def test_rejected_value_fails_closed(self):
+        import subprocess
+        ctx = gitinfo.repo_context(self.make_repo())
+        bad = subprocess.CompletedProcess([], 128, "", "fatal: bad boolean config value")
+        with mock.patch.object(gitinfo, "_git", return_value=bad):
+            self.assertTrue(gitinfo.worktree_config_enabled(ctx))
+        odd = subprocess.CompletedProcess([], 0, "maybe\n", "")
+        with mock.patch.object(gitinfo, "_git", return_value=odd):
+            self.assertTrue(gitinfo.worktree_config_enabled(ctx))
+
+
 if __name__ == "__main__":
     unittest.main()
