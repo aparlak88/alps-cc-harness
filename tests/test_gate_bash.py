@@ -672,3 +672,10 @@ class BashGateRound2Tests(HarnessTestCase):
         self.assertAsk(self.bash("echo commit | xargs git", self._plain()))
         self.assertIsNone(self.bash("sudo apt-get install -y jq", self._plain()))
         self.assertIsNone(self.bash("echo $(date)", self._plain()))
+
+    def test_always_ask_outside_repo_asks_whatever_the_text(self):
+        repo = self.active_repo("main")
+        self.assertAsk(self.bash(f"/usr/bin/[g]it -C {repo} push origin main", self._plain()))
+        self.assertAsk(self.bash("g?t push origin main", self._plain()))
+        self.assertIsNone(self.bash("sudo apt-get install -y jq", self._plain()))
+        self.assertIsNone(self.bash("ls *.txt", self._plain()))

@@ -820,8 +820,12 @@ def _evaluate_outside_repo(command: str, cwd: Path) -> Decision:
         return _segment(seg, sim, later)
 
     decisions = _judge_all(parsed, judge)
-    # Opaque git/gh text may target any repo; other opacity asks only near an enforced one.
-    if (parsed.opaque and _GIT_OR_GH.search(command)) or (touched and parsed.always_ask):
+    # Opaque git/gh text may target any repo, and always_ask syntax (a glob command
+    # word, ...) may hide git whatever the text says. A bare sudo/doas/su asks only
+    # near an enforced repo, so `sudo apt-get ...` stays allowed outside one.
+    hidden = [r for r in parsed.always_ask_reasons if r not in shellparse.PRIVILEGE_COMMANDS]
+    if ((parsed.opaque and _GIT_OR_GH.search(command)) or hidden
+            or (touched and parsed.always_ask)):
         decisions.append(_complex(parsed.opaque_reason))
     return hooks.merge(decisions)
 
