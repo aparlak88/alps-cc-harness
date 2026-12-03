@@ -28,11 +28,16 @@ def _target(path: str) -> FileTarget:
     ctx = gitinfo.repo_context(p)  # GitError propagates: callers fail closed
     rel = None
     if ctx is not None:
-        try:
-            rel = p.relative_to(ctx.root).as_posix()
-        except ValueError:
-            rel = None
+        rel = _relate(p, ctx.root)
     return FileTarget(abs_path=p, ctx=ctx, rel=rel)
+
+
+def _relate(p: Path, root: Path) -> Optional[str]:
+    """POSIX path of p relative to root; prefix match ignores case (APFS)."""
+    pp, rp = p.parts, root.parts
+    if len(pp) < len(rp) or any(a.casefold() != b.casefold() for a, b in zip(pp, rp)):
+        return None
+    return "/".join(pp[len(rp):]) or "."
 
 
 def _check_input(file_path) -> None:
@@ -58,7 +63,8 @@ def resolve_both(file_path: str, cwd: Path) -> tuple:
 
 
 def _under(path: str, root: Path) -> bool:
-    for r in {str(root), os.path.realpath(str(root))}:
+    path = path.casefold()
+    for r in {str(root).casefold(), os.path.realpath(str(root)).casefold()}:
         if path == r or path.startswith(r.rstrip(os.sep) + os.sep):
             return True
     return False
@@ -76,21 +82,25 @@ def is_protected(t: FileTarget) -> Optional[str]:
     for root in roots:
         if any(_under(c, root) for c in candidates):
             return f"path is inside protected harness/key directory {root}"
+    if t.ctx is not None and t.rel is None:
+        return "cannot relate path to repository root"
     if t.rel is not None:
         rel = t.rel.casefold()
         if rel in _PROTECTED_FILES:
             return f"{t.rel} is a protected harness file"
         if any(_in_tree(rel, tree) for tree in _PROTECTED_TREES):
             return f"{t.rel} is a protected harness path"
-        if (rel.startswith(".github/workflows/harness-") and rel.endswith(".yml")
+        if (rel.startswith(".github/workflows/harness-") and rel.endswith((".yml", ".yaml"))
                 and rel.count("/") == 2):
             return f"{t.rel} is a protected harness workflow"
     return None
 
 
 def is_production(t: FileTarget) -> bool:
-    if t.ctx is None or t.rel is None:
+    if t.ctx is None:
         return False
+    if t.rel is None:
+        return True  # in a repo but unrelatable: fail closed
     if any(_in_tree(t.rel, tree) for tree in _NON_PRODUCTION_TREES):
         return False
     if "/" not in t.rel and t.rel.endswith(".md"):

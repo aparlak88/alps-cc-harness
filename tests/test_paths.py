@@ -1,3 +1,4 @@
+import dataclasses
 import os
 import unittest
 from pathlib import Path
@@ -115,6 +116,38 @@ class PathsTest(HarnessTestCase):
         (repo / ".git/HEAD").write_text("garbage\n")
         with self.assertRaises(gitinfo.GitError):
             paths.resolve_target("src/a.py", repo)
+
+    def _case_variant_target(self, repo, rel):
+        real = gitinfo.repo_context(repo)
+        ctx = dataclasses.replace(real, root=Path(str(real.root).swapcase()))
+        with mock.patch.object(gitinfo, "repo_context", return_value=ctx):
+            return paths.resolve_target(str(repo / rel), repo)
+
+    def test_case_variant_repo_root_still_relates(self):
+        repo = self.make_repo()
+        t = self._case_variant_target(repo, ".claude/x")
+        self.assertEqual(t.rel, ".claude/x")
+        self.assertIsNotNone(paths.is_protected(t))
+        self.assertTrue(paths.is_production(self._case_variant_target(repo, "src/a.py")))
+
+    def test_ctx_without_rel_fails_closed(self):
+        repo = self.make_repo()
+        ctx = gitinfo.repo_context(repo)
+        t = paths.FileTarget(abs_path=self.tmp / "elsewhere/x.py", ctx=ctx, rel=None)
+        self.assertIn("cannot relate", paths.is_protected(t))
+        self.assertTrue(paths.is_production(t))
+
+    def test_roots_case_insensitive(self):
+        repo = self.make_repo()
+        variant = str(self.state_dir).swapcase() + "/x.json"
+        self.assertIsNotNone(paths.is_protected(paths.resolve_target(variant, repo)))
+        variant = str(self.config_dir / "KEY")
+        self.assertIsNotNone(paths.is_protected(paths.resolve_target(variant, repo)))
+
+    def test_harness_workflow_yaml_protected(self):
+        repo = self.make_repo()
+        t = paths.resolve_target(".github/workflows/harness-gates.yaml", repo)
+        self.assertIsNotNone(paths.is_protected(t))
 
     def test_main_allowed_docs(self):
         self.assertIn("docs/canon/", paths.MAIN_ALLOWED_DOCS)
