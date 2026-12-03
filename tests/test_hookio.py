@@ -21,7 +21,7 @@ class HookIoTests(HarnessTestCase):
         self.assertEqual(r.returncode, 0)
 
     def test_pretool_valid_no_handlers_allows_silently(self):
-        r = self.run_harness("hook", "pre-tool-use", stdin={"tool_name": "Edit"})
+        r = self.run_harness("hook", "pre-tool-use", stdin={"tool_name": "Read"})
         self.assertEqual(r.stdout, "")
         self.assertEqual(r.returncode, 0)
 
