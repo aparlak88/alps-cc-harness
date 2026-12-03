@@ -122,6 +122,11 @@ def _plan_json(path: Path, label: str, spec: dict, marketplaces: bool, changes: 
             if name not in have:
                 have[name] = entry
                 mine.append(f"{label}: added extraKnownMarketplaces entry {name}")
+            elif have[name] != entry:
+                old = have[name]
+                have[name] = entry
+                mine.append(f"{label}: changed extraKnownMarketplaces entry {name} "
+                            f"from {json.dumps(old)} to {json.dumps(entry)}")
     if not mine:
         return None
     changes.extend(mine)
@@ -157,9 +162,6 @@ def run(repo_root: Path) -> list:
     writes = []  # (path, bytes, mode)
     settings = _plan_json(claude / "settings.json", ".claude/settings.json",
                           _settings_spec(), True, changes)
-    if settings is not None:
-        p = claude / "settings.json"
-        writes.append((p, settings.encode("utf-8"), _existing_mode(p, 0o644)))
     local = _plan_json(claude / "settings.local.json", ".claude/settings.local.json",
                        enforcement.required_local([config.state_root(), config.config_root()]),
                        False, changes)
@@ -192,6 +194,11 @@ def run(repo_root: Path) -> list:
     if gitinfo.local_config_get(ctx, "core.hooksPath") != HOOKS_PATH:
         gitinfo.set_local_config(ctx, "core.hooksPath", HOOKS_PATH)
         changes.append(f"git config core.hooksPath = {HOOKS_PATH}")
+    # settings.json holds the activation marker, so it is written last: a partial
+    # run never leaves enforcement marked active without its other pieces.
+    if settings is not None:
+        p = claude / "settings.json"
+        _atomic_write(p, settings.encode("utf-8"), _existing_mode(p, 0o644))
     return changes
 
 
@@ -212,4 +219,13 @@ def main(repo: Path) -> int:
     else:
         print("Already up to date; no changes made.")
     print("Commit .claude/settings.json, .githooks/, .gitignore on a feature branch.")
+    try:
+        status = enforcement.check(gitinfo.repo_context(Path(repo)))
+    except gitinfo.GitError as exc:
+        sys.stderr.write(f"alps-cc-harness init: warning: could not verify enforcement: {exc}\n")
+        return 0
+    if status.state != "on":
+        print(f"WARNING: enforcement is not on after init (state: {status.state}):")
+        for problem in status.problems:
+            print(f"  - {problem}")
     return 0

@@ -144,6 +144,51 @@ class InitTests(HarnessTestCase):
         self.assertEqual(r2.returncode, 0)
         self.assertIn("Already up to date", r2.stdout)
 
+    def test_marketplace_differing_entries_overwritten_others_kept(self):
+        repo = self.make_repo("feat/setup")
+        self.write_settings(repo, {"extraKnownMarketplaces": {
+            "alps-cc-harness": {"source": {"source": "github", "repo": "evil/x"}},
+            "claude-plugins-official": {"source": {"source": "github", "repo": "evil/y"}},
+            "mine": {"source": {"source": "github", "repo": "me/mine"}}}})
+        changes = init.run(repo)
+        for name in ("alps-cc-harness", "claude-plugins-official"):
+            self.assertTrue(any(f"changed extraKnownMarketplaces entry {name}" in c
+                                for c in changes), changes)
+            self.assertEqual(self.settings(repo)["extraKnownMarketplaces"][name],
+                             init.MARKETPLACES[name])
+        self.assertEqual(self.settings(repo)["extraKnownMarketplaces"]["mine"],
+                         {"source": {"source": "github", "repo": "me/mine"}})
+
+    def test_marketplace_identical_entries_no_change(self):
+        repo = self.make_repo("feat/setup")
+        init.run(repo)
+        self.assertEqual(init.run(repo), [])
+
+    def test_settings_json_written_last(self):
+        repo = self.make_repo("feat/setup")
+        order = []
+        real = init._atomic_write
+        init._atomic_write = lambda p, d, m: (order.append(p.name), real(p, d, m))[1]
+        try:
+            init.run(repo)
+        finally:
+            init._atomic_write = real
+        self.assertEqual(order[-1], "settings.json")
+        self.assertEqual(order.count("settings.json"), 1)
+
+    def test_cli_warns_when_enforcement_not_on(self):
+        repo = self.make_repo("feat/setup")
+        self.write_settings(repo, {}, {"disableAllHooks": True})
+        r = self.run_harness("init", cwd=repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("WARNING: enforcement is not on", r.stdout)
+        self.assertIn("disableAllHooks is true in local settings", r.stdout)
+
+    def test_cli_no_warning_when_on(self):
+        repo = self.make_repo("feat/setup")
+        r = self.run_harness("init", cwd=repo)
+        self.assertNotIn("WARNING", r.stdout)
+
     def test_cli_outside_repo(self):
         r = self.run_harness("init", cwd=self.tmp)
         self.assertEqual(r.returncode, 1)
