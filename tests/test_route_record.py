@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from helpers import HarnessTestCase, ROOT
+from helpers import HarnessTestCase, ROOT, git
 from alps_harness import route
 
 
@@ -93,7 +93,7 @@ class RouteRecordTests(HarnessTestCase):
 
     def test_bad_route_command_ignored(self):
         repo = self.active_repo("feat/a")
-        self.prompt(repo, "/harness-route pr_review")
+        self.prompt(repo, "/harness-route nonsense")
         self.assertIsNone(self.branch_route(repo))
 
     def test_upgrade_applies(self):
@@ -105,6 +105,53 @@ class RouteRecordTests(HarnessTestCase):
         repo = self.active_repo("feat/a"); self.prompt(repo, "review pr")
         self.jev(repo, "review pr", "pr_review", 0.95)
         self.assertEqual(self.branch_route(repo)["route"], "pr_review")
+
+    def _pending(self, repo, old, new):
+        self.put_branch_route(repo, old)
+        self.prompt(repo, "q")
+        out = self.jev(repo, "q", new, 0.95)
+        r = self.branch_route(repo)
+        self.assertEqual((r["route"], r["pendingDowngrade"]), (old, new))
+        self.assertIn(f"Route stays {old}; downgrade to {new} requires the user to type "
+                      f"/harness-route {new}", ctx_text(out))
+
+    def test_full_project_to_pr_review_pending(self):
+        self._pending(self.active_repo("feat/a"), "full_project", "pr_review")
+
+    def test_quick_fix_to_entropy_sweep_pending(self):
+        self._pending(self.active_repo("feat/a"), "quick_fix", "entropy_sweep")
+
+    def test_pr_review_to_full_project_pending(self):
+        self._pending(self.active_repo("feat/a"), "pr_review", "full_project")
+
+    def test_user_command_accepts_pr_review(self):
+        repo = self.active_repo("feat/a"); self.put_branch_route(repo, "full_project")
+        self.prompt(repo, "/harness-route pr_review")
+        r = self.branch_route(repo)
+        self.assertEqual((r["route"], r["source"], r["pendingDowngrade"]),
+                         ("pr_review", "user", None))
+
+    def test_pr_review_recorded_when_no_route(self):
+        repo = self.active_repo("feat/a"); self.prompt(repo, "q")
+        self.jev(repo, "q", "pr_review", 0.9)
+        self.assertEqual(self.branch_route(repo)["route"], "pr_review")
+
+    def test_main_route_binds_to_first_feature_branch(self):
+        repo = self.active_repo("main"); self.prompt(repo, "q")
+        self.jev(repo, "q", "small_change", 0.9)
+        git(repo, "checkout", "-q", "-b", "feat/x")
+        store = self._store(repo)
+        from alps_harness import gitinfo
+        got = route.bind_session_route(store, gitinfo.repo_context(repo), "s1")
+        self.assertEqual(got["route"], "small_change")
+        self.assertEqual(self.branch_route(repo)["route"], "small_change")
+        self.assertEqual(self.session_route(repo)["boundTo"], "feat/x")
+
+    def test_snake_case_error_flag_records_nothing(self):
+        repo = self.active_repo("feat/a"); self.prompt(repo, "q")
+        resp = {"is_error": True, "class": "quick_fix", "confidence": 0.99}
+        self.jev(repo, "q", None, None, response=resp)
+        self.assertIsNone(self.branch_route(repo))
 
     def test_error_response_records_nothing(self):
         repo = self.active_repo("feat/a"); self.prompt(repo, "q")

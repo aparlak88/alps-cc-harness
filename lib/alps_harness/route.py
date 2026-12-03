@@ -214,8 +214,10 @@ def on_jev(payload: dict) -> Optional[str]:
     with store.locked(sdir), store.locked(bdir):
         current, scope = _current_route(store, ctx, sdir, bdir, feature)
         old = current.get("route") if current else None
-        if (old in config.ROUTE_ORDER and cls in config.ROUTE_ORDER and old != cls
-                and heavier(old, cls) == old):
+        # Extra classes (pr_review, entropy_sweep) are incomparable with the ordered
+        # routes: any change to or from one needs the user's command, like a downgrade.
+        incomparable = old not in config.ROUTE_ORDER or cls not in config.ROUTE_ORDER
+        if old is not None and old != cls and (incomparable or heavier(old, cls) == old):
             held = dict(current, pendingDowngrade=cls)
             if scope == "branch":
                 store.write(bdir, ROUTE_FILE, _stamped(held))

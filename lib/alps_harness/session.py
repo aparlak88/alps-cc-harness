@@ -9,7 +9,7 @@ from . import config, enforcement, gitinfo, hooks, route
 from .state import StateStore
 
 _ROUTE_CMD = re.compile(
-    r"/(?:alps-cc-harness:)?harness-route\s+(quick_fix|bug_investigation|small_change|full_project)\s*")
+    r"/(?:alps-cc-harness:)?harness-route\s+(quick_fix|bug_investigation|small_change|full_project|pr_review|entropy_sweep)\s*")
 
 
 @hooks.register("user-prompt-submit")
