@@ -454,3 +454,32 @@ class BashGateFixRound2Tests(HarnessTestCase):
         git(other, "config", "remote.origin.mirror", "true")
         self.assertDenied(self.bash("git push origin", other), "push")
         self.assertIsNone(self.bash("git push origin feat/b", other))
+
+
+class BashGateFixRound3Tests(HarnessTestCase):
+    def test_and_chain_break_restores_old_branch(self):
+        repo = self.active_repo("main")
+        git(repo, "branch", "feat/a")
+        for cmd in ["git checkout -b feat/a && echo ok; git push origin HEAD",
+                    "git checkout -b feat/a && true || git push origin HEAD",
+                    "git switch -c feat/a && git add . ; git push -u origin HEAD"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "protected branch")
+        self.assertIsNone(self.bash("git checkout -b feat/n && git add . && git push -u origin HEAD", repo))
+
+    def test_cd_extra_arguments_asks(self):
+        repo = self.active_repo("main")
+        wt = self.add_worktree(repo, "feat/w")
+        # bash refuses the cd and stays on main, so the push is judged on main
+        self.assertDenied(self.bash(f"cd {wt} extra ; git push origin HEAD", repo), "protected branch")
+        self.assertAsk(self.bash(f"cd {wt} extra ; git status", repo))
+
+    def test_cd_chain_break_judges_old_cwd_too(self):
+        repo = self.active_repo("main")
+        wt = self.add_worktree(repo, "feat/w")
+        for cmd in [f"cd {wt} ; git push origin HEAD", f"cd {wt} || git commit -m x",
+                    f"cd {wt} && git add . ; git commit -m x"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "protected branch")
+        self.assertIsNone(self.bash(f"cd {wt} && git push origin HEAD", repo))
+        self.assertIsNone(self.bash(f"cd {wt} && git add . && git commit -m x", repo))

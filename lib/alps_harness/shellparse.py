@@ -499,6 +499,9 @@ def _cd_target(state: _State, args: Tuple[str, ...], cwd: Path) -> Path:
             break
     if not args:
         return Path(os.environ.get("HOME") or os.path.expanduser("~")).resolve()
+    if len(args) > 1:
+        state.flag("cd with extra arguments", True)  # bash refuses it and stays put
+        return cwd
     target = args[0]
     if target == "-":
         state.flag("cd -", False)

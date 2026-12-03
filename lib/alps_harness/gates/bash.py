@@ -6,12 +6,13 @@ checked-out branch (checkout, switch, symbolic-ref, worktree add, ...) changes
 the branch later segments in that worktree are judged against. When the new
 branch cannot be read literally, later branch-dependent segments ask.
 """
+import dataclasses
 import fnmatch
 import os
 import re
 import shlex
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 from .. import config, enforcement, gitinfo, hooks, shellparse
 from ..gitargs import git_subcommand, scan
@@ -83,27 +84,41 @@ def _unreadable_ref(name: str) -> bool:
 class _Sim:
     """Possible HEADs as earlier segments of the same command may leave them.
 
-    A branch change joined to the next segment by `&&` replaces the set (later
-    segments only run if it succeeded); any other connector adds to it, since
-    the change may have failed and the old branch still be checked out.
+    A branch change replaces the set only while every connector from the
+    changing segment to the judged one is `&&`; at the first other connector
+    (`;`, `||`, `|`, `&`, newline, ...) the change may have failed, so the
+    pre-change set is merged back in (`chain_break`).
     """
 
     def __init__(self) -> None:
         self.heads: Dict[Path, frozenset] = {}    # worktree root -> {branch | None | UNKNOWN}
         self.created: Dict[Path, frozenset] = {}  # worktree path added by an earlier segment
+        self._pending: Dict[Tuple[str, Path], frozenset] = {}  # pre-change sets in an && chain
+
+    def _store(self, kind: str) -> Dict[Path, frozenset]:
+        return self.heads if kind == "root" else self.created
+
+    def change(self, kind: str, key: Path, old: frozenset, value) -> None:
+        self._pending[(kind, key)] = self._pending.get((kind, key), frozenset()) | old
+        self._store(kind)[key] = frozenset({value})
+
+    def chain_break(self) -> None:
+        for (kind, key), old in self._pending.items():
+            store = self._store(kind)
+            store[key] = store.get(key, frozenset()) | old
+        self._pending.clear()
 
 
 class _Repo:
     """The worktree a git segment acts on, resolved lazily (GitError propagates)."""
 
-    def __init__(self, cwd: Path, cdir: Optional[Path], sim: _Sim, later: bool, replace: bool):
+    def __init__(self, cwd: Path, cdir: Optional[Path], sim: _Sim, later: bool):
         d = Path(cwd)
         if cdir is not None:
             d = d / os.path.expanduser(str(cdir))
         self.dir = Path(os.path.realpath(d))
         self.sim = sim
         self.later = later
-        self.replace = replace  # this segment is followed by `&&`
         self._ctx = None
         self._loaded = False
 
@@ -138,12 +153,12 @@ class _Repo:
     def set_head(self, value) -> None:
         if not self.in_repo():
             return
-        new = frozenset({value}) if self.replace else self.heads() | {value}
+        old = self.heads()
         key = self.created_key()
         if key is not None:
-            self.sim.created[key] = new
+            self.sim.change("created", key, old, value)
         else:
-            self.sim.heads[self.ctx.root] = new
+            self.sim.change("root", self.ctx.root, old, value)
 
     def literal_branch(self, name: str):
         """Branch a checkout of `name` lands on, or UNKNOWN (tag, commit, path, remote DWIM)."""
@@ -565,7 +580,7 @@ def _git(seg: shellparse.Segment, sim: _Sim, later: bool) -> Optional[Decision]:
     handler = _SUBCOMMANDS.get(sub)
     if handler is None:
         return None
-    return handler(rest, _Repo(seg.cwd, cdir, sim, later, seg.connector == "&&"))
+    return handler(rest, _Repo(seg.cwd, cdir, sim, later))
 
 
 def _gh(seg: shellparse.Segment, sim: _Sim, later: bool) -> Optional[Decision]:
@@ -584,7 +599,7 @@ def _gh(seg: shellparse.Segment, sim: _Sim, later: bool) -> Optional[Decision]:
         return Decision.deny("merges go through the harness merge gate with user approval "
                              "(Phase C); merge manually for now")
     if words == ["pr", "checkout"]:
-        _Repo(seg.cwd, None, sim, later, seg.connector == "&&").set_head(UNKNOWN)
+        _Repo(seg.cwd, None, sim, later).set_head(UNKNOWN)
     return None
 
 
@@ -660,7 +675,20 @@ def evaluate(payload: dict) -> Decision:
                              + f". Ask the user to run: python3 {init} init")
 
     sim = _Sim()
-    decisions = [_segment(seg, sim, later=i > 0) for i, seg in enumerate(parsed.segments)]
+    decisions = []
+    alt_cwds: set = set()      # cwds possible because an earlier cd may have failed
+    pending_cwds: set = set()  # pre-cd cwds while the && chain after the cd holds
+    for i, seg in enumerate(parsed.segments):
+        cwds = {seg.cwd} | alt_cwds
+        for c in sorted(cwds, key=str):  # judge in every possible cwd; worst wins
+            s = seg if c == seg.cwd else dataclasses.replace(seg, cwd=c)
+            decisions.append(_segment(s, sim, later=i > 0))
+        if seg.argv[:1] == ("cd",):
+            pending_cwds |= cwds
+        if seg.connector != "&&":
+            sim.chain_break()
+            alt_cwds |= pending_cwds
+            pending_cwds = set()
     if parsed.always_ask or (parsed.opaque and _GIT_OR_GH.search(command)):
         decisions.append(_complex(parsed.opaque_reason))
     return hooks.merge(decisions)  # a visible violation denies even when the rest is opaque

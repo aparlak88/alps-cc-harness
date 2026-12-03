@@ -401,3 +401,10 @@ class ShellParseConnectorTest(HarnessTestCase):
         a = shellparse.Segment(("x",), self.tmp, {}, "&&")
         b = shellparse.Segment(("x",), self.tmp, {}, ";")
         self.assertEqual(a, b)
+
+
+class ShellParseCdArgsTest(HarnessTestCase):
+    def test_cd_with_extra_arguments_always_asks(self):
+        r = shellparse.parse("cd ../wt extra ; git push origin HEAD", self.tmp)
+        self.assertTrue(r.always_ask)
+        self.assertFalse(shellparse.parse("cd -- ../wt", self.tmp).always_ask)
