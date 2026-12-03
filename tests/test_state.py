@@ -1,7 +1,7 @@
 import os
 import unittest
 
-from helpers import HarnessTestCase
+from helpers import HarnessTestCase, git
 from alps_harness import gitinfo
 from alps_harness.state import StateStore
 
@@ -19,6 +19,27 @@ class StateTests(HarnessTestCase):
             os.environ.pop("ALPS_HARNESS_STATE_DIR", None)
         else:
             os.environ["ALPS_HARNESS_STATE_DIR"] = old
+
+    def test_branch_dirs_do_not_collide_with_other_namespaces(self):
+        import hashlib
+        repo = self.make_repo("main")
+        git(repo, "checkout", "-q", "--detach")
+        detached = StateStore(gitinfo.repo_context(repo))
+        head7 = detached.ctx.head[:7]
+        git(repo, "checkout", "-q", "main")
+        sha6 = hashlib.sha256(b"feat/x").hexdigest()[:6]
+        dirs = {"detached": detached.branch_dir(),
+                "session": detached.session_dir("s1").parent}
+        for name in ("feat/x", f"feat__x-{sha6}", "_sessions", "detached-unborn",
+                     f"detached-{head7}"):
+            git(repo, "checkout", "-q", "-b", name)
+            dirs[name] = StateStore(gitinfo.repo_context(repo)).branch_dir()
+            git(repo, "checkout", "-q", "main")
+        import dataclasses
+        unborn = StateStore(dataclasses.replace(detached.ctx, branch=None, head=None))
+        dirs["detached unborn"] = unborn.branch_dir()
+        names = {k: v.name for k, v in dirs.items()}
+        self.assertEqual(len(set(names.values())), len(names), names)
 
     def test_write_read_atomic_and_private(self):
         ctx = gitinfo.repo_context(self.make_repo("main"))

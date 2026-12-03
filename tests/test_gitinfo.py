@@ -30,11 +30,12 @@ class GitInfoTests(HarnessTestCase):
         self.assertEqual(a.repo_id, b.repo_id)
         self.assertEqual(b.branch, "feat/x")
         self.assertEqual(gitinfo.branch_slug(b),
-                         "feat__x-" + hashlib.sha256(b"feat/x").hexdigest()[:6])
+                         "b-feat__x-" + hashlib.sha256(b"feat/x").hexdigest()[:6])
 
-    def test_plain_branch_slug_unchanged(self):
+    def test_plain_branch_slug_is_namespaced_and_hashed(self):
         ctx = gitinfo.repo_context(self.make_repo("main"))
-        self.assertEqual(gitinfo.branch_slug(ctx), "main")
+        self.assertEqual(gitinfo.branch_slug(ctx),
+                         "b-main-" + hashlib.sha256(b"main").hexdigest()[:6])
 
     def test_detached_slug(self):
         repo = self.make_repo("main")

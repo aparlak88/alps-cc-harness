@@ -160,12 +160,15 @@ def is_detached(ctx: RepoContext) -> bool:
 
 
 def branch_slug(ctx: RepoContext) -> str:
+    """State directory name for the checked-out branch.
+
+    Branches live under `b-<sanitized>-<sha6(branch)>`, always hashed, so no branch
+    name can reach another branch's directory, `_sessions` or `detached-*`.
+    """
     if ctx.branch is None:
         return f"detached-{ctx.head[:7]}" if ctx.head else "detached-unborn"
     slug = re.sub(r"[^A-Za-z0-9._-]", "-", ctx.branch.replace("/", "__"))
-    if slug != ctx.branch:
-        slug += "-" + hashlib.sha256(ctx.branch.encode("utf-8")).hexdigest()[:6]
-    return slug
+    return f"b-{slug}-" + hashlib.sha256(ctx.branch.encode("utf-8")).hexdigest()[:6]
 
 
 def _config_records(cwd: Path, *scope: str) -> list:
