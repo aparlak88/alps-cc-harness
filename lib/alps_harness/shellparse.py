@@ -462,8 +462,9 @@ def _runs_code_string(argv: Tuple[str, ...]) -> bool:
         return any(a == "-c" or a.startswith("--command") for a in argv[1:])
     if not _INTERPRETER.match(argv[0]):
         return False
+    letters = "cepE" if argv[0] == "perl" else "cep"  # perl -E is -e with features on
     return any(a in ("--eval", "--print") or (a.startswith("-") and not a.startswith("--")
-                                              and any(f in a for f in "cep"))
+                                              and any(f in a for f in letters))
                for a in argv[1:])
 
 
@@ -512,4 +513,8 @@ def _cd_target(state: _State, args: Tuple[str, ...], cwd: Path) -> Path:
     if target.startswith("~") and target != "~" and not target.startswith("~/"):
         state.flag(f"cd to another user's home: {target}", True)
         return cwd
-    return (cwd / os.path.expanduser(target)).resolve()
+    resolved = (cwd / os.path.expanduser(target)).resolve()
+    if resolved.exists() and not resolved.is_dir():
+        state.flag(f"cd into a non-directory: {target}", True)  # bash fails and stays put
+        return cwd
+    return resolved

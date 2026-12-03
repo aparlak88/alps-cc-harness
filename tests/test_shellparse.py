@@ -382,6 +382,12 @@ class ShellParseTest(HarnessTestCase):
             with self.subTest(cmd=cmd):
                 self.assertOpaque(cmd, always_ask=False)
 
+    def test_perl_capital_e_is_a_code_string(self):
+        for cmd in ("perl -E 'system q(git push origin main)'", "perl -wE 'x'",
+                    "perl -I lib -E 'x'"):
+            with self.subTest(cmd=cmd):
+                self.assertOpaque(cmd, always_ask=False)
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -408,3 +414,13 @@ class ShellParseCdArgsTest(HarnessTestCase):
         r = shellparse.parse("cd ../wt extra ; git push origin HEAD", self.tmp)
         self.assertTrue(r.always_ask)
         self.assertFalse(shellparse.parse("cd -- ../wt", self.tmp).always_ask)
+
+    def test_cd_into_non_directory_always_asks_and_stays_put(self):
+        (self.tmp / "README.md").write_text("x")
+        (self.tmp / "sub").mkdir()
+        r = shellparse.parse("cd README.md ; cd sub ; git status", self.tmp)
+        self.assertTrue(r.always_ask)
+        self.assertIn("non-directory", r.opaque_reason)
+        # bash stays in tmp after the failed cd, so `cd sub` lands in tmp/sub
+        self.assertEqual(r.segments[-1].cwd, (self.tmp / "sub").resolve())
+        self.assertFalse(shellparse.parse("cd sub ; git status", self.tmp).always_ask)

@@ -474,6 +474,20 @@ class BashGateFixRound3Tests(HarnessTestCase):
         self.assertDenied(self.bash(f"cd {wt} extra ; git push origin HEAD", repo), "protected branch")
         self.assertAsk(self.bash(f"cd {wt} extra ; git status", repo))
 
+    def test_failed_cd_into_file_does_not_move_cwd(self):
+        repo = self.active_repo("main")
+        wt = self.add_worktree(repo, "feat/repo")
+        self.install_full_enforcement(wt)
+        (wt / repo.name).mkdir()  # where a parser that "entered" README.md would land
+        # bash: `cd README.md` fails and stays in wt, so `cd ../<main>` reaches the main
+        # worktree, and the merge runs on main.
+        cmd = f"cd README.md ; cd ../{repo.name} ; git merge feat/x"
+        self.assertDenied(self.bash(cmd, wt), "protected branch")
+
+    def test_perl_capital_e_asks(self):
+        repo = self.active_repo("main")
+        self.assertAsk(self.bash("perl -E 'system q(git push origin main)'", repo))
+
     def test_cd_chain_break_judges_old_cwd_too(self):
         repo = self.active_repo("main")
         wt = self.add_worktree(repo, "feat/w")
