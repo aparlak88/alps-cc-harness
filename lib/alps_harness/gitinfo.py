@@ -272,20 +272,25 @@ def local_branch_exists(ctx: RepoContext, name: str) -> bool:
     return True
 
 
-_PUSH_DEFAULT_REDIRECTS = ("upstream", "tracking")
+_TRUTHY = ("true", "yes", "on", "1", "")
+_PUSH_DEFAULT_REDIRECTS = ("upstream", "tracking", "matching")
 
 
 def push_redirect(ctx: RepoContext, remote: Optional[str]) -> Optional[str]:
     """The config key that makes a refspec-less push choose its own destination, if any.
 
     Looks at every config scope git reads (system excluded, as in all harness calls):
-    push.default=upstream/tracking, or remote.<remote>.push (any remote when None).
+    push.default=upstream/tracking/matching, remote.<remote>.push, or a true
+    remote.<remote>.mirror (any remote when None).
     """
     for key, value in _config_records(ctx.root):
         if key == "push.default" and value.strip().lower() in _PUSH_DEFAULT_REDIRECTS:
             return "push.default"
-        if key.startswith("remote.") and key.endswith(".push"):
-            name = key[len("remote."):-len(".push")]
-            if remote is None or name == remote.lower():
-                return key
+        for suffix in (".push", ".mirror"):
+            if key.startswith("remote.") and key.endswith(suffix):
+                name = key[len("remote."):-len(suffix)]
+                if suffix == ".mirror" and value.strip().lower() not in _TRUTHY:
+                    continue
+                if remote is None or name == remote.lower():
+                    return key
     return None

@@ -81,23 +81,29 @@ def _unreadable_ref(name: str) -> bool:
 # ---- simulated repository state ------------------------------------------------
 
 class _Sim:
-    """HEADs as earlier segments of the same command leave them."""
+    """Possible HEADs as earlier segments of the same command may leave them.
+
+    A branch change joined to the next segment by `&&` replaces the set (later
+    segments only run if it succeeded); any other connector adds to it, since
+    the change may have failed and the old branch still be checked out.
+    """
 
     def __init__(self) -> None:
-        self.heads: Dict[Path, object] = {}    # worktree root -> branch | None | UNKNOWN
-        self.created: Dict[Path, object] = {}  # worktree path added by an earlier segment
+        self.heads: Dict[Path, frozenset] = {}    # worktree root -> {branch | None | UNKNOWN}
+        self.created: Dict[Path, frozenset] = {}  # worktree path added by an earlier segment
 
 
 class _Repo:
     """The worktree a git segment acts on, resolved lazily (GitError propagates)."""
 
-    def __init__(self, cwd: Path, cdir: Optional[Path], sim: _Sim, later: bool):
+    def __init__(self, cwd: Path, cdir: Optional[Path], sim: _Sim, later: bool, replace: bool):
         d = Path(cwd)
         if cdir is not None:
             d = d / os.path.expanduser(str(cdir))
         self.dir = Path(os.path.realpath(d))
         self.sim = sim
         self.later = later
+        self.replace = replace  # this segment is followed by `&&`
         self._ctx = None
         self._loaded = False
 
@@ -116,27 +122,28 @@ class _Repo:
             self._loaded = True
         return self._ctx
 
-    def head(self):
-        """Simulated HEAD: branch name, None (detached), UNKNOWN, or None when not a repo."""
+    def heads(self) -> frozenset:
+        """Possible HEADs: branch names, None (detached), UNKNOWN; empty when not a repo."""
         key = self.created_key()
         if key is not None:
             return self.sim.created[key]
         ctx = self.ctx
         if ctx is None:
-            return None
-        return self.sim.heads.get(ctx.root, ctx.branch)
+            return frozenset()
+        return self.sim.heads.get(ctx.root, frozenset({ctx.branch}))
 
     def in_repo(self) -> bool:
         return self.created_key() is not None or self.ctx is not None
 
     def set_head(self, value) -> None:
+        if not self.in_repo():
+            return
+        new = frozenset({value}) if self.replace else self.heads() | {value}
         key = self.created_key()
         if key is not None:
-            self.sim.created[key] = value
-            return
-        ctx = self.ctx
-        if ctx is not None:
-            self.sim.heads[ctx.root] = value
+            self.sim.created[key] = new
+        else:
+            self.sim.heads[self.ctx.root] = new
 
     def literal_branch(self, name: str):
         """Branch a checkout of `name` lands on, or UNKNOWN (tag, commit, path, remote DWIM)."""
@@ -149,12 +156,18 @@ class _Repo:
         return name if gitinfo.local_branch_exists(self.ctx, name) else UNKNOWN
 
 
+def _protected_head(heads: frozenset) -> Optional[str]:
+    names = sorted(h for h in heads if isinstance(h, str) and _is_protected(h))
+    return names[0] if names else None
+
+
 def _on_protected(repo: _Repo, what: str, fix: str) -> Optional[Decision]:
-    head = repo.head()
-    if head is UNKNOWN:
+    heads = repo.heads()
+    branch = _protected_head(heads)
+    if branch is not None:
+        return Decision.deny(f"{what} on protected branch '{branch}' is not allowed; {fix}")
+    if UNKNOWN in heads:
         return Decision.ask(_UNKNOWN_HEAD_MSG)
-    if isinstance(head, str) and _is_protected(head):
-        return Decision.deny(f"{what} on protected branch '{head}' is not allowed; {fix}")
     return None
 
 
@@ -171,7 +184,7 @@ def _commit(args, repo):
         short_opt="uS")
     if a.has("--no-verify", "-n"):
         return _no_verify("commit")
-    if repo.in_repo() and repo.head() is None:
+    if None in repo.heads():
         return Decision.deny("git commit on a detached HEAD is not allowed; "
                              "switch to a feature branch first")
     return _on_protected(repo, "git commit", _FEATURE_FIX)
@@ -257,7 +270,7 @@ def _checkout(args, repo):
         repo.set_head(new)
     elif a.has("--detach"):
         repo.set_head(UNKNOWN)
-    elif a.dd or not a.pos:
+    elif (a.dd and a.after_dd) or not a.pos:
         return None  # `checkout [<tree-ish>] -- <paths>` keeps HEAD
     elif len(a.pos) > 1:
         repo.set_head(UNKNOWN)
@@ -278,7 +291,7 @@ def _switch(args, repo):
     elif a.has("--detach", "-d"):
         repo.set_head(UNKNOWN)
     elif pos:
-        repo.set_head(UNKNOWN if _unreadable_ref(pos[0]) else pos[0])
+        repo.set_head(repo.literal_branch(pos[0]))
     return None
 
 
@@ -319,7 +332,7 @@ def _worktree(args, repo):
     else:
         head = os.path.basename(path.rstrip("/"))  # git names the new branch after the path
     target = Path(os.path.realpath(repo.dir / os.path.expanduser(path)))
-    repo.sim.created[target] = head
+    repo.sim.created[target] = frozenset({head})
     return None
 
 
@@ -389,17 +402,16 @@ def _push(args, repo):
 
 
 def _push_current(repo) -> Optional[Decision]:
-    if not repo.in_repo():
-        return None
-    head = repo.head()
-    if head is UNKNOWN:
-        return Decision.ask(_UNKNOWN_HEAD_MSG)
-    if head is None:
+    heads = repo.heads()
+    branch = _protected_head(heads)
+    if branch is not None:
+        return Decision.deny(f"push to protected branch '{branch}' is not allowed; "
+                             "push a feature branch and open a PR")
+    if None in heads:
         return Decision.deny("git push from a detached HEAD is not allowed; "
                              "name the feature branch to push")
-    if _is_protected(head):
-        return Decision.deny(f"push to protected branch '{head}' is not allowed; "
-                             "push a feature branch and open a PR")
+    if UNKNOWN in heads:
+        return Decision.ask(_UNKNOWN_HEAD_MSG)
     return None
 
 
@@ -429,7 +441,7 @@ def _branch(args, repo):
                                  "allowed; work on a feature branch")
     if a.has("-m", "-M", "--move") and len(pos) == 1:
         d = _on_protected(repo, "renaming the current branch", "work on a feature branch")
-        if d is None and repo.in_repo():
+        if d is None:
             repo.set_head(pos[0])
         return d
     return None
@@ -553,7 +565,7 @@ def _git(seg: shellparse.Segment, sim: _Sim, later: bool) -> Optional[Decision]:
     handler = _SUBCOMMANDS.get(sub)
     if handler is None:
         return None
-    return handler(rest, _Repo(seg.cwd, cdir, sim, later))
+    return handler(rest, _Repo(seg.cwd, cdir, sim, later, seg.connector == "&&"))
 
 
 def _gh(seg: shellparse.Segment, sim: _Sim, later: bool) -> Optional[Decision]:
@@ -572,9 +584,7 @@ def _gh(seg: shellparse.Segment, sim: _Sim, later: bool) -> Optional[Decision]:
         return Decision.deny("merges go through the harness merge gate with user approval "
                              "(Phase C); merge manually for now")
     if words == ["pr", "checkout"]:
-        repo = _Repo(seg.cwd, None, sim, later)
-        if repo.in_repo():
-            repo.set_head(UNKNOWN)
+        _Repo(seg.cwd, None, sim, later, seg.connector == "&&").set_head(UNKNOWN)
     return None
 
 

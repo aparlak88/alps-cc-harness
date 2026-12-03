@@ -14,6 +14,7 @@ Approximations (none hides a command): a quoted
 operator is taken as its file descriptor only when glued to it (`2>`). Quoted
 operator-only words (`';'`) are recognised from their raw source text.
 """
+import dataclasses
 import os
 import re
 import shlex
@@ -27,6 +28,9 @@ class Segment:
     argv: Tuple[str, ...]
     cwd: Path
     env: Dict[str, str] = field(default_factory=dict)
+    # Operator that ends this segment ("&&", ";", "||", "|", "&", "\n", ")", "}", ...);
+    # "" at the end of the text. Informational: not part of equality.
+    connector: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)
@@ -302,7 +306,10 @@ def _parse_into(state: _State, text: str, cwd: Path, base_env: Dict[str, str], d
         if not boundary:
             current.append((tok, spaced))
             continue
+        before = len(state.segments)
         cwd = _flush(state, current, cwd, base_env, depth)
+        if len(state.segments) > before:
+            state.segments[-1] = dataclasses.replace(state.segments[-1], connector=str(tok))
         current = []
         if tok == "(":
             cwd_stack.append(cwd)  # a subshell's cd does not leak out

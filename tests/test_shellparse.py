@@ -385,3 +385,19 @@ class ShellParseTest(HarnessTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ShellParseConnectorTest(HarnessTestCase):
+    def test_connector_follows_each_segment(self):
+        r = shellparse.parse("a && b; c || d | e & f\ng", self.tmp)
+        self.assertEqual([s.connector for s in r.segments], ["&&", ";", "||", "|", "&", "\n", ""])
+
+    def test_connector_inside_shell_c_and_groups(self):
+        r = shellparse.parse("bash -c 'a && b'; (c && d)", self.tmp)
+        self.assertEqual([(s.argv[0], s.connector) for s in r.segments if s.argv],
+                         [("a", "&&"), ("b", ";"), ("c", "&&"), ("d", ")")])
+
+    def test_connector_does_not_affect_equality(self):
+        a = shellparse.Segment(("x",), self.tmp, {}, "&&")
+        b = shellparse.Segment(("x",), self.tmp, {}, ";")
+        self.assertEqual(a, b)

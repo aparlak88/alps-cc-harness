@@ -415,3 +415,42 @@ class BashGatePushRedirectTests(HarnessTestCase):
         for cmd in ["gh -R o/r pr merge 3", "gh --repo o/r pr merge 3", "gh --repo=o/r pr merge"]:
             with self.subTest(cmd=cmd):
                 self.assertDenied(self.bash(cmd, repo), "merge")
+
+
+class BashGateFixRound2Tests(HarnessTestCase):
+    def test_failed_branch_change_keeps_old_branch(self):
+        repo = self.active_repo("main")
+        git(repo, "branch", "feat/e")
+        for cmd in ["git switch feat/typo; git push origin HEAD",
+                    "git switch feat/typo || git push origin HEAD",
+                    "git checkout -b feat/e; git push origin HEAD",
+                    "git switch -c feat/e; git reset --hard HEAD~1",
+                    "git checkout feat/e\ngit commit -m x",
+                    "git checkout feat/e & git commit -m x"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "protected branch")
+
+    def test_switch_to_existing_feature_with_and_allowed(self):
+        repo = self.active_repo("main")
+        git(repo, "branch", "feat/x")
+        self.assertIsNone(self.bash("git switch feat/x && git commit -m y", repo))
+        self.assertIsNone(self.bash("git checkout feat/x && git commit -m y", repo))
+        self.assertAsk(self.bash("git switch feat/typo && git commit -m y", repo))
+
+    def test_checkout_branch_with_trailing_dashdash(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["git checkout main -- && git merge feat/a && git push",
+                    "git checkout main -- && git commit -m x",
+                    "git checkout main -- ; git reset --hard"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "protected branch")
+        self.assertIsNone(self.bash("git checkout main -- README.md && git commit -m x", repo))
+
+    def test_existing_matching_or_mirror_config_denies_plain_push(self):
+        repo = self.active_repo("feat/a")
+        git(repo, "config", "push.default", "matching")
+        self.assertDenied(self.bash("git push", repo), "push")
+        other = self.active_repo("feat/b")
+        git(other, "config", "remote.origin.mirror", "true")
+        self.assertDenied(self.bash("git push origin", other), "push")
+        self.assertIsNone(self.bash("git push origin feat/b", other))
