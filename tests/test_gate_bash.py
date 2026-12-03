@@ -1,0 +1,296 @@
+"""Bash gate: protected-branch git mutations, hook bypass, unsafe git config."""
+from helpers import HarnessTestCase, git
+from alps_harness import enforcement
+
+
+class BashGateBriefTests(HarnessTestCase):
+    def test_commit_on_main_denied(self):
+        repo = self.active_repo("main")
+        self.assertDenied(self.bash("git commit -m x", repo), "protected branch")
+
+    def test_commit_on_feature_allowed(self):
+        repo = self.active_repo("feat/a")
+        self.assertIsNone(self.bash("git commit -m x", repo))
+
+    def test_chained_push_main_denied(self):
+        repo = self.active_repo("feat/a")
+        self.assertDenied(self.bash("git commit -m x; git push origin main", repo), "push")
+
+    def test_cd_into_main_worktree(self):
+        repo = self.active_repo("feat/a")
+        main_wt = self.add_worktree(repo, "main-wt", checkout="main")
+        self.assertDenied(self.bash(f"cd {main_wt} && git commit -m x", repo), "protected branch")
+
+    def test_git_dash_C(self):
+        repo = self.active_repo("feat/a")
+        main_wt = self.add_worktree(repo, "main-wt", checkout="main")
+        self.assertDenied(self.bash(f"git -C {main_wt} commit -m x", repo), "protected branch")
+
+    def test_no_verify_and_hookspath(self):
+        repo = self.active_repo("feat/a")
+        self.assertDenied(self.bash("git commit --no-verify -m x", repo), "no-verify")
+        self.assertDenied(self.bash("git config core.hooksPath /dev/null", repo), "hooksPath")
+        self.assertDenied(self.bash("git -c core.hooksPath=x commit -m y", repo), "hooksPath")
+        self.assertIsNone(self.bash("git config --get core.hooksPath", repo))
+
+    def test_unsafe_git_config_write_denied(self):
+        repo = self.active_repo("feat/a")
+        self.assertDenied(self.bash("git config core.fsmonitor 'touch x'", repo), "outside the sandbox")
+        self.assertDenied(self.bash("git config filter.lfs.smudge 'sh'", repo), "outside the sandbox")
+        self.assertDenied(self.bash("git -c core.sshCommand=sh fetch", repo), "outside the sandbox")
+        self.assertIsNone(self.bash("git config user.name x", repo))
+
+    def test_force_push_denied(self):
+        repo = self.active_repo("feat/a")
+        self.assertDenied(self.bash("git push --force-with-lease origin feat/a", repo), "force")
+
+    def test_opaque_git_asks(self):
+        repo = self.active_repo("feat/a")
+        self.assertAsk(self.bash("eval \"git push origin main\"", repo))
+
+    def test_opaque_non_git_allows(self):
+        repo = self.active_repo("feat/a")
+        self.assertIsNone(self.bash("echo $(date)", repo))
+
+    def test_gh_pr_merge_denied(self):
+        repo = self.active_repo("feat/a")
+        self.assertDenied(self.bash("gh pr merge 3 --squash", repo), "merge")
+
+    def test_inactive_allows(self):
+        repo = self.make_repo("main")
+        self.assertIsNone(self.bash("git commit -m x", repo))
+
+    def test_off_denies_bash(self):
+        repo = self.active_repo("feat/a")
+        (repo / ".githooks/pre-commit").write_text("x")
+        self.assertDenied(self.bash("ls", repo), "harness init")
+
+    def test_protected_branch_rewrites_denied(self):
+        repo = self.active_repo("main")
+        for cmd in ["git push", "git push origin HEAD", "git reset --hard HEAD~1",
+                    "(git commit -m x)", "/usr/bin/git commit -m x"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "")
+        self.assertIsNone(self.bash("git reset -- src/a.py", repo))
+
+    def test_feature_branch_rewrites_of_main_denied(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["git checkout -B main HEAD", "git switch -C main", "git fetch . feat/a:main",
+                    "git push origin +feat/a", "git push --all", "git branch -f main HEAD",
+                    "git branch -D main"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "")
+
+    def test_detached_commit_denied(self):
+        repo = self.active_repo("feat/a")
+        git(repo, "checkout", "--detach")
+        self.assertDenied(self.bash("git commit -m x", repo), "detached")
+
+    def test_always_ask(self):
+        repo = self.active_repo("feat/a")
+        self.assertAsk(self.bash('eval "g""it push"', repo))
+        self.assertAsk(self.bash("echo commit | xargs git", repo))
+
+
+class BashGateActivationTests(HarnessTestCase):
+    def _harness(self):
+        return enforcement.plugin_root() / "bin" / "harness"
+
+    def test_no_repo_allows(self):
+        d = self.tmp / "plain"
+        d.mkdir()
+        self.assertIsNone(self.bash("git push origin main", d))
+
+    def test_off_message_names_problem_and_init_command(self):
+        repo = self.active_repo("feat/a")
+        (repo / ".githooks/pre-commit").write_text("x")
+        out = self.bash("ls", repo)
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("enforcement off:", reason)
+        self.assertIn(f"python3 {self._harness()} init", reason)
+
+    def test_off_allows_doctor_and_status_only(self):
+        repo = self.active_repo("feat/a")
+        (repo / ".githooks/pre-commit").write_text("x")
+        h = self._harness()
+        for cmd in [f"python3 {h} doctor", f"python3 {h} status", f"python {h} doctor --json",
+                    f"{h} status"]:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd, repo))
+        for cmd in [f"python3 {h} init", f"python3 {h} doctor; ls", "python3 bin/harness doctor",
+                    f"/tmp/x/python3 {h} doctor", f"FOO=1 python3 {h} doctor"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "harness init")
+
+    def test_git_error_fails_closed(self):
+        d = self.tmp / "broken"
+        d.mkdir()
+        (d / ".git").write_text("gitdir: /nonexistent/elsewhere\n")
+        self.assertDenied(self.bash("ls", d), "internal error")
+
+    def test_other_repo_rules_apply_even_when_inactive(self):
+        repo = self.active_repo("feat/a")
+        other = self.make_repo("main")
+        self.assertDenied(self.bash(f"git -C {other} commit -m x", repo), "protected branch")
+        self.assertDenied(self.bash(f"cd {other} && git commit -m x", repo), "protected branch")
+
+    def test_dash_C_is_relative_to_segment_cwd(self):
+        repo = self.active_repo("feat/a")
+        main_wt = self.add_worktree(repo, "main-wt", checkout="main")
+        self.assertDenied(self.bash(f"cd {main_wt.parent} && git -C {main_wt.name} commit -m x",
+                                    repo), "protected branch")
+
+
+class BashGateGitTests(HarnessTestCase):
+    def test_commit_short_no_verify(self):
+        repo = self.active_repo("feat/a")
+        self.assertDenied(self.bash("git commit -n -m x", repo), "no-verify")
+        self.assertDenied(self.bash("git commit -nm x", repo), "no-verify")
+        self.assertDenied(self.bash("git commit --no-veri -m x", repo), "no-verify")
+        self.assertIsNone(self.bash("git commit -am x", repo))
+        self.assertIsNone(self.bash("git commit -m -n", repo))
+
+    def test_push_and_merge_no_verify(self):
+        repo = self.active_repo("feat/a")
+        self.assertDenied(self.bash("git push --no-verify origin feat/a", repo), "no-verify")
+        self.assertDenied(self.bash("git merge --no-verify other", repo), "no-verify")
+        self.assertIsNone(self.bash("git push -n origin feat/a", repo))
+
+    def test_merge_family_on_protected(self):
+        repo = self.active_repo("main")
+        for cmd in ["git merge feat/a", "git rebase feat/a", "git cherry-pick abc",
+                    "git am x.patch", "git revert HEAD"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "protected branch")
+        self.assertIsNone(self.bash("git merge --abort", repo))
+
+    def test_merge_family_on_feature_allowed(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["git merge main", "git rebase main", "git reset --hard HEAD~1",
+                    "git cherry-pick abc", "git status", "git log --oneline"]:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd, repo))
+
+    def test_push_refspecs(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["git push origin HEAD:main", "git push origin :main", "git push origin main:main",
+                    "git push origin feat/a:refs/heads/main", "git push origin feat/a:Main",
+                    "git push origin feat/a:master", "git push --mirror", "git push -d origin x",
+                    "git push --delete origin x", "git push origin :feat/old", "git push -f",
+                    "git push -uf origin feat/a", "git push --force-with-lease=feat/a origin feat/a",
+                    "git push origin 'refs/heads/*:refs/heads/*'"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "")
+        for cmd in ["git push", "git push origin", "git push origin HEAD", "git push -u origin feat/a",
+                    "git push origin feat/a:feat/b", "git push --tags origin"]:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd, repo))
+
+    def test_push_detached_without_refspec_denied(self):
+        repo = self.active_repo("feat/a")
+        git(repo, "checkout", "-q", "--detach")
+        self.assertDenied(self.bash("git push origin", repo), "detached")
+        self.assertDenied(self.bash("git push origin HEAD", repo), "detached")
+
+    def test_push_with_variable_asks(self):
+        repo = self.active_repo("feat/a")
+        self.assertAsk(self.bash("git push origin $BR", repo))
+
+    def test_checkout_switch_create(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["git checkout --force-create main", "git switch --force-create=main",
+                    "git checkout -qB master"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "protected branch")
+        for cmd in ["git checkout -b trunk", "git switch -c trunk", "git checkout -B feat/b",
+                    "git checkout main", "git switch main"]:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd, repo))
+
+    def test_fetch_refspecs(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["git fetch origin +refs/heads/*:refs/remotes/origin/*",
+                    "git fetch origin +x:refs/heads/main", "git fetch origin x:main"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "")
+        for cmd in ["git fetch", "git fetch origin", "git fetch origin main",
+                    "git fetch origin main:refs/remotes/origin/main", "git fetch --all"]:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd, repo))
+
+    def test_branch_rules(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["git branch -m main", "git branch -M feat/a main", "git branch --delete main",
+                    "git branch -c feat/a master", "git branch --force trunk HEAD"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "protected branch")
+        for cmd in ["git branch -m feat/b", "git branch -d feat/x", "git branch main2", "git branch",
+                    "git branch -a"]:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd, repo))
+
+    def test_branch_rename_current_protected(self):
+        repo = self.active_repo("main")
+        self.assertDenied(self.bash("git branch -m develop", repo), "protected branch")
+
+    def test_update_ref(self):
+        repo = self.active_repo("feat/a")
+        self.assertDenied(self.bash("git update-ref refs/heads/main HEAD", repo), "protected branch")
+        self.assertDenied(self.bash("git update-ref -d refs/heads/master", repo), "protected branch")
+        self.assertIsNone(self.bash("git update-ref refs/heads/feat/b HEAD", repo))
+        main = self.active_repo("main")
+        self.assertDenied(self.bash("git update-ref HEAD HEAD~1", main), "protected branch")
+
+    def test_unsafe_config_variants(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["git config --global core.pager less", "git config -f .git/config core.editor vim",
+                    "git config --file=.git/config include.path x", "git config extensions.worktreeConfig true",
+                    "git config set core.fsmonitor x", "git config --add credential.helper x",
+                    "git config --local --type bool core.fsmonitor true",
+                    "git config --replace-all diff.foo.textconv cat",
+                    "git --config-env core.sshCommand=VAR fetch",
+                    "git -c Core.FSMonitor=x status",
+                    "git config --rename-section evil filter.lfs", "git config -e"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "outside the sandbox")
+        for cmd in ["git config --unset core.fsmonitor", "git config --get-regexp filter",
+                    "git config --list", "git config -l", "git config core.fsmonitor",
+                    "git config get core.fsmonitor", "git config --unset-all credential.helper",
+                    "git -c user.name=x commit -m y"]:
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd, repo))
+
+    def test_hookspath_variants(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["git config --worktree core.hooksPath x", "git config --global core.hookspath x",
+                    "git config set core.hooksPath x", "git -c core.hooksPath status"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "hooksPath")
+
+    def test_alias_via_dash_c_denied(self):
+        repo = self.active_repo("feat/a")
+        self.assertDenied(self.bash("git -c alias.ci=commit ci -m x", repo), "alias")
+
+    def test_git_dir_and_work_tree_denied(self):
+        repo = self.active_repo("feat/a")
+        self.assertDenied(self.bash("git --git-dir=.git commit -m x", repo), "git-dir")
+        self.assertDenied(self.bash("git --work-tree . status", repo), "git-dir")
+
+    def test_git_env_override_denied(self):
+        repo = self.active_repo("feat/a")
+        for cmd in ["GIT_DIR=x git commit -m y", "GIT_CONFIG_COUNT=1 git status",
+                    "env GIT_SSH_COMMAND=sh git fetch", "export GIT_CONFIG_PARAMETERS=x",
+                    "GIT_DIR=x echo $(date)"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, repo), "git environment")
+        self.assertIsNone(self.bash("GIT_PAGER=cat git log", repo))
+
+    def test_gh_rules(self):
+        repo = self.active_repo("feat/a")
+        self.assertDenied(self.bash("gh pr -R o/r merge 3", repo), "merge")
+        self.assertIsNone(self.bash("gh pr view 3", repo))
+        self.assertIsNone(self.bash("gh pr create --title merge", repo))
+
+    def test_opaque_with_visible_violation_denies(self):
+        repo = self.active_repo("feat/a")
+        self.assertDenied(self.bash("echo $(date); git push origin main", repo), "push")

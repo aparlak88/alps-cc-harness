@@ -138,6 +138,11 @@ class HarnessTestCase(unittest.TestCase):
             "session_id": session, "cwd": str(cwd), "hook_event_name": "PreToolUse",
             "tool_name": "Write", "tool_input": {"file_path": str(path), "content": "x"}})
 
+    def bash(self, cmd: str, cwd, session: str = "s1"):
+        return self.hook("pre-tool-use", {
+            "session_id": session, "cwd": str(cwd), "hook_event_name": "PreToolUse",
+            "tool_name": "Bash", "tool_input": {"command": cmd}})
+
     def assertDenied(self, out, substring: str) -> None:
         self.assertIsNotNone(out, "expected a deny decision, got allow")
         spec = out["hookSpecificOutput"]
