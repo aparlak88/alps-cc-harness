@@ -28,6 +28,7 @@ REQUIRED_PLUGINS: tuple = (
     "context7@claude-plugins-official",
 )
 _EXCLUDED_FIRST_WORDS = frozenset({"git", "gh", "bash", "sh", "zsh", "env"})
+_WRAPPER_WORDS = frozenset({"sudo", "command", "exec", "nohup", "time"})
 
 
 @dataclass(frozen=True)
@@ -81,7 +82,7 @@ def _load(path: Path):
         return None, "unreadable"
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None, "invalid JSON"
     if not isinstance(data, dict):
         return None, "invalid JSON"
@@ -148,10 +149,16 @@ def check(ctx: gitinfo.RepoContext, platform: str = sys.platform,
 
     if gitinfo.local_config_get(ctx, "core.hooksPath") != ".githooks":
         problems.append("core.hooksPath is not .githooks")
+    if gitinfo.worktree_config_enabled(ctx):
+        wt = gitinfo.worktree_config_get(ctx, "core.hooksPath")
+        if wt is not None and wt != ".githooks":
+            problems.append("core.hooksPath overridden in worktree config")
     template_sha = _sha256(plugin_root() / "templates" / "githooks" / "pre-commit")
     hook_sha = _sha256(ctx.root / ".githooks" / "pre-commit")
     if hook_sha is None or hook_sha != template_sha:
         problems.append(".githooks/pre-commit is missing or differs from the template")
+    elif not os.access(ctx.root / ".githooks" / "pre-commit", os.X_OK):
+        problems.append(".githooks/pre-commit is not executable")
 
     if platform == "linux":
         pv = proc_version if proc_version is not None else _read_proc_version()
@@ -184,7 +191,9 @@ def check(ctx: gitinfo.RepoContext, platform: str = sys.platform,
     for name, data in (("user", user), ("project", project), ("local", local)):
         for entry in _list(_get(data, "sandbox", "excludedCommands")):
             words = re.split(r"[\s:]+", entry.strip(), maxsplit=1)
-            if os.path.basename(words[0]) in _EXCLUDED_FIRST_WORDS:
+            first = words[0]
+            if (os.path.basename(first) in _EXCLUDED_FIRST_WORDS | _WRAPPER_WORDS
+                    or "*" in first or "?" in first or re.match(r"^\w+=", first)):
                 problems.append(f"sandbox.excludedCommands exempts {words[0]} in {name} settings")
 
     return Status("off" if problems else "on", tuple(problems))

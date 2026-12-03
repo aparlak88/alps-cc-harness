@@ -172,6 +172,8 @@ def _config_records(cwd: Path, *scope: str) -> list:
     r = _run(cwd, "config", *scope, "--list", "-z")
     if r.returncode == 1:
         return []  # git config exits 1 when the scope's file does not exist
+    if r.returncode == 128 and b"No such file or directory" in r.stderr:
+        return []  # newer git: missing config.worktree is fatal for --list
     _check_raw(r, "config --list")
     records = []
     for rec in r.stdout.decode("utf-8", "replace").split("\0"):
@@ -204,6 +206,21 @@ def local_config_get(ctx: RepoContext, key: str) -> Optional[str]:
     if r.returncode == 1:
         return None
     _check(r, "config --local --get")
+    return _one_line(r.stdout)
+
+
+def worktree_config_enabled(ctx: RepoContext) -> bool:
+    """True when extensions.worktreeConfig is truthy in the local config."""
+    v = local_config_get(ctx, "extensions.worktreeConfig")
+    return v is not None and v.strip().lower() in ("true", "1", "yes", "on", "")
+
+
+def worktree_config_get(ctx: RepoContext, key: str) -> Optional[str]:
+    """Value of key in config.worktree only; None when unset."""
+    r = _git(ctx.root, "config", "--worktree", "--get", key)
+    if r.returncode == 1:
+        return None
+    _check(r, "config --worktree --get")
     return _one_line(r.stdout)
 
 

@@ -155,6 +155,52 @@ class EnforcementTest(HarnessTestCase):
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_worktree_config_hooks_path_bypass_is_off(self):
+        repo = self.make_repo(); self.install_full_enforcement(repo)
+        git(repo, "config", "extensions.worktreeConfig", "true")
+        git(repo, "config", "--worktree", "core.hooksPath", "/tmp/evil")
+        st = enforcement.check(self.ctx(repo), "linux")
+        self.assertEqual(st.state, "off")
+        self.assertIn("core.hooksPath overridden in worktree config", st.problems)
+
+    def test_worktree_config_enabled_without_override_is_on(self):
+        repo = self.make_repo(); self.install_full_enforcement(repo)
+        git(repo, "config", "extensions.worktreeConfig", "true")
+        self.assertEqual(enforcement.check(self.ctx(repo), "linux").state, "on")
+
+    def test_excluded_commands_variants_off(self):
+        repo = self.make_repo(); self.install_full_enforcement(repo)
+        for entry in ("*", "git*", "g?t", "sudo git push", "FOO=1 git", "/usr/bin/git",
+                      " git status", "command git", "nohup git", "time git", "exec git"):
+            us = self.tmp / "us.json"
+            us.write_text(json.dumps({"sandbox": {"excludedCommands": [entry]}}))
+            self.assertEqual(
+                enforcement.check(self.ctx(repo), "darwin", user_settings=us).state, "off", entry)
+
+    def test_non_executable_githook_is_off(self):
+        repo = self.make_repo(); self.install_full_enforcement(repo)
+        (repo / ".githooks/pre-commit").chmod(0o644)
+        st = enforcement.check(self.ctx(repo), "linux")
+        self.assertEqual(st.state, "off")
+        self.assertIn(".githooks/pre-commit is not executable", st.problems)
+
+    def test_deeply_nested_json_is_invalid_not_crash(self):
+        repo = self.make_repo(); self.install_full_enforcement(repo)
+        self.write(repo, ".claude/settings.local.json", "[" * 100000)
+        st = enforcement.check(self.ctx(repo), "linux")
+        self.assertEqual(st.state, "off")
+
+    def test_odd_types_are_off(self):
+        repo = self.make_repo(); self.install_full_enforcement(repo)
+        s = json.loads((repo / ".claude/settings.json").read_text())
+        s["sandbox"]["enabled"] = "true"
+        (repo / ".claude/settings.json").write_text(json.dumps(s))
+        self.assertEqual(enforcement.check(self.ctx(repo), "linux").state, "off")
+        s["sandbox"]["enabled"] = True
+        s["permissions"]["deny"] = enforcement.MARKER_RULE
+        (repo / ".claude/settings.json").write_text(json.dumps(s))
+        self.assertEqual(enforcement.check(self.ctx(repo), "linux").state, "inactive")
+
 
 class LocalConfigGetTest(HarnessTestCase):
     def test_returns_real_hooks_path_despite_safe_args(self):
