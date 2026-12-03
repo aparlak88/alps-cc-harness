@@ -820,7 +820,8 @@ def _evaluate_outside_repo(command: str, cwd: Path) -> Decision:
         return _segment(seg, sim, later)
 
     decisions = _judge_all(parsed, judge)
-    if touched and (parsed.always_ask or (parsed.opaque and _GIT_OR_GH.search(command))):
+    # Opaque git/gh text may target any repo; other opacity asks only near an enforced one.
+    if (parsed.opaque and _GIT_OR_GH.search(command)) or (touched and parsed.always_ask):
         decisions.append(_complex(parsed.opaque_reason))
     return hooks.merge(decisions)
 

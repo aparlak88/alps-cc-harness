@@ -579,10 +579,10 @@ class BashGateOutsideRepoTests(HarnessTestCase):
         self.assertDenied(self.bash(f"git -C {repo} push origin main", self._plain()),
                           "protected branch")
 
-    def test_opacity_asks_only_when_an_enforced_repo_is_touched(self):
+    def test_opacity_asks_near_enforced_repo_or_with_git_text(self):
         repo = self.active_repo("feat/a")
         self.assertAsk(self.bash(f"cd {repo} && g?t commit -m x", self._plain()))
-        self.assertIsNone(self.bash('eval "git push origin main"', self._plain()))
+        self.assertAsk(self.bash('eval "git push origin main"', self._plain()))
 
 
 class BashGateSendPackTests(HarnessTestCase):
@@ -664,3 +664,11 @@ class BashGateRound2Tests(HarnessTestCase):
                     "git push origin 'feat/a'", "git tag v1.?"]:
             with self.subTest(cmd=cmd):
                 self.assertIsNone(self.bash(cmd, repo))
+
+    def test_opaque_git_text_asks_outside_repo(self):
+        repo = self.active_repo("main")
+        git(repo, "branch", "feat/x")
+        self.assertAsk(self.bash(f"eval 'git -C {repo} merge feat/x'", self._plain()))
+        self.assertAsk(self.bash("echo commit | xargs git", self._plain()))
+        self.assertIsNone(self.bash("sudo apt-get install -y jq", self._plain()))
+        self.assertIsNone(self.bash("echo $(date)", self._plain()))
