@@ -1,0 +1,13 @@
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" hook session-start", "timeout": 15}]}],
+    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" hook user-prompt-submit", "timeout": 10}]}],
+    "PreToolUse": [
+      {"matcher": "Edit|Write|MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" hook pre-tool-use", "timeout": 15}]},
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" hook pre-tool-use", "timeout": 15}]}
+    ],
+    "PostToolUse": [
+      {"matcher": "mcp__plugin_alps-cc-harness_jev__jev_classify", "hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/bin/harness\" hook post-tool-use", "timeout": 15}]}
+    ]
+  }
+}
