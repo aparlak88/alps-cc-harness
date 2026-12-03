@@ -355,6 +355,33 @@ class ShellParseTest(HarnessTestCase):
     def test_cd_other_users_home_always_asks(self):
         self.assertOpaque("cd ~root && git push origin main", always_ask=True)
 
+    # ---- review fix round 2 ------------------------------------------------------
+    def test_ansi_c_and_locale_quoting_always_asks(self):
+        for cmd in ("git push origin $''{main,HEAD}", 'git push origin $""{main,HEAD}',
+                    "git push origin HEAD:$''{main,}", "$'git' push origin main",
+                    'echo $"msg"'):
+            with self.subTest(cmd=cmd):
+                r = self.assertOpaque(cmd, always_ask=True)
+                self.assertIn("ANSI-C/locale quoting", r.opaque_reason)
+        self.assertClear("git commit -m '$x' -m \"a$\"", [["git", "commit", "-m", "$x", "-m", "a$"]])
+
+    def test_quoted_dollar_does_not_exempt_brace_expansion(self):
+        self.assertOpaque("git push origin '$'{main,HEAD}", always_ask=True)
+        self.assertOpaque('git push origin "$"{main,HEAD}', always_ask=True)
+        self.assertOpaque("git push origin \\${main,HEAD}", always_ask=True)
+
+    def test_heredoc_body_line_continuation_always_asks(self):
+        self.assertOpaque("cat <<EOF\nEO\\\nF\ng''it push origin main\nEOF", always_ask=True)
+        # Quoted delimiter: no backslash processing in the body.
+        self.assertOpaque("cat <<'EOF'\nline \\\nEOF\ngit status", always_ask=False)
+        # Escaped backslash at line end is not a continuation.
+        self.assertOpaque("cat <<EOF\nline \\\\\nEOF\ngit status", always_ask=False)
+
+    def test_interpreter_code_flag_after_other_options(self):
+        for cmd in ("node -r m -e 'x'", "python -W ignore -c 'x'", "perl -I lib -e 'x'"):
+            with self.subTest(cmd=cmd):
+                self.assertOpaque(cmd, always_ask=False)
+
 
 if __name__ == "__main__":
     unittest.main()

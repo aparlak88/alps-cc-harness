@@ -48,6 +48,8 @@ _GROUP_WORDS = frozenset({"{", "}"})
 
 _ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\+?=(.*)$", re.DOTALL)
 # Unquoted `{a,b}` / `{x..y}`; `${...}` is parameter expansion, not brace expansion.
+# Applied after quoted spans and escapes are replaced by NUL, so only an unquoted
+# `$` right before `{` exempts it.
 _BRACE_EXPANSION = re.compile(r"(?<!\$)\{[^{}\s]*(?:,|\.\.)[^{}\s]*\}")
 _QUOTED_SPANS = re.compile(r"""'[^']*'|"(?:[^"\\]|\\.)*"|\\.""", re.DOTALL)
 _INTERPRETER = re.compile(r"^(?:python[0-9.]*|perl|ruby|node)$")
@@ -103,7 +105,8 @@ def _prescan(text: str, state: _State) -> str:
     """Quote-aware pass: join line continuations, drop heredoc bodies, flag
     substitutions. Unclosed quotes are left for the tokenizer to report."""
     out: List[str] = []
-    pending: List[Tuple[str, bool]] = []  # heredoc (delimiter, strip_tabs) awaiting a newline
+    # heredocs awaiting a newline: (delimiter, strip_tabs, body_is_expanded)
+    pending: List[Tuple[str, bool, bool]] = []
     quote: Optional[str] = None
     arith_depth = 0      # inside (( )): `<<` is a shift, not a heredoc
     in_test = False      # inside [[ ]]
@@ -133,6 +136,8 @@ def _prescan(text: str, state: _State) -> str:
             continue
         if c in "'\"":
             quote = c
+        elif c == "$" and text[i + 1:i + 2] in ("'", '"'):
+            state.flag("ANSI-C/locale quoting", True)
         elif text.startswith(("<(", ">("), i):
             state.flag("process substitution", False)
         elif text.startswith(("((", "))", "[[", "]]"), i):
@@ -165,7 +170,8 @@ def _prescan(text: str, state: _State) -> str:
             k = _word_end(text, j)
             delim = _unquote(text[j:k])
             if delim:
-                pending.append((delim, strip_tabs))
+                quoted_delim = any(q in text[j:k] for q in "'\"\\")
+                pending.append((delim, strip_tabs, not quoted_delim))
             else:
                 state.flag("heredoc without a delimiter", True)
             out.append(text[i:k])
@@ -174,9 +180,11 @@ def _prescan(text: str, state: _State) -> str:
             continue
         elif c == "\n" and pending:
             out.append(c)
-            i, terminated = _skip_heredoc_bodies(text, i + 1, pending)
+            i, terminated, continued = _skip_heredoc_bodies(text, i + 1, pending)
             if not terminated:
                 state.flag("unterminated heredoc", True)
+            if continued:
+                state.flag("line continuation in heredoc body", True)
             pending = []
             continue
         out.append(c)
@@ -208,9 +216,14 @@ def _unquote(word: str) -> Optional[str]:
 
 
 def _skip_heredoc_bodies(text: str, pos: int,
-                         pending: List[Tuple[str, bool]]) -> Tuple[int, bool]:
-    """Skip the bodies; return (next index, every terminator line found)."""
-    for delim, strip_tabs in pending:
+                         pending: List[Tuple[str, bool, bool]]) -> Tuple[int, bool, bool]:
+    """Skip the bodies; return (next index, every terminator found, continuation seen).
+
+    In an unquoted-delimiter body bash joins `\<newline>`, which can build the
+    terminator from two lines; such bodies are reported instead of re-joined.
+    """
+    continued = False
+    for delim, strip_tabs, expanded in pending:
         found = False
         while pos < len(text) and not found:
             end = text.find("\n", pos)
@@ -218,9 +231,11 @@ def _skip_heredoc_bodies(text: str, pos: int,
             line = text[pos:end]
             pos = end + 1
             found = (line.lstrip("\t") if strip_tabs else line) == delim
+            trailing = len(line) - len(line.rstrip("\\"))
+            continued = continued or (expanded and not found and trailing % 2 == 1)
         if not found:
-            return len(text), False
-    return min(pos, len(text)), True
+            return len(text), False, continued
+    return min(pos, len(text)), True, continued
 
 
 def _tokenize(text: str, state: _State) -> List[Tuple[str, bool]]:
@@ -252,7 +267,7 @@ def _tokenize(text: str, state: _State) -> List[Tuple[str, bool]]:
             tokens.append((ops[0], spaced))
             tokens.extend((op, False) for op in ops[1:])
         else:
-            if _BRACE_EXPANSION.search(_QUOTED_SPANS.sub("", raw)):
+            if _BRACE_EXPANSION.search(_QUOTED_SPANS.sub("\0", raw)):
                 state.flag(f"brace expansion: {tok}", True)
             tokens.append((tok, spaced))
     return tokens
@@ -431,18 +446,18 @@ def _strip_env(state: _State, args: List[str], env: Dict[str, str]) -> Optional[
 
 
 def _runs_code_string(argv: Tuple[str, ...]) -> bool:
-    """`python -c`, `perl/ruby/node -e`, `script -c`: code the parser cannot see into."""
+    """`python -c`, `perl/ruby/node -e`, `script -c`: code the parser cannot see into.
+
+    A code flag anywhere in the arguments counts (options taking values, like
+    `-W ignore`, are not modelled; a script's own `-c` errs towards opaque).
+    """
     if argv[0] == "script":
         return any(a == "-c" or a.startswith("--command") for a in argv[1:])
     if not _INTERPRETER.match(argv[0]):
         return False
-    for a in argv[1:]:
-        if a in ("--eval", "--print") or (a.startswith("-") and not a.startswith("--")
-                                          and ("c" in a or "e" in a or "p" in a)):
-            return True
-        if not a.startswith("-"):
-            return False  # a script path; later arguments belong to the script
-    return False
+    return any(a in ("--eval", "--print") or (a.startswith("-") and not a.startswith("--")
+                                              and any(f in a for f in "cep"))
+               for a in argv[1:])
 
 
 def _shell_command_string(argv: Tuple[str, ...]) -> Optional[str]:
