@@ -1,11 +1,12 @@
 ### Harness rules
 
 Routes (recorded from jev_classify; a route only gets heavier on its own):
-- quick_fix: small edit, no spec; run the relevant tests.
-- bug_investigation: reproduce first, write a failing test, then fix.
-- small_change: short plan, TDD, tests green before commit.
-- full_project: spec and plan in docs/superpowers/, TDD, review before merge.
-- pr_review / entropy_sweep: review or cleanup only; no feature work.
+- quick_fix: open a feature branch, then TDD.
+- bug_investigation: superpowers:systematic-debugging, then TDD.
+- small_change: short plan (at most 5 tasks), then TDD; production edits are denied without a plan.
+- full_project: brainstorming, ADR, spec, writing-plans (on main, uncommitted); then `git switch -c feat/<name>`, commit, and get a harness_review spec-plan PASS. Production edits are denied before spec + plan + PASS.
+- pr_review / entropy_sweep: route to their skill; production edits are denied. Each cleanup an entropy sweep finds is reclassified as its own job (usually quick_fix) and passes its own gates.
+- Every route ends with the pre-PR chain: tests, walkthrough, auditors, harness_review tdd, harness_attest, harness_push, harness_pr_create.
 
 Route discipline:
 - Before any edit, call jev_classify with the user's request verbatim, all six classes, act_above 0.8. There is no fallback: if jev is unavailable or errors, stop and tell the user; never guess a route.
@@ -19,6 +20,6 @@ Scope:
 - Stay inside the approved scope. Ideas and unrelated findings go to docs/parking-lot.md, not into the change.
 
 Docs:
-- Documents are bilingual (English and Turkish) and end with a glossary section (last `## ` heading).
+- Code, identifiers and in-code docs are in English. Repo Markdown docs (spec, plan, walkthrough, docs/canon/{flows,lessons}.md, README) are in Turkish and their last `## ` section is `## Teknik Terimler Sözlüğü`.
 
 Gates are physical: do not try to bypass them. When a gate blocks you, explain it and ask the user instead.
