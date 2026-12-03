@@ -624,3 +624,14 @@ class BashGateRound2Tests(HarnessTestCase):
         for cmd in ["timeout -s KILL 5 g?t push origin main", "stdbuf -o L g?t push origin main"]:
             with self.subTest(cmd=cmd):
                 self.assertAsk(self.bash(cmd, repo))
+
+    def test_repo_redirects_denied_outside_repo(self):
+        repo = self.active_repo("main")
+        git(repo, "branch", "feat/x")
+        for cmd in [f"git --git-dir={repo}/.git --work-tree={repo} merge feat/x",
+                    f"git --git-dir {repo}/.git push origin main",
+                    f"GIT_DIR={repo}/.git GIT_WORK_TREE={repo} git merge feat/x",
+                    f"export GIT_DIR={repo}/.git; git merge feat/x"]:
+            with self.subTest(cmd=cmd):
+                self.assertDenied(self.bash(cmd, self._plain()), "")
+        self.assertIsNone(self.bash("git status", self._plain()))

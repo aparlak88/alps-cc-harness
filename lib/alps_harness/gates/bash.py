@@ -597,12 +597,23 @@ _SUBCOMMANDS = {
 }
 
 
-def _git(seg: shellparse.Segment, sim: _Sim, later: bool) -> Optional[Decision]:
-    sub, rest, cdir, cvals = git_subcommand(seg.argv)
+def _repo_redirect(seg: shellparse.Segment) -> Optional[Decision]:
+    """Deny git global options that point git at an unverifiable repository."""
+    if seg.argv[:1] != ("git",):
+        return None
+    sub, rest, _, _ = git_subcommand(seg.argv)
     globals_ = seg.argv[1:len(seg.argv) - len(rest) - (1 if sub is not None else 0)]
     if any(g.startswith(_REPO_REDIRECTS) for g in globals_):
         return Decision.deny("--git-dir/--work-tree/--exec-path are not allowed: the target "
                              "repository cannot be verified; use git -C <dir> instead")
+    return None
+
+
+def _git(seg: shellparse.Segment, sim: _Sim, later: bool) -> Optional[Decision]:
+    sub, rest, cdir, cvals = git_subcommand(seg.argv)
+    d = _repo_redirect(seg)
+    if d is not None:
+        return d
     for value in cvals:
         if "$" in value:
             return _complex("shell variable in git -c")
@@ -757,6 +768,10 @@ def _evaluate_outside_repo(command: str, cwd: Path) -> Decision:
     touched = []  # an enforced repo the command runs in or acts on
 
     def judge(seg: shellparse.Segment, sim: _Sim, later: bool) -> Decision:
+        # Redirects make the target unknowable, so they deny whatever -C or the cwd say.
+        d = _git_env_override(seg) or _repo_redirect(seg)
+        if d is not None:
+            return d
         here = targets.of_dir(seg.cwd)
         if here is not None and here.state != "inactive":
             touched.append(here)
