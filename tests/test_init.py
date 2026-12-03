@@ -140,6 +140,8 @@ class InitTests(HarnessTestCase):
         self.assertIn(".githooks/pre-commit", r.stdout)
         self.assertIn("Commit .claude/settings.json, .githooks/, .gitignore on a feature branch",
                       r.stdout)
+        self.assertIn("A session started inside a linked worktree needs harness init run there",
+                      r.stdout)
         r2 = self.run_harness("init", cwd=repo)
         self.assertEqual(r2.returncode, 0)
         self.assertIn("Already up to date", r2.stdout)

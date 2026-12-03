@@ -219,6 +219,7 @@ def main(repo: Path) -> int:
     else:
         print("Already up to date; no changes made.")
     print("Commit .claude/settings.json, .githooks/, .gitignore on a feature branch.")
+    print("A session started inside a linked worktree needs harness init run there.")
     try:
         status = enforcement.check(gitinfo.repo_context(Path(repo)))
     except gitinfo.GitError as exc:

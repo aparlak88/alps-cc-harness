@@ -125,8 +125,17 @@ def excluded_command_exempts(entry: str) -> Optional[str]:
 
 
 def check(ctx: gitinfo.RepoContext, platform: str = sys.platform,
-          proc_version: Optional[str] = None, user_settings: Optional[Path] = None) -> Status:
-    claude = ctx.root / ".claude"
+          proc_version: Optional[str] = None, user_settings: Optional[Path] = None,
+          settings_root: Optional[Path] = None) -> Status:
+    """Enforcement state of ctx.
+
+    settings_root (default ctx.root) is the worktree whose init-written files
+    (.claude/settings*.json, .githooks/pre-commit) are read: the session's
+    worktree when ctx is a sibling worktree of the same repository. Git config
+    checks always read ctx.
+    """
+    files_root = Path(settings_root) if settings_root is not None else ctx.root
+    claude = files_root / ".claude"
     project, perr = _load(claude / "settings.json")
     if perr:
         # Cannot tell whether the marker is present: fail closed.
@@ -163,10 +172,10 @@ def check(ctx: gitinfo.RepoContext, platform: str = sys.platform,
         if wt is not None and wt != ".githooks":
             problems.append("core.hooksPath overridden in worktree config")
     template_sha = _sha256(plugin_root() / "templates" / "githooks" / "pre-commit")
-    hook_sha = _sha256(ctx.root / ".githooks" / "pre-commit")
+    hook_sha = _sha256(files_root / ".githooks" / "pre-commit")
     if hook_sha is None or hook_sha != template_sha:
         problems.append(".githooks/pre-commit is missing or differs from the template")
-    elif not os.access(ctx.root / ".githooks" / "pre-commit", os.X_OK):
+    elif not os.access(files_root / ".githooks" / "pre-commit", os.X_OK):
         problems.append(".githooks/pre-commit is not executable")
 
     if platform == "linux":

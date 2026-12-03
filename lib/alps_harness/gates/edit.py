@@ -59,8 +59,13 @@ def _route_decision(t: paths.FileTarget, payload: dict) -> Decision:
     return Decision.allow()
 
 
-def _precheck(t: paths.FileTarget):
-    """Non-binding checks (steps 1-5). Returns a Decision, or None when a route is needed."""
+def _precheck(t: paths.FileTarget, session_ctx):
+    """Non-binding checks (steps 1-5). Returns a Decision, or None when a route is needed.
+
+    A target in the session's repository (same git common dir) is judged with the
+    settings of the session's worktree: a sibling worktree lacks the uncommitted or
+    gitignored settings files. A target in another repository uses its own settings.
+    """
     reason = paths.is_protected(t)
     if reason:
         return Decision.deny(f"protected path: {reason}")
@@ -68,7 +73,8 @@ def _precheck(t: paths.FileTarget):
     if ctx is None:
         return Decision.allow()
     production = paths.is_production(t)
-    status = enforcement.check(ctx)
+    same_repo = session_ctx is not None and session_ctx.common_dir == ctx.common_dir
+    status = enforcement.check(ctx, settings_root=session_ctx.root if same_repo else None)
     if status.state == "inactive":
         return Decision.allow()
     if status.state == "off" and production:
@@ -96,7 +102,8 @@ def evaluate(payload: dict) -> Decision:
     cwd = payload.get("cwd")
     cwd = Path(cwd) if isinstance(cwd, str) and cwd else Path(os.getcwd())
     targets = paths.resolve_both(file_path, cwd)
-    pre = [_precheck(t) for t in targets]
+    session_ctx = gitinfo.repo_context(cwd)  # GitError propagates: fail closed
+    pre = [_precheck(t, session_ctx) for t in targets]
     decided = [d for d in pre if d is not None]
     if any(d.kind == "deny" for d in decided):
         return hooks.merge(decided)  # a denied edit must not consume the one-time bind

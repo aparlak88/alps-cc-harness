@@ -134,6 +134,16 @@ class BashGateActivationTests(HarnessTestCase):
         self.assertDenied(self.bash(f"git -C {other} commit -m x", repo), "protected branch")
         self.assertDenied(self.bash(f"cd {other} && git commit -m x", repo), "protected branch")
 
+    def test_sibling_worktree_judged_with_session_settings(self):
+        # The linked worktree lacks the uncommitted settings; the session's "on" state governs.
+        repo = self.active_repo("main")
+        wt = self.add_worktree(repo, "feat/w")
+        self.assertFalse((wt / ".claude").exists())
+        self.assertIsNone(self.bash(f"git -C {wt} commit -m x", repo))
+        self.assertDenied(self.bash(f"git -C {wt} push origin main", repo), "protected branch")
+        self.assertDenied(self.bash(f"cd {wt} && git commit --no-verify -m x", repo),
+                          "no-verify")
+
     def test_dash_C_is_relative_to_segment_cwd(self):
         repo = self.active_repo("feat/a")
         main_wt = self.add_worktree(repo, "main-wt", checkout="main")

@@ -33,10 +33,38 @@ class EditGateTests(HarnessTestCase):
         self.assertEqual(self.branch_route(repo)["route"], "quick_fix")
 
     def test_worktree_from_main_session(self):
+        # As init leaves it: settings.json, settings.local.json and .githooks exist only
+        # in the main worktree (uncommitted), so the linked worktree has none of them.
         repo = self.active_repo("main")
         wt = self.add_worktree(repo, "feat/w")
+        self.assertFalse((wt / ".claude").exists())
         self.put_branch_route(wt, "quick_fix")
         self.assertIsNone(self.edit(wt / "src/a.py", repo))
+
+    def test_worktree_from_main_session_requires_route(self):
+        repo = self.active_repo("main")
+        wt = self.add_worktree(repo, "feat/w")
+        self.assertDenied(self.edit(wt / "src/a.py", repo), "no route recorded")
+
+    def test_worktree_from_main_session_with_committed_settings(self):
+        # settings.json and .githooks committed, settings.local.json gitignored: the
+        # linked worktree lacks only settings.local.json.
+        repo = self.active_repo("main")
+        self.write(repo, ".gitignore", ".claude/settings.local.json\n")
+        git(repo, "add", ".gitignore", ".claude/settings.json", ".githooks")
+        git(repo, "commit", "-q", "--no-verify", "-m", "harness")
+        wt = self.add_worktree(repo, "feat/w")
+        self.assertFalse((wt / ".claude" / "settings.local.json").exists())
+        self.assertDenied(self.edit(wt / "src/a.py", repo), "no route recorded")
+        self.put_branch_route(wt, "quick_fix")
+        self.assertIsNone(self.edit(wt / "src/a.py", repo))
+
+    def test_other_repo_uses_its_own_settings(self):
+        session = self.active_repo("feat/a")
+        other = self.make_repo("main")  # no harness: inactive
+        self.assertIsNone(self.edit(other / "src/a.py", session))
+        active = self.active_repo("main")
+        self.assertDenied(self.edit(active / "src/a.py", session), "design docs")
 
     def test_main_root_readme_denied(self):
         repo = self.active_repo("main")
