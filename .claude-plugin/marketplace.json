@@ -1,0 +1,12 @@
+{
+  "name": "alps-cc-harness",
+  "owner": {"name": "Alparslan Parlak"},
+  "allowCrossMarketplaceDependenciesOn": ["claude-plugins-official"],
+  "plugins": [
+    {
+      "name": "alps-cc-harness",
+      "source": "./",
+      "description": "Enforces workflow gates for Claude Code through hooks."
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "name": "alps-cc-harness",
+  "version": "0.1.0",
+  "description": "Enforces workflow gates for Claude Code through hooks: route classification, protected branches, and attestation checks.",
+  "author": {"name": "Alparslan Parlak"},
+  "repository": "https://github.com/aparlak88/alps-cc-harness",
+  "dependencies": ["superpowers@claude-plugins-official", "context7@claude-plugins-official"]
+}
