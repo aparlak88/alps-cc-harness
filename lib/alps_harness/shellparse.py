@@ -237,7 +237,7 @@ def _unquote(word: str) -> Optional[str]:
 
 def _skip_heredoc_bodies(text: str, pos: int,
                          pending: List[Tuple[str, bool, bool]]) -> Tuple[int, bool, bool]:
-    """Skip the bodies; return (next index, every terminator found, continuation seen).
+    r"""Skip the bodies; return (next index, every terminator found, continuation seen).
 
     In an unquoted-delimiter body bash joins `\<newline>`, which can build the
     terminator from two lines; such bodies are reported instead of re-joined.
