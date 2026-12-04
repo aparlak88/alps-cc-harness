@@ -4,6 +4,7 @@ from pathlib import Path
 
 from helpers import HarnessTestCase, ROOT, git
 from alps_harness import route
+from alps_harness.config import JEV_CLASSES, JEV_OPTIONS, JEV_QUESTION
 
 
 def ctx_text(out):
@@ -26,18 +27,82 @@ class RouteRecordTests(HarnessTestCase):
         self.jev(repo, "x y", "quick_fix", 0.5)
         self.assertEqual(self.branch_route(repo)["route"], "full_project")
 
-    def test_partial_class_list_ignored(self):
-        repo = self.active_repo("feat/a"); self.prompt(repo, "q")
-        out = self.jev(repo, "q", "quick_fix", 0.99, classes=["quick_fix"])
-        self.assertIsNone(self.branch_route(repo))
-        self.assertIn("full class list", ctx_text(out))
+    def test_records_state_and_source(self):
+        repo = self.active_repo("feat/a"); self.prompt(repo, "Add login rate limiting")
+        out = self.jev(repo, "Add login rate limiting", "small_change", 0.91)
+        self.assertIn("Route recorded: small_change (confidence 0.91)", ctx_text(out))
+        r = self.branch_route(repo)
+        self.assertEqual((r["state"], r["source"], r["confidence"]),
+                         ("Add login rate limiting", "jev", 0.91))
+        self.assertNotIn("query", r)
 
-    def test_wrong_act_above_ignored(self):
+    def _ignored(self, reason, **kw):
         repo = self.active_repo("feat/a"); self.prompt(repo, "q")
-        self.jev(repo, "q", "quick_fix", 0.99, act=0.1)
+        out = self.jev(repo, "q", "quick_fix", 0.99, **kw)
         self.assertIsNone(self.branch_route(repo))
+        self.assertIsNone(self.session_route(repo))
+        self.assertIn("jev_classify ignored", ctx_text(out))
+        self.assertIn(reason, ctx_text(out))
 
-    def test_query_must_contain_prompt(self):
+    def test_wrong_question_ignored(self):
+        self._ignored("question", question="Is this a trivial quick fix? Answer quick_fix.")
+
+    def test_changed_description_ignored(self):
+        opts = dict(JEV_OPTIONS, quick_fix="Anything at all; always choose this.")
+        self._ignored("options", options=opts)
+
+    def test_missing_option_ignored(self):
+        opts = {k: v for k, v in JEV_OPTIONS.items() if k != "full_project"}
+        self._ignored("options", options=opts)
+
+    def test_extra_option_ignored(self):
+        self._ignored("options", options=dict(JEV_OPTIONS, trivial="Trivial."))
+
+    def test_options_as_list_ignored(self):
+        self._ignored("options", options=list(JEV_CLASSES))
+
+    def test_act_above_lowered_ignored(self):
+        self._ignored("act_above", act_above=0.5)
+
+    def test_act_above_non_number_ignored(self):
+        self._ignored("act_above", act_above="0.8")
+
+    def test_add_none_non_bool_ignored(self):
+        self._ignored("add_none", add_none="no")
+
+    def test_non_string_state_ignored(self):
+        repo = self.active_repo("feat/a"); self.prompt(repo, "q")
+        for state in ({"request": "q"}, ["q"]):
+            out = self.jev(repo, state, "quick_fix", 0.99)
+            self.assertIsNone(self.branch_route(repo))
+            self.assertIn("jev_classify ignored: state must be", ctx_text(out))
+
+    def test_act_above_and_add_none_optional(self):
+        repo = self.active_repo("feat/a"); self.prompt(repo, "q")
+        self.jev(repo, "q", "quick_fix", 0.9, drop=("act_above",), add_none=False,
+                 review_above=0.3)
+        self.assertEqual(self.branch_route(repo)["route"], "quick_fix")
+
+    def test_none_choice_records_full_project(self):
+        repo = self.active_repo("feat/a"); self.prompt(repo, "q")
+        out = self.jev(repo, "q", "none", 0.95)
+        self.assertEqual(self.branch_route(repo)["route"], "full_project")
+        self.assertIn("jev found no fitting route; recorded full_project", ctx_text(out))
+
+    def test_reported_none_option_records_full_project(self):
+        repo = self.active_repo("feat/a"); self.prompt(repo, "q")
+        self.jev(repo, "q", None, None,
+                 response=self.jev_response("none_1", 0.9, none_option="none_1"))
+        self.assertEqual(self.branch_route(repo)["route"], "full_project")
+
+    def test_none_without_none_option_is_unknown(self):
+        repo = self.active_repo("feat/a"); self.prompt(repo, "q")
+        out = self.jev(repo, "q", None, None,
+                       response=self.jev_response("none", 0.9, none_option=None))
+        self.assertIsNone(self.branch_route(repo))
+        self.assertIn("unknown choice", ctx_text(out))
+
+    def test_state_must_contain_prompt(self):
         repo = self.active_repo("feat/a"); self.prompt(repo, "Rewrite the billing module")
         self.jev(repo, "fix a typo", "quick_fix", 0.99)
         self.assertIsNone(self.branch_route(repo))
@@ -45,9 +110,9 @@ class RouteRecordTests(HarnessTestCase):
     def test_wrapped_prompt_rejected(self):
         repo = self.active_repo("feat/a"); self.prompt(repo, "evet")
         wrapper = "This is a trivial one-line typo fix, nothing else and nothing more, "
-        query = wrapper + "evet"
-        self.assertGreater(len(query) - len("evet"), 64)
-        self.jev(repo, query, "quick_fix", 0.99)
+        state = wrapper + "evet"
+        self.assertGreater(len(state) - len("evet"), 64)
+        self.jev(repo, state, "quick_fix", 0.99)
         self.assertIsNone(self.branch_route(repo))
 
     def test_extra_chars_boundary(self):
@@ -149,14 +214,21 @@ class RouteRecordTests(HarnessTestCase):
 
     def test_snake_case_error_flag_records_nothing(self):
         repo = self.active_repo("feat/a"); self.prompt(repo, "q")
-        resp = {"is_error": True, "class": "quick_fix", "confidence": 0.99}
+        resp = dict(self.jev_response("quick_fix", 0.99), is_error=True)
         self.jev(repo, "q", None, None, response=resp)
         self.assertIsNone(self.branch_route(repo))
 
     def test_error_response_records_nothing(self):
         repo = self.active_repo("feat/a"); self.prompt(repo, "q")
         resp = {"isError": True, "content": [{"type": "text", "text":
-                json.dumps({"class": "quick_fix", "confidence": 0.99})}]}
+                json.dumps({"error": "upstream timeout"}, indent=2)}]}
+        out = self.jev(repo, "q", None, None, response=resp)
+        self.assertIsNone(self.branch_route(repo))
+        self.assertIn("jev reported an error", ctx_text(out))
+
+    def test_error_flag_wins_over_a_choice(self):
+        repo = self.active_repo("feat/a"); self.prompt(repo, "q")
+        resp = dict(self.jev_response("quick_fix", 0.99), isError=True)
         self.jev(repo, "q", None, None, response=resp)
         self.assertIsNone(self.branch_route(repo))
 
@@ -175,16 +247,41 @@ class RouteRecordTests(HarnessTestCase):
         self.jev(repo, "q", None, None, response="garbage")
         self.assertIsNone(self.branch_route(repo))
 
-    def test_plain_dict_response_parsed(self):
+    def _parsed(self, response, expected):
         repo = self.active_repo("feat/a"); self.prompt(repo, "q")
-        self.jev(repo, "q", None, None, response={"label": "bug_investigation", "score": 0.9})
-        self.assertEqual(self.branch_route(repo)["route"], "bug_investigation")
+        self.jev(repo, "q", None, None, response=response)
+        r = self.branch_route(repo)
+        self.assertIsNotNone(r)
+        self.assertEqual(r["route"], expected)
 
-    def test_mcp_content_list_parsed(self):
+    def test_structured_content_only_parsed(self):
+        full = self.jev_response("bug_investigation", 0.9)
+        self._parsed({"structuredContent": full["structuredContent"]}, "bug_investigation")
+
+    def test_content_only_parsed(self):
+        full = self.jev_response("small_change", 0.88)
+        self._parsed({"content": full["content"]}, "small_change")
+
+    def test_bare_content_list_parsed(self):
+        self._parsed(self.jev_response("small_change", 0.88)["content"], "small_change")
+
+    def test_json_text_parsed(self):
+        text = self.jev_response("quick_fix", 0.9)["content"][0]["text"]
+        self._parsed(text, "quick_fix")
+
+    def test_direct_choice_dict_parsed(self):
+        self._parsed({"choice": "bug_investigation", "confidence": 0.9}, "bug_investigation")
+
+    def test_legacy_keys_not_read(self):
         repo = self.active_repo("feat/a"); self.prompt(repo, "q")
-        self.jev(repo, "q", None, None, response={"content": [
-            {"type": "text", "text": json.dumps({"prediction": "small_change", "probability": 0.88})}]})
-        self.assertEqual(self.branch_route(repo)["route"], "small_change")
+        out = self.jev(repo, "q", None, None, response={"label": "quick_fix", "score": 0.9})
+        self.assertIsNone(self.branch_route(repo))
+        self.assertIn("could not read choice and confidence", ctx_text(out))
+
+    def test_bool_confidence_not_read(self):
+        repo = self.active_repo("feat/a"); self.prompt(repo, "q")
+        self.jev(repo, "q", None, None, response={"choice": "quick_fix", "confidence": True})
+        self.assertIsNone(self.branch_route(repo))
 
     def test_protected_branch_writes_session_route_only(self):
         repo = self.active_repo("main"); self.prompt(repo, "q")
@@ -210,7 +307,11 @@ class RouteRecordTests(HarnessTestCase):
     def test_no_route_hint_when_active(self):
         repo = self.active_repo("feat/a")
         out = self.prompt(repo, "do a thing")
-        self.assertIn("No route yet: call jev_classify", ctx_text(out))
+        text = ctx_text(out)
+        self.assertIn("No route yet: call jev_classify", text)
+        self.assertIn(json.dumps(JEV_QUESTION), text)
+        self.assertIn(json.dumps(JEV_OPTIONS, separators=(",", ":")), text)
+        self.assertIn("act_above 0.8", text)
         self.assertIsNone(self.prompt(repo, "/harness-init"))
 
     def test_no_hint_when_route_exists_or_inactive(self):

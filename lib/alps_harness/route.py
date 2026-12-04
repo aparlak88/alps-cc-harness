@@ -73,9 +73,8 @@ def bind_session_route(store: StateStore, ctx: gitinfo.RepoContext,
 # ---- jev classification recording (PostToolUse) --------------------------------
 
 PROMPT_FILE = "last_prompt.json"
-_CLASS_KEYS = ("class", "label", "prediction", "top_class")
-_CONF_KEYS = ("confidence", "score", "probability")
-_MAX_EXTRA_QUERY_CHARS = 64
+_MAX_EXTRA_STATE_CHARS = 64
+_DEFAULT_NONE_OPTION = "none"
 
 
 def normalize(text: str) -> str:
@@ -86,7 +85,16 @@ def _is_number(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def _find_result(obj, depth: int = 0):
+def canonical_call() -> str:
+    """The jev_classify call the harness records, as shown to the agent."""
+    options = json.dumps(config.JEV_OPTIONS, separators=(",", ":"))
+    return ("state = the user's latest request verbatim, "
+            f"question = {json.dumps(config.JEV_QUESTION)}, options = {options}, "
+            f"act_above {config.JEV_ACT_ABOVE:.1f}")
+
+
+def _find_result(obj, depth: int = 0) -> Optional[dict]:
+    """The jev_classify result object (has a str choice and a numeric confidence)."""
     if depth > 6:
         return None
     if isinstance(obj, str):
@@ -102,11 +110,9 @@ def _find_result(obj, depth: int = 0):
         return None
     if not isinstance(obj, dict):
         return None
-    cls = next((obj[k] for k in _CLASS_KEYS if isinstance(obj.get(k), str)), None)
-    conf = next((obj[k] for k in _CONF_KEYS if _is_number(obj.get(k))), None)
-    if cls is not None and conf is not None:
-        return cls, float(conf)
-    for key in ("structuredContent", "content", "result", "text"):
+    if isinstance(obj.get("choice"), str) and _is_number(obj.get("confidence")):
+        return obj
+    for key in ("structuredContent", "content", "text"):
         if key in obj:
             found = _find_result(obj[key], depth + 1)
             if found is not None:
@@ -115,8 +121,18 @@ def _find_result(obj, depth: int = 0):
 
 
 def extract_jev_result(tool_response) -> Optional[tuple]:
-    """(class, confidence) from a jev_classify response (dict, JSON text or MCP content list)."""
-    return _find_result(tool_response)
+    """(choice, confidence) from a jev_classify response.
+
+    Accepts the MCP result dict (structuredContent and/or content), a bare content
+    list, JSON text, or the result object itself.
+    """
+    found = _find_result(tool_response)
+    return None if found is None else (found["choice"], float(found["confidence"]))
+
+
+def _is_none_choice(result: dict) -> bool:
+    none_option = result.get("none_option", _DEFAULT_NONE_OPTION)
+    return isinstance(none_option, str) and result["choice"] == none_option
 
 
 def _reports_error(tool_response) -> bool:
@@ -128,25 +144,39 @@ def _ignored(reason: str) -> str:
     return f"jev_classify ignored: {reason}"
 
 
+def _options_are_canonical(options) -> bool:
+    return (isinstance(options, dict) and set(options) == set(config.JEV_CLASSES)
+            and all(options[k] == config.JEV_OPTIONS[k] for k in config.JEV_CLASSES))
+
+
 def _validate_request(tool_input, last_prompt: Optional[dict]) -> Optional[str]:
-    """Reason to ignore the call, or None when it is acceptable."""
+    """Reason to ignore the call, or None when it is acceptable.
+
+    question and the option descriptions steer the classifier, so they must be the
+    harness's own text, exactly as canonical_call() shows it.
+    """
     ti = tool_input if isinstance(tool_input, dict) else {}
-    classes = ti.get("classes")
-    act = ti.get("act_above")
-    if (not isinstance(classes, list) or not all(isinstance(c, str) for c in classes)
-            or len(set(classes)) != len(classes) or set(classes) != set(config.JEV_CLASSES)
-            or not _is_number(act)
-            or not math.isclose(act, config.JEV_ACT_ABOVE, abs_tol=1e-9)):
-        return _ignored("must use the full class list and act_above 0.8")
+    if not _options_are_canonical(ti.get("options")):
+        return _ignored("options must be the six harness routes with their exact "
+                        "descriptions (use the jev_classify call the harness shows)")
+    if ti.get("question") != config.JEV_QUESTION:
+        return _ignored("question must be the harness question verbatim "
+                        "(use the jev_classify call the harness shows)")
+    if "act_above" in ti:
+        act = ti["act_above"]
+        if not _is_number(act) or not math.isclose(act, config.JEV_ACT_ABOVE, abs_tol=1e-9):
+            return _ignored("act_above must be 0.8 or omitted")
+    if "add_none" in ti and not isinstance(ti["add_none"], bool):
+        return _ignored("add_none must be a boolean or omitted")
     prompt = last_prompt.get("prompt") if last_prompt else None
     if not isinstance(prompt, str):
         return _ignored("no recorded user prompt in this session")
-    query = ti.get("query")
+    state = ti.get("state")
     wanted = normalize(prompt)[:4000]
-    if (not isinstance(query, str) or wanted not in normalize(query)
-            or len(normalize(query)) > len(normalize(prompt)) + _MAX_EXTRA_QUERY_CHARS):
-        return _ignored("query must be the user's latest request verbatim "
-                        f"(at most {_MAX_EXTRA_QUERY_CHARS} extra characters)")
+    if (not isinstance(state, str) or wanted not in normalize(state)
+            or len(normalize(state)) > len(normalize(prompt)) + _MAX_EXTRA_STATE_CHARS):
+        return _ignored("state must be the user's latest request verbatim as a string "
+                        f"(at most {_MAX_EXTRA_STATE_CHARS} extra characters)")
     return None
 
 
@@ -171,7 +201,7 @@ def apply_user_route(store: StateStore, ctx: gitinfo.RepoContext, session_id: st
                      new_route: str) -> None:
     """Set the route as the user's decision (clears any pending downgrade)."""
     sdir, bdir = store.session_dir(session_id), store.branch_dir()
-    record = {"route": new_route, "confidence": None, "query": None,
+    record = {"route": new_route, "confidence": None, "state": None,
               "source": "user", "pendingDowngrade": None}
     with store.locked(sdir), store.locked(bdir):
         if is_feature_branch(ctx):
@@ -196,17 +226,21 @@ def on_jev(payload: dict) -> Optional[str]:
     response = payload.get("tool_response")
     if _reports_error(response):
         return _ignored("jev reported an error")
-    result = extract_jev_result(response)
+    result = _find_result(response)
     if result is None:
-        return _ignored("could not read class and confidence from the response")
-    cls, conf = result
-    if cls not in config.JEV_CLASSES:
-        return _ignored(f"unknown class {cls!r}")
+        return _ignored("could not read choice and confidence from the response")
+    cls, conf = result["choice"], float(result["confidence"])
     if not 0.0 <= conf <= 1.0 or math.isnan(conf):
         return _ignored(f"confidence {conf} outside [0, 1]")
+    no_fit = _is_none_choice(result)
+    if no_fit:
+        cls = "full_project"  # the safe, heaviest route
+    elif cls not in config.JEV_CLASSES:
+        return _ignored(f"unknown choice {cls!r}")
+    # action (act/review/abstain) is informational; the harness gates on confidence.
     if conf < config.JEV_ACT_ABOVE:
         cls = "full_project"
-    record = {"route": cls, "confidence": conf, "query": payload["tool_input"]["query"],
+    record = {"route": cls, "confidence": conf, "state": payload["tool_input"]["state"],
               "source": "jev", "pendingDowngrade": None}
 
     bdir = store.branch_dir()
@@ -231,4 +265,6 @@ def on_jev(payload: dict) -> Optional[str]:
             store.write(bdir, ROUTE_FILE, _stamped(record))
         else:
             store.write(sdir, ROUTE_FILE, _stamped(record))
+    if no_fit:
+        return "jev found no fitting route; recorded full_project"
     return f"Route recorded: {cls} (confidence {conf:.2f})"

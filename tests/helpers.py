@@ -160,13 +160,13 @@ class HarnessTestCase(unittest.TestCase):
     def put_session_route(self, repo, session: str, route: str) -> None:
         store = self._store(repo)
         store.write(store.session_dir(session), "route.json", {
-            "route": route, "confidence": 0.9, "query": "q",
+            "route": route, "confidence": 0.9, "state": "q",
             "recordedAt": "2026-01-01T00:00:00Z", "source": "jev", "pendingDowngrade": None})
 
     def put_branch_route(self, repo, route: str) -> None:
         store = self._store(repo)
         store.write(store.branch_dir(), "route.json", {
-            "route": route, "confidence": 0.9, "query": "q",
+            "route": route, "confidence": 0.9, "state": "q",
             "recordedAt": "2026-01-01T00:00:00Z", "source": "jev", "pendingDowngrade": None})
 
     def branch_route(self, repo):
@@ -177,15 +177,32 @@ class HarnessTestCase(unittest.TestCase):
         return self.hook("user-prompt-submit",
                          {"session_id": session, "cwd": str(repo), "prompt": text})
 
-    def jev(self, repo, query, cls, conf, classes=None, act=0.8, session="s1", response=None):
-        from alps_harness.config import JEV_CLASSES, JEV_CLASSIFY_TOOL
+    @staticmethod
+    def jev_response(choice, conf, none_option="none"):
+        """A jev-mcp 0.5.1 jev_classify result: text block plus structuredContent."""
+        payload = {"choice": choice, "confidence": conf,
+                   "probabilities": {choice: conf} if isinstance(choice, str) else {},
+                   "none_option": none_option,
+                   "action": "act" if isinstance(conf, (int, float)) and conf >= 0.8 else "review",
+                   "thresholds": {"act_above": 0.8, "review_above": 0.5},
+                   "model": "test-model", "usage": {"input_tokens": 1, "output_tokens": 1},
+                   "latency_ms": 5}
+        return {"content": [{"type": "text", "text": json.dumps(payload, indent=2)}],
+                "structuredContent": payload}
+
+    def jev(self, repo, state, cls, conf, session="s1", response=None, drop=(), **overrides):
+        """Post a canonical jev_classify call; overrides replace input fields, drop removes them."""
+        from alps_harness.config import JEV_CLASSIFY_TOOL, JEV_OPTIONS, JEV_QUESTION
         if response is None:
-            response = [{"type": "text", "text": json.dumps({"class": cls, "confidence": conf})}]
+            response = self.jev_response(cls, conf)
+        tool_input = {"state": state, "question": JEV_QUESTION,
+                      "options": dict(JEV_OPTIONS), "act_above": 0.8}
+        tool_input.update(overrides)
+        for key in drop:
+            tool_input.pop(key, None)
         return self.hook("post-tool-use", {
             "session_id": session, "cwd": str(repo), "tool_name": JEV_CLASSIFY_TOOL,
-            "tool_input": {"classes": classes or list(JEV_CLASSES), "query": query,
-                           "act_above": act},
-            "tool_response": response})
+            "tool_input": tool_input, "tool_response": response})
 
     def put_branch_stamp(self, repo, name: str, data: dict) -> None:
         store = self._store(repo)

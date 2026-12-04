@@ -29,6 +29,15 @@ class SessionStartTests(HarnessTestCase):
     def test_no_route_says_none(self):
         self.assertIn("Route: none", self.start(self.active_repo("feat/a")))
 
+    def test_shows_canonical_jev_call(self):
+        from alps_harness.config import JEV_OPTIONS, JEV_QUESTION
+        ctx = self.start(self.active_repo("feat/a"))
+        self.assertIn("jev_classify call:", ctx)
+        self.assertIn(json.dumps(JEV_QUESTION), ctx)
+        self.assertIn(json.dumps(JEV_OPTIONS, separators=(",", ":")), ctx)
+        self.assertIn("act_above 0.8", ctx)
+        self.assertNotIn("jev_classify call:", self.start(self.make_repo()))
+
     def test_protected_branch_notes_production_edits_blocked(self):
         ctx = self.start(self.active_repo("main"))
         self.assertIn("Branch: main", ctx)
@@ -45,7 +54,7 @@ class SessionStartTests(HarnessTestCase):
         repo = self.active_repo("feat/a")
         store = self._store(repo)
         store.write(store.branch_dir(), "route.json", {
-            "route": "full_project", "confidence": 0.9, "query": "q",
+            "route": "full_project", "confidence": 0.9, "state": "q",
             "recordedAt": "2026-01-01T00:00:00Z", "source": "jev",
             "pendingDowngrade": "quick_fix"})
         ctx = self.start(repo)

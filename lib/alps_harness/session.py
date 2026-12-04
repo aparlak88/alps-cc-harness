@@ -1,5 +1,4 @@
 """UserPromptSubmit: record the latest user request, handle /harness-route."""
-import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,8 +33,7 @@ def on_user_prompt(payload: dict) -> Optional[str]:
                 "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
         if (enforcement.check(ctx).state == "on"
                 and route.read_effective(store, ctx, session_id) is None):
-            return ("No route yet: call jev_classify with the user's request verbatim, "
-                    f"classes {json.dumps(list(config.JEV_CLASSES))}, act_above 0.8.")
+            return f"No route yet: call jev_classify with {route.canonical_call()}."
         return None
 
     m = _ROUTE_CMD.fullmatch(text)
@@ -109,4 +107,5 @@ def on_session_start(payload: dict) -> Optional[str]:
         return "\n".join(lines)
     rules = (enforcement.plugin_root() / "hooks" / "context" / _RULES_FILE
              ).read_text(encoding="utf-8")
+    lines.append(f"jev_classify call: {route.canonical_call()}")
     return "## alps-cc-harness\n" + "\n".join(lines) + "\n\n" + rules.strip()

@@ -9,7 +9,7 @@ Routes (recorded from jev_classify; a route only gets heavier on its own):
 - Every route ends with the pre-PR chain: tests, walkthrough, auditors, harness_review tdd, harness_attest, harness_push, harness_pr_create.
 
 Route discipline:
-- Before any edit, call jev_classify with the user's request verbatim, all six classes, act_above 0.8. There is no fallback: if jev is unavailable or errors, stop and tell the user; never guess a route.
+- Before any edit, call jev_classify exactly as the "jev_classify call" line above (and the "No route yet" hint) shows: `state` is the user's latest request verbatim, `question` and `options` are copied unchanged, act_above 0.8. A changed question or option description is not recorded. If jev finds no fitting route, the route is full_project. There is no fallback: if jev is unavailable or errors, stop and tell the user; never guess a route.
 - A downgrade, or any move into or out of pr_review/entropy_sweep, only happens when the user types `/harness-route <route>`. The route is never yours to lower.
 
 Branches:
