@@ -81,6 +81,29 @@ def _gh_auth(which, run_cmd) -> Check:
     return Check("gh.auth", "PASS", "gh is authenticated")
 
 
+def _sandbox_deps(which, platform: str) -> Check:
+    """Claude Code silently runs Bash unsandboxed when its sandbox backend is missing."""
+    if platform.startswith("darwin"):
+        if which("sandbox-exec"):
+            return Check("sandbox.deps", "PASS", "sandbox-exec found")
+        return Check("sandbox.deps", "FAIL",
+                     "sandbox-exec not found; Claude Code would run Bash without a sandbox",
+                     "restore macOS /usr/bin/sandbox-exec")
+    if platform.startswith("linux"):  # includes WSL2
+        missing = [label for name, label in (("bwrap", "bubblewrap (bwrap)"), ("socat", "socat"))
+                   if not which(name)]
+        if not missing:
+            return Check("sandbox.deps", "PASS", "bubblewrap and socat found")
+        return Check("sandbox.deps", "FAIL",
+                     "missing " + ", ".join(missing)
+                     + "; Claude Code would run Bash without a sandbox",
+                     "sudo apt-get install -y bubblewrap socat  "
+                     "or: sudo dnf install -y bubblewrap socat")
+    return Check("sandbox.deps", "FAIL",
+                 f"Claude Code's sandbox is not supported on {platform}",
+                 "use macOS, Linux or WSL2")
+
+
 def _enforcement_check(repo_root: Path, env) -> Check:
     try:
         ctx = gitinfo.repo_context(repo_root)
@@ -169,9 +192,11 @@ def _settings_overrides(repo_root: Path, env) -> Check:
                  "remove the listed settings from the named file(s)")
 
 
-def run(repo_root: Optional[Path], which=shutil.which, env=os.environ, run_cmd=_run) -> list:
+def run(repo_root: Optional[Path], which=shutil.which, env=os.environ, run_cmd=_run,
+        platform: str = sys.platform) -> list:
     checks = _tool_checks(which, run_cmd)
     checks.append(_gh_auth(which, run_cmd))
+    checks.append(_sandbox_deps(which, platform))
     if repo_root is not None:
         checks.append(_enforcement_check(repo_root, env))
     checks.append(_jev_configured(which))

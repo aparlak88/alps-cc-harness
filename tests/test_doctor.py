@@ -135,6 +135,41 @@ class DoctorTests(HarnessTestCase):
         self.assertEqual(with_out("v18.19.0\n"), "FAIL")
         self.assertEqual(with_out("banana"), "FAIL")
 
+    def _sandbox(self, platform, present):
+        return by_id(doctor.run(None, which=lambda n: "/bin/" + n if n in present else None,
+                                run_cmd=ok_run, platform=platform))["sandbox.deps"]
+
+    def test_sandbox_deps_linux_pass_when_both_present(self):
+        c = self._sandbox("linux", {"bwrap", "socat"})
+        self.assertEqual(c.level, "PASS")
+
+    def test_sandbox_deps_linux_fail_names_each_missing(self):
+        c = self._sandbox("linux", {"socat"})
+        self.assertEqual(c.level, "FAIL")
+        self.assertIn("bubblewrap (bwrap)", c.message)
+        self.assertNotIn("socat", c.message)
+        self.assertIn("bubblewrap", c.fix)
+        c = self._sandbox("linux", set())
+        self.assertIn("bubblewrap (bwrap)", c.message)
+        self.assertIn("socat", c.message)
+        self.assertIn("apt-get install -y bubblewrap socat", c.fix)
+        self.assertIn("dnf install -y bubblewrap socat", c.fix)
+
+    def test_sandbox_deps_macos_needs_sandbox_exec(self):
+        self.assertEqual(self._sandbox("darwin", {"sandbox-exec"}).level, "PASS")
+        self.assertEqual(self._sandbox("darwin", set()).level, "FAIL")
+
+    def test_sandbox_deps_unsupported_platform_fails(self):
+        c = self._sandbox("win32", {"bwrap", "socat"})
+        self.assertEqual(c.level, "FAIL")
+        self.assertIn("WSL2", c.fix)
+
+    def test_sandbox_deps_default_platform_is_sys_platform(self):
+        import sys
+        ids = by_id(doctor.run(None, which=lambda n: "/bin/" + n, run_cmd=ok_run))
+        expect = "PASS" if sys.platform.startswith(("linux", "darwin")) else "FAIL"
+        self.assertEqual(ids["sandbox.deps"].level, expect)
+
     def test_jev_configured_passes_with_npx(self):
         c = by_id(doctor.run(None, which=lambda n: "/bin/" + n, run_cmd=ok_run))["jev.configured"]
         self.assertEqual(c.level, "PASS")
