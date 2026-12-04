@@ -144,6 +144,18 @@ class BashGateActivationTests(HarnessTestCase):
         self.assertDenied(self.bash(f"cd {wt} && git commit --no-verify -m x", repo),
                           "no-verify")
 
+    def test_sibling_session_without_settings_uses_target_settings(self):
+        # Session cwd is a linked worktree without settings (inactive); a git command
+        # aimed at the main worktree is judged with the main worktree's own settings.
+        repo = self.active_repo("main")
+        wt = self.add_worktree(repo, "feat/w")
+        self.assertFalse((wt / ".claude").exists())
+        self.assertDenied(self.bash(f"git -C {repo} commit -m x", wt), "protected branch")
+        self.assertDenied(self.bash(f"cd {repo} && git commit -m x", wt), "protected branch")
+        self.assertDenied(self.bash(f"git -C {repo} commit --no-verify -m x", wt), "no-verify")
+        self.assertIsNone(self.bash("git commit -m x", wt))  # its own worktree: inactive
+        self.assertIsNone(self.bash(f"git -C {repo} status", wt))
+
     def test_dash_C_is_relative_to_segment_cwd(self):
         repo = self.active_repo("feat/a")
         main_wt = self.add_worktree(repo, "main-wt", checkout="main")

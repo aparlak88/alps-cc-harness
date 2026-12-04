@@ -63,8 +63,10 @@ def _precheck(t: paths.FileTarget, session_ctx):
     """Non-binding checks (steps 1-5). Returns a Decision, or None when a route is needed.
 
     A target in the session's repository (same git common dir) is judged with the
-    settings of the session's worktree: a sibling worktree lacks the uncommitted or
-    gitignored settings files. A target in another repository uses its own settings.
+    settings of the session's worktree when the session is not inactive: a sibling
+    worktree lacks the uncommitted or gitignored settings files. A session whose own
+    worktree has no harness settings (inactive) says nothing about its siblings, so
+    the target then uses its own settings, as does a target in another repository.
     """
     reason = paths.is_protected(t)
     if reason:
@@ -74,7 +76,10 @@ def _precheck(t: paths.FileTarget, session_ctx):
         return Decision.allow()
     production = paths.is_production(t)
     same_repo = session_ctx is not None and session_ctx.common_dir == ctx.common_dir
-    status = enforcement.check(ctx, settings_root=session_ctx.root if same_repo else None)
+    settings_root = None
+    if same_repo and enforcement.check(session_ctx).state != "inactive":
+        settings_root = session_ctx.root
+    status = enforcement.check(ctx, settings_root=settings_root)
     if status.state == "inactive":
         return Decision.allow()
     if status.state == "off" and production:

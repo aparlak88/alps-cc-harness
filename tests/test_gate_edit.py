@@ -59,6 +59,15 @@ class EditGateTests(HarnessTestCase):
         self.put_branch_route(wt, "quick_fix")
         self.assertIsNone(self.edit(wt / "src/a.py", repo))
 
+    def test_sibling_session_without_settings_uses_target_settings(self):
+        # Session started in a linked worktree that lacks the uncommitted settings:
+        # its own status is inactive, so the main worktree's own settings govern.
+        repo = self.active_repo("main")
+        wt = self.add_worktree(repo, "feat/w")
+        self.assertFalse((wt / ".claude").exists())
+        self.assertDenied(self.edit(repo / "src/a.py", wt), "design docs")
+        self.assertIsNone(self.edit(wt / "src/a.py", wt))  # its own worktree: inactive
+
     def test_other_repo_uses_its_own_settings(self):
         session = self.active_repo("feat/a")
         other = self.make_repo("main")  # no harness: inactive
