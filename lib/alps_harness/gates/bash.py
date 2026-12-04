@@ -748,12 +748,13 @@ _ON = enforcement.Status("on")
 
 
 class _Targets:
-    """Enforcement of the repo each segment acts on, for a session cwd outside any repo."""
+    """Enforcement of the repo each segment acts on, for a session cwd outside any repo
+    or in an inactive one."""
 
     def __init__(self) -> None:
         self._by_root: Dict[Path, enforcement.Status] = {}
 
-    def status(self, ctx: Optional[gitinfo.RepoContext]) -> Optional[enforcement.Status]:
+    def _status(self, ctx: Optional[gitinfo.RepoContext]) -> Optional[enforcement.Status]:
         if ctx is None:
             return None
         if ctx.root not in self._by_root:
@@ -777,7 +778,7 @@ class _Targets:
         repo = _Repo(seg.cwd, cdir, sim, later)
         if repo.created_key() is not None:
             return _ON  # added by an earlier segment that was judged under "on"
-        return self.status(repo.ctx)
+        return self._status(repo.ctx)
 
 
 def _judge_all(parsed: shellparse.ParseResult, judge) -> list:
@@ -801,7 +802,8 @@ def _judge_all(parsed: shellparse.ParseResult, judge) -> list:
 
 
 def _evaluate_outside_repo(command: str, cwd: Path) -> Decision:
-    """Session cwd in no repo: judge each git/gh segment by the repo it targets."""
+    """Session cwd in no repo, or in an inactive one: judge each git/gh segment by
+    the repo it targets."""
     parsed = shellparse.parse(command, cwd)
     targets = _Targets()
 
@@ -828,44 +830,6 @@ def _evaluate_outside_repo(command: str, cwd: Path) -> Decision:
     return hooks.merge(decisions)
 
 
-def _evaluate_inactive_session(command: str, cwd: Path,
-                               session: gitinfo.RepoContext) -> Decision:
-    """Session worktree without harness settings (inactive).
-
-    Its status says nothing about the other worktrees of the same repository, so a
-    git segment aimed at one of them is judged with that worktree's own settings.
-    Everything else is allowed, as in any inactive repository.
-    """
-    if not _GIT_OR_GH.search(command):
-        return Decision.allow()
-    parsed = shellparse.parse(command, cwd)
-    targets = _Targets()
-
-    def judge(seg: shellparse.Segment, sim: _Sim, later: bool) -> Decision:
-        if seg.argv[:1] != ("git",):
-            return Decision.allow()
-        cdir = git_subcommand(seg.argv)[2]
-        if cdir is not None and "$" in str(cdir):
-            return Decision.allow()
-        repo = _Repo(seg.cwd, cdir, sim, later)
-        if repo.created_key() is not None:
-            return Decision.allow()
-        try:
-            ctx = repo.ctx
-        except _Unverifiable:
-            return Decision.allow()
-        if ctx is None or ctx.common_dir != session.common_dir or ctx.root == session.root:
-            return Decision.allow()
-        status = targets.status(ctx)
-        if status.state == "inactive":
-            return Decision.allow()
-        if status.state == "off":
-            return _off_deny(status)
-        return _segment(seg, sim, later)
-
-    return hooks.merge(_judge_all(parsed, judge))
-
-
 @hooks.register("pre-tool-use", r"Bash")
 def evaluate(payload: dict) -> Decision:
     tool_input = payload.get("tool_input")
@@ -882,7 +846,10 @@ def evaluate(payload: dict) -> Decision:
         return _evaluate_outside_repo(command, cwd)
     status = enforcement.check(ctx)
     if status.state == "inactive":
-        return _evaluate_inactive_session(command, cwd, ctx)
+        # The session worktree has no harness settings, which says nothing about any
+        # other worktree or repository: judge each target as from outside a repo.
+        # Segments aimed at this worktree resolve to its inactive status and pass.
+        return _evaluate_outside_repo(command, cwd)
     parsed = shellparse.parse(command, cwd)
     if status.state == "off":
         if _is_harness_diagnostic(command, parsed):

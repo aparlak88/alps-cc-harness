@@ -156,6 +156,40 @@ class BashGateActivationTests(HarnessTestCase):
         self.assertIsNone(self.bash("git commit -m x", wt))  # its own worktree: inactive
         self.assertIsNone(self.bash(f"git -C {repo} status", wt))
 
+    def test_inactive_cwd_judges_other_enforced_repo(self):
+        plain = self.make_repo("main")  # inactive session cwd
+        enf = self.active_repo("main")
+        self.assertDenied(self.bash(f"git -C {enf} commit -m x", plain), "protected branch")
+        self.assertDenied(self.bash(f"git -C {enf} commit --no-verify -m x", plain), "")
+        self.assertDenied(self.bash(f"git -C {enf} push origin main", plain), "")
+        self.assertDenied(self.bash(f"cd {enf} && git commit -m x", plain), "protected branch")
+        self.assertDenied(self.bash(f"GIT_DIR={enf}/.git git commit -m x", plain),
+                          "overriding git environment")
+        self.assertAsk(self.bash(f"eval 'git -C {enf} commit -m x'", plain))
+
+    def test_nested_scratch_repo_cannot_commit_to_parent(self):
+        enf = self.active_repo("main")
+        self.assertIsNone(self.bash("mkdir scratch && git init -q scratch", enf))
+        git(enf, "init", "-q", "scratch")
+        self.assertDenied(self.bash("git -C .. commit --no-verify -m x", enf / "scratch"), "")
+        self.assertDenied(self.bash("git -C .. commit -m x", enf / "scratch"),
+                          "protected branch")
+
+    def test_git_dir_from_inactive_sibling_denied(self):
+        repo = self.active_repo("main")
+        wt = self.add_worktree(repo, "feat/w")
+        self.assertDenied(self.bash(
+            f"git --git-dir={repo}/.git --work-tree={repo} commit -m x", wt), "--git-dir")
+
+    def test_inactive_repo_plain_commands_allowed(self):
+        plain = self.make_repo("main")
+        self.write(plain, "sub/f.txt")
+        for cmd in ("git commit -m x", "git commit --no-verify -m x", "git push origin main",
+                    "git -C . status", "cd sub && git commit -m x", "ls -la",
+                    "gh pr merge 1", "git checkout -b feat/x && git commit -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(self.bash(cmd, plain))
+
     def test_dash_C_is_relative_to_segment_cwd(self):
         repo = self.active_repo("feat/a")
         main_wt = self.add_worktree(repo, "main-wt", checkout="main")
