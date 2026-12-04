@@ -1,0 +1,33 @@
+{
+  "content": [
+    {
+      "type": "text",
+      "text": "{\n  \"choice\": \"small_change\",\n  \"confidence\": 0.91,\n  \"probabilities\": {\n    \"quick_fix\": 0.02,\n    \"bug_investigation\": 0.03,\n    \"small_change\": 0.91,\n    \"full_project\": 0.03,\n    \"pr_review\": 0.0,\n    \"entropy_sweep\": 0.0,\n    \"none\": 0.01\n  },\n  \"none_option\": \"none\",\n  \"action\": \"act\",\n  \"thresholds\": {\n    \"act_above\": 0.8,\n    \"review_above\": 0.5\n  },\n  \"model\": \"example-model\",\n  \"usage\": {\n    \"input_tokens\": 512,\n    \"output_tokens\": 8\n  },\n  \"latency_ms\": 420\n}"
+    }
+  ],
+  "structuredContent": {
+    "choice": "small_change",
+    "confidence": 0.91,
+    "probabilities": {
+      "quick_fix": 0.02,
+      "bug_investigation": 0.03,
+      "small_change": 0.91,
+      "full_project": 0.03,
+      "pr_review": 0.0,
+      "entropy_sweep": 0.0,
+      "none": 0.01
+    },
+    "none_option": "none",
+    "action": "act",
+    "thresholds": {
+      "act_above": 0.8,
+      "review_above": 0.5
+    },
+    "model": "example-model",
+    "usage": {
+      "input_tokens": 512,
+      "output_tokens": 8
+    },
+    "latency_ms": 420
+  }
+}
