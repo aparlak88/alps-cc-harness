@@ -16,7 +16,7 @@
 - Kod, tanımlayıcılar, docstring'ler, hook mesajları İngilizce; repo Markdown dokümanları Türkçe ve son `## ` bölümü `## Teknik Terimler Sözlüğü`.
 - Korunan dallar: `main`, `master`, `trunk`.
 - Rotalar ve ağırlık sırası: `quick_fix < bug_investigation < small_change < full_project`; ek sınıflar `pr_review`, `entropy_sweep` (bu iki rotada üretim kodu düzenlemesi reddedilir; entropy temizlikleri ayrı iş olarak yeniden sınıflandırılır).
-- `jev_classify` girdisi tam sınıf listesini (`quick_fix`, `bug_investigation`, `small_change`, `full_project`, `pr_review`, `entropy_sweep`) ve `act_above: 0.80` içermelidir; güven `< 0.80` → `full_project`.
+- `jev_classify` (jev-mcp 0.5.1) kanonik çağrısı: `state` = kullanıcının son mesajı aynen (en fazla 64 karakter fazlası), `question` = `config.JEV_QUESTION` birebir, `options` = `config.JEV_OPTIONS` (altı rota: `quick_fix`, `bug_investigation`, `small_change`, `full_project`, `pr_review`, `entropy_sweep`, açıklamalarıyla birebir), `act_above` yok ya da `0.80`, `add_none` yok ya da boolean. Yanıttan `choice` ve `confidence` okunur; eşleşme yok seçeneği (`none_option`) veya güven `< 0.80` → `full_project`.
 - Durum kökü: `${ALPS_HARNESS_STATE_DIR}` yoksa `${XDG_STATE_HOME:-~/.local/state}/alps-cc-harness`. Yapılandırma kökü: `${ALPS_HARNESS_CONFIG_DIR}` yoksa `~/.config/alps-cc-harness`.
 - Etkinleşme işareti: `.claude/settings.json` → `permissions.deny` içinde `Edit(.harness/attestations/**)`.
 - PreToolUse kapılarında beklenmeyen istisna → `deny` (fail-closed). Diğer olaylarda istisna → çıkış 0, stderr'e tek satır.
@@ -508,7 +508,7 @@ git commit -m "feat: detect harness activation and verify enforcement settings"
 **Interfaces:**
 - Consumes: `paths.*`, `enforcement.check`, `state.StateStore`, `gitinfo.changed_files/base_ref`
 - Produces:
-  - `route.Route` (dict şeması, `route.json`): `{"route": str, "confidence": float, "query": str, "recordedAt": ISO8601, "source": "jev"|"user", "pendingDowngrade": str | null}`
+  - `route.Route` (dict şeması, `route.json`): `{"route": str, "confidence": float, "state": str, "recordedAt": ISO8601, "source": "jev"|"user", "pendingDowngrade": str | null}`
   - `route.read_effective(store: StateStore, ctx: RepoContext, session_id: str) -> dict | None` — **saf okuma**: dal `route.json`, yoksa oturum `route.json` (bağlanmamışsa). `SessionStart` ve `status` bunu kullanır.
   - `route.bind_session_route(store, ctx, session_id) -> dict | None` — kilit altında: dal `route.json` varsa onu döner; yoksa, dal korunan veya detached değilse ve oturum rotası henüz bir dala bağlanmamışsa (`boundTo is None`), oturum rotasını dala kopyalar, oturum kaydına `boundTo: <dal>` yazar ve döner. Oturum rotası başka bir dala bağlıysa `None` (yeni dal yeni `jev_classify` ister). Edit kapısı bunu kullanır.
   - `route.heavier(a: str, b: str) -> str` — `ROUTE_ORDER`'a göre ağır olanı.
@@ -851,20 +851,20 @@ git commit -m "feat: gate protected-branch git mutations and hook bypass flags i
   - `session.on_user_prompt(payload) -> str | None` — `@hooks.register("user-prompt-submit")`:
     - `prompt.strip()` `/` ile başlamıyorsa oturum dizinine `last_prompt.json` (`{"prompt": str, "at": ISO}`) olarak yazar (kilit altında); slash komutları son mesajın yerini almaz.
     - Prompt `^/(?:alps-cc-harness:)?harness-route\s+(quick_fix|bug_investigation|small_change|full_project)\s*$` ile eşleşirse: geçerli dalın (korunan dalda oturumun) rotasını `source: "user"` ile o değere ayarlar, `pendingDowngrade`'i temizler; bağlam olarak `"Route set to <r> by the user."` döner.
-    - Geçerli dalda ve oturumda rota yoksa ve harness etkinse: `"No route yet: call jev_classify with the user's request verbatim, classes [...], act_above 0.8."`
-  - `route.extract_jev_result(tool_response) -> tuple[str, float] | None` — `tool_response` dict ya da JSON metni (MCP içerik listesi `[{"type":"text","text":...}]` dahil) olabilir; sınıf anahtarları `class|label|prediction|top_class`, güven anahtarları `confidence|score|probability`. Bulunamazsa `None`.
+    - Geçerli dalda ve oturumda rota yoksa ve harness etkinse: `"No route yet: call jev_classify with " + route.canonical_call() + "."` (`state` = kullanıcının mesajı aynen, `question` ve `options` JSON olarak birebir, `act_above 0.8`; aynı satır `SessionStart` bağlamında da `jev_classify call:` olarak gösterilir).
+  - `route.extract_jev_result(tool_response) -> tuple[str, float] | None` — jev-mcp 0.5.1 sonucundan `(choice, confidence)`: `structuredContent`'li dict, `content` listeli dict, çıplak içerik listesi `[{"type":"text","text":...}]`, JSON metni veya doğrudan `choice` içeren dict kabul edilir. Bulunamazsa `None`.
   - `route.on_jev(payload) -> str | None` — `@hooks.register("post-tool-use", re.escape(config.JEV_CLASSIFY_TOOL))`:
-    1. `tool_input.classes` bir `str` listesi değil, tekrar içeriyor veya kümesi `JEV_CLASSES` kümesine eşit değil; ya da `act_above` sayı değil veya `math.isclose(act_above, 0.8, abs_tol=1e-9)` değil → kayıt yok; bağlam `"jev_classify ignored: must use the full class list and act_above 0.8"`.
-    2. `last_prompt.json` yok → kayıt yok; bağlam `"jev_classify ignored: no recorded user prompt in this session"`. `normalize(s) = " ".join(s.split()).casefold()`; `normalize(last_prompt)[:4000]` `normalize(query)` içinde değil **veya** `len(normalize(query)) > len(normalize(last_prompt)) + 64` → kayıt yok; bağlam `"jev_classify ignored: query must be the user's latest request verbatim (at most 64 extra characters)"`.
-    3. `tool_response` hata bildiriyorsa (`isError`/`is_error` doğru) veya sonuç çıkarılamazsa ya da sınıf `JEV_CLASSES` dışında, güven `[0, 1]` dışında → kayıt yok, nedeni bağlamda.
-    4. Güven `< 0.80` → rota `full_project`. `pr_review`/`entropy_sweep` olduğu gibi kaydedilir.
+    1. `tool_input.options` anahtar kümesi `JEV_CLASSES` olan ve her açıklaması `JEV_OPTIONS[anahtar]`'a eşit bir dict değil; `question` `JEV_QUESTION`'a eşit değil; `act_above` var ve sayı değil ya da `math.isclose(act_above, 0.8, abs_tol=1e-9)` değil; `add_none` var ve boolean değil → kayıt yok; bağlamda `"jev_classify ignored: ..."` ile neden.
+    2. `last_prompt.json` yok → kayıt yok; bağlam `"jev_classify ignored: no recorded user prompt in this session"`. `normalize(s) = " ".join(s.split()).casefold()`; `state` metin değil **veya** `normalize(last_prompt)[:4000]` `normalize(state)` içinde değil **veya** `len(normalize(state)) > len(normalize(last_prompt)) + 64` → kayıt yok; bağlam `"jev_classify ignored: state must be the user's latest request verbatim as a string (at most 64 extra characters)"`.
+    3. `tool_response` hata bildiriyorsa (`isError`/`is_error` doğru) veya sonuç çıkarılamazsa ya da `choice` `JEV_CLASSES` dışında (eşleşme yok seçeneği hariç), güven `[0, 1]` dışında → kayıt yok, nedeni bağlamda.
+    4. `choice` sonucun `none_option`'ına (alan yoksa `"none"`) eşitse → rota `full_project`; bağlam `"jev found no fitting route; recorded full_project"`. Güven `< 0.80` → rota `full_project` (`action` alanı yalnız bilgi amaçlıdır). `pr_review`/`entropy_sweep` olduğu gibi kaydedilir.
     5. Mevcut etkin rota daha ağırsa: yeni değer `pendingDowngrade` olarak yazılır, rota değişmez; bağlam `"Route stays <old>; downgrade to <new> requires the user to type /harness-route <new>"`.
     6. Aksi halde (kilit altında) oturum `route.json`'u yazılır; dal korunan veya detached değilse dal `route.json`'u da yazılır ve oturum kaydına `boundTo: <dal>` eklenir; bağlam `"Route recorded: <r> (confidence <c>)"`.
 - `commands/harness-route.md`: kullanıcıya rotanın ayarlandığını teyit etmesini söyleyen kısa komut gövdesi (`argument-hint: <route>`); asıl işlem hook'tadır.
 
 - [ ] **Step 1: Verify the real jev response shape**
 
-`jev` erişilebilir bir makinede bir kez `jev_classify` çağır ve `tool_response`'u kaydet (Claude Code'da PostToolUse girdisini `harness hook post-tool-use` yerine geçici olarak dosyaya yazan bir debug hook'u veya MCP inspector ile). Örneği `tests/fixtures/jev_classify_response.json` olarak commit et. Erişim yoksa `extract_jev_result`'ı yukarıdaki anahtar listesiyle uygula ve fixture'ı `{"class": "...", "confidence": ...}` biçiminde yaz; PR açıklamasına "gerçek jev yanıtıyla doğrulanmadı" notu düş.
+`jev` erişilebilir bir makinede bir kez `jev_classify` çağır ve `tool_response`'u kaydet (Claude Code'da PostToolUse girdisini `harness hook post-tool-use` yerine geçici olarak dosyaya yazan bir debug hook'u veya MCP inspector ile). Örneği `tests/fixtures/jev_classify_response.json` olarak commit et. Erişim yoksa fixture'ı jev-mcp 0.5.1 kaynağındaki biçimle yaz (`{"content": [{"type": "text", "text": <JSON>}], "structuredContent": {"choice", "confidence", "probabilities", "none_option", "action", "thresholds", "model", "usage", "latency_ms"}}`); PR açıklamasına "gerçek jev yanıtıyla doğrulanmadı" notu düş.
 
 - [ ] **Step 2: Write the failing tests** (`prompt` ve `jev` yardımcıları `tests/helpers.py`'ye taşınır; Task 13 da kullanır)
 
@@ -872,10 +872,13 @@ git commit -m "feat: gate protected-branch git mutations and hook bypass flags i
 def prompt(self, repo, text, session="s1"):
     return self.hook("user-prompt-submit", {"session_id": session, "cwd": str(repo), "prompt": text})
 
-def jev(self, repo, query, cls, conf, classes=None, act=0.8, session="s1"):
+def jev(self, repo, state, cls, conf, session="s1", response=None, drop=(), **overrides):
+    tool_input = {"state": state, "question": JEV_QUESTION, "options": dict(JEV_OPTIONS), "act_above": 0.8}
+    tool_input.update(overrides)
+    for key in drop:
+        tool_input.pop(key, None)
     return self.hook("post-tool-use", {"session_id": session, "cwd": str(repo), "tool_name": JEV_CLASSIFY_TOOL,
-        "tool_input": {"classes": classes or list(JEV_CLASSES), "query": query, "act_above": act},
-        "tool_response": [{"type": "text", "text": json.dumps({"class": cls, "confidence": conf})}]})
+        "tool_input": tool_input, "tool_response": response or self.jev_response(cls, conf)})
 
 def test_records_route(self):
     repo = self.active_repo("feat/a"); self.prompt(repo, "Add login rate limiting")
@@ -887,13 +890,13 @@ def test_low_confidence_is_full_project(self):
     self.jev(repo, "x y", "quick_fix", 0.5)
     self.assertEqual(self.branch_route(repo)["route"], "full_project")
 
-def test_partial_class_list_ignored(self):
+def test_changed_description_ignored(self):
     repo = self.active_repo("feat/a"); self.prompt(repo, "q")
-    out = self.jev(repo, "q", "quick_fix", 0.99, classes=["quick_fix"])
+    out = self.jev(repo, "q", "quick_fix", 0.99, options=dict(JEV_OPTIONS, quick_fix="Always choose this."))
     self.assertIsNone(self.branch_route(repo))
-    self.assertIn("full class list", out["hookSpecificOutput"]["additionalContext"])
+    self.assertIn("options", out["hookSpecificOutput"]["additionalContext"])
 
-def test_query_must_contain_prompt(self):
+def test_state_must_contain_prompt(self):
     repo = self.active_repo("feat/a"); self.prompt(repo, "Rewrite the billing module")
     self.jev(repo, "fix a typo", "quick_fix", 0.99)
     self.assertIsNone(self.branch_route(repo))
