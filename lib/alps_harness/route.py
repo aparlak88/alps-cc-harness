@@ -120,14 +120,13 @@ def _find_result(obj, depth: int = 0) -> Optional[dict]:
     return None
 
 
-def extract_jev_result(tool_response) -> Optional[tuple]:
-    """(choice, confidence) from a jev_classify response.
+def extract_jev_result(tool_response) -> Optional[dict]:
+    """The jev_classify result object (choice, confidence, none_option, ...).
 
     Accepts the MCP result dict (structuredContent and/or content), a bare content
     list, JSON text, or the result object itself.
     """
-    found = _find_result(tool_response)
-    return None if found is None else (found["choice"], float(found["confidence"]))
+    return _find_result(tool_response)
 
 
 def _is_none_choice(result: dict) -> bool:
@@ -226,10 +225,14 @@ def on_jev(payload: dict) -> Optional[str]:
     response = payload.get("tool_response")
     if _reports_error(response):
         return _ignored("jev reported an error")
-    result = _find_result(response)
+    result = extract_jev_result(response)
     if result is None:
         return _ignored("could not read choice and confidence from the response")
-    cls, conf = result["choice"], float(result["confidence"])
+    cls = result["choice"]
+    try:
+        conf = float(result["confidence"])
+    except OverflowError:
+        return _ignored("confidence outside [0, 1]")
     if not 0.0 <= conf <= 1.0 or math.isnan(conf):
         return _ignored(f"confidence {conf} outside [0, 1]")
     no_fit = _is_none_choice(result)

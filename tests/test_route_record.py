@@ -278,6 +278,13 @@ class RouteRecordTests(HarnessTestCase):
         self.assertIsNone(self.branch_route(repo))
         self.assertIn("could not read choice and confidence", ctx_text(out))
 
+    def test_huge_confidence_ignored(self):
+        repo = self.active_repo("feat/a"); self.prompt(repo, "q")
+        out = self.jev(repo, "q", None, None,
+                       response={"choice": "quick_fix", "confidence": 10 ** 400})
+        self.assertIsNone(self.branch_route(repo))
+        self.assertIn("outside [0, 1]", ctx_text(out))
+
     def test_bool_confidence_not_read(self):
         repo = self.active_repo("feat/a"); self.prompt(repo, "q")
         self.jev(repo, "q", None, None, response={"choice": "quick_fix", "confidence": True})
@@ -325,4 +332,6 @@ class RouteRecordTests(HarnessTestCase):
 
     def test_extract_fixture(self):
         data = json.loads((ROOT / "tests" / "fixtures" / "jev_classify_response.json").read_text())
-        self.assertEqual(route.extract_jev_result(data), ("small_change", 0.91))
+        result = route.extract_jev_result(data)
+        self.assertEqual((result["choice"], result["confidence"], result["none_option"]),
+                         ("small_change", 0.91, "none"))
