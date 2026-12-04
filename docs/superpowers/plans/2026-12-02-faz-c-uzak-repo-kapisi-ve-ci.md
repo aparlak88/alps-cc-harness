@@ -101,8 +101,8 @@ def test_hand_edited_attestation_rejected(self):
 - Produces:
   - `enforcement.DENIED_DOMAINS` (Global Constraints listesi); `enforcement.check` ek problemler: `sandbox.network.deniedDomains` eksik alan adı; `.github/workflows/harness-gates.yml` yok veya içeriği `render_workflow("harness-gates", <.harness/harness-sha>)` ile aynı değil; `.harness/harness-sha` yok.
   - `init.run(repo_root, *, gh: GhClient | None = None, assume_yes: bool = False) -> list[str]` ek adımlar:
-    1. `settings.json`: `sandbox.network.deniedDomains` ∪ `DENIED_DOMAINS` (`permissions.ask` kuralları Faz B Task 9'da eklendi).
-    2. `.harness/config.json` yoksa `templates/harness-config.json`'dan kopyala.
+    1. `settings.json`: `sandbox.network.deniedDomains` ∪ `DENIED_DOMAINS` (`permissions.ask`: Faz B Task 9 `harness_oracle_reseal`'i ekledi; bu görev `enforcement.REQUIRED_ASK_RULES`'a `mcp__plugin_alps-cc-harness_harness__harness_pr_merge`'ü ekler ve `init` onu da `permissions.ask`'e yazar; `init.HARNESS_ALLOW_TOOLS`'a `harness_sync`, `harness_push`, `harness_pr_create`, `harness_attest` eklenir).
+    2. `.harness/config.json` yoksa **oluşturulmaz** (komutlar dile ve projeye özgüdür; yer tutuculu bir dosya geçersiz yapılandırma olurdu). `init` çıktısı ve `doctor` `repo.config` uyarısı `templates/harness-config.examples.md`'yi gösterir.
     3. `attest.ensure_key(repo_id)`.
     4. Workflow'lar: `render_workflow(name: str, harness_sha: str) -> str` şablondaki `{{HARNESS_SHA}}` → 40 karakterlik commit SHA'sı (Global Constraints); `harness-gates.yml` her zaman, `harness-main-guard.yml` yalnız repo private ise yazılır. SHA `.harness/harness-sha` dosyasına da yazılır (doctor ve `ci.verify` karşılaştırması için).
     4a. `origin` sabitleme kaydı (Global Constraints).
