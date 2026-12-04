@@ -6,7 +6,7 @@ from pathlib import Path
 
 from helpers import HarnessTestCase, git
 
-from alps_harness import enforcement, gitinfo, init
+from alps_harness import config, enforcement, gitinfo, init
 
 
 class InitTests(HarnessTestCase):
@@ -45,6 +45,12 @@ class InitTests(HarnessTestCase):
         self.assertIn(os.environ["ALPS_HARNESS_STATE_DIR"],
                       loc["sandbox"]["filesystem"]["denyWrite"])
         self.assertIn(".claude/settings.local.json", (repo / ".gitignore").read_text())
+
+    def test_init_allows_jev_classify_without_prompt(self):
+        repo = self.make_repo("feat/setup")
+        init.run(repo)
+        self.assertIn(config.JEV_CLASSIFY_TOOL, self.settings(repo)["permissions"]["allow"])
+        self.assertEqual(init.run(repo), [])  # idempotent
 
     def test_init_enables_plugins_at_project_scope(self):
         repo = self.make_repo("feat/setup")

@@ -101,7 +101,10 @@ def _settings_spec() -> dict:
     return {
         "sandbox": {"enabled": True, "allowUnsandboxedCommands": False,
                     "filesystem": {"denyRead": list(SETTINGS_DENY_READ)}},
-        "permissions": {"deny": list(enforcement.REQUIRED_DENY_RULES)},
+        # jev_classify only classifies the request; without this allow rule every call
+        # prompts, and a declined prompt leaves the session without a route.
+        "permissions": {"deny": list(enforcement.REQUIRED_DENY_RULES),
+                        "allow": [config.JEV_CLASSIFY_TOOL]},
         "enabledPlugins": {p: True for p in enforcement.REQUIRED_PLUGINS},
     }
 

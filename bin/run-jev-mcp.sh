@@ -10,4 +10,10 @@ if [ -z "${TYPESAFE_API_KEY:-}" ]; then
 fi
 export TYPESAFE_API_KEY
 
+# Node's built-in fetch ignores HTTPS_PROXY unless asked (Node >= 22.21); older
+# Node ignores the variable. An explicit NODE_USE_ENV_PROXY is left as set.
+if [ -n "${HTTPS_PROXY:-${https_proxy:-}}" ] && [ -z "${NODE_USE_ENV_PROXY+x}" ]; then
+  export NODE_USE_ENV_PROXY=1
+fi
+
 exec npx -y jev-mcp@0.5.1 "$@"
