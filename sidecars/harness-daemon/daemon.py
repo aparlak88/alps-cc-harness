@@ -456,16 +456,12 @@ class HarnessDaemonState:
                 except OSError:
                     pass
 
-        cfg_dir = Path(os.environ.get("HARNESS_CONFIG_DIR") or (Path.home() / ".gemini" / "config"))
+        cfg_dir = Path(os.environ.get("HARNESS_CONFIG_DIR") or (Path.home() / ".claude"))
         key_file = Path(os.environ.get("HARNESS_TYPESAFE_KEY_FILE") or (Path.home() / ".config" / "typesafe" / "key"))
         cfg_mtimes: dict[str, Any] = {}
         cfg_candidates = [
-            cfg_dir / "mcp_config.json",
-            cfg_dir / "config.json",
-            cfg_dir / "plugins.json",
             cfg_dir / "skills" / "impeccable" / "SKILL.md",
-            ws_path / ".agent" / "skills" / "impeccable" / "SKILL.md",
-            ws_path / ".agents" / "skills" / "impeccable" / "SKILL.md",
+            ws_path / ".claude" / "skills" / "impeccable" / "SKILL.md",
             key_file,
         ]
         if git_dir is not None:
@@ -991,8 +987,10 @@ class DaemonRequestHandler(http.server.BaseHTTPRequestHandler):
 
 def run_daemon() -> int:
     """Initialize environment security, acquire singleton lock, and run daemon server."""
-    # One daemon serves many sessions: the project root comes from each request, never from this env.
-    os.environ.pop("CLAUDE_PROJECT_DIR", None)
+    # One daemon serves many sessions: the project root, parent model and effort come from each
+    # request (``projectRoot`` / ``parentEnv``), never from the env of the session that started it.
+    for session_key in ("CLAUDE_PROJECT_DIR", "ANTHROPIC_MODEL", "CLAUDE_EFFORT", "CLAUDE_CODE_EFFORT_LEVEL"):
+        os.environ.pop(session_key, None)
     raw_key = os.environ.get("TYPESAFE_API_KEY", "").strip()
     startup_env_key_present = bool(raw_key) and not (raw_key.startswith("<") and raw_key.endswith(">"))
     del raw_key
@@ -1021,7 +1019,8 @@ def run_daemon() -> int:
     signal.signal(signal.SIGTERM, _handle_sig)
     signal.signal(signal.SIGINT, _handle_sig)
 
-    lock_path = data_dir / "daemon.lock"
+    # Per plugin root, like the socket: an updated plugin starts its own daemon while the old one idles out.
+    lock_path = data_dir / f"daemon-{harness_core.plugin_root_hash()}.lock"
     lock_fd = open(lock_path, "a+", encoding="utf-8")
     standby_interval = max(0.1, float(os.environ.get("HARNESS_DAEMON_STANDBY_INTERVAL_SEC", "5.0")))
 

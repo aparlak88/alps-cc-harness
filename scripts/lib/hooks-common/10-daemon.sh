@@ -2,12 +2,15 @@
 # Alps CC Harness - hooks/common.sh: harness-daemon IPC and stdin parsing.
 # Sourced by scripts/hooks/common.sh; relies on _HARNESS_PLUGIN_ROOT / _COMMON_SH_DIR.
 
-# Return secure per-user AF_UNIX socket path (respecting HARNESS_DAEMON_SOCK).
+# Return secure per-user, per-plugin-root AF_UNIX socket path (respecting HARNESS_DAEMON_SOCK).
+# The 8-hex plugin-root hash matches harness_core.plugin_root_hash(): a plugin update gets a fresh daemon.
 harness_daemon_socket_path() {
   if [ -n "${HARNESS_DAEMON_SOCK:-}" ]; then
     printf '%s\n' "$HARNESS_DAEMON_SOCK"
   else
-    printf '/tmp/agy-hd-%s/d.sock\n' "$(id -u)"
+    local root_hash
+    root_hash="$(printf '%s' "$_HARNESS_PLUGIN_ROOT" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-8)"
+    printf '/tmp/alps-cc-hd-%s-%s/d.sock\n' "$(id -u)" "$root_hash"
   fi
 }
 
@@ -77,6 +80,12 @@ harness_ensure_daemon() {
   done
 
   harness_is_safe_daemon_socket "$sock"
+}
+
+# Print this session's model/effort env as JSON; the shared daemon drops these vars and reads them per request.
+harness_parent_env_json() {
+  jq -nc --arg m "${ANTHROPIC_MODEL:-}" --arg e "${CLAUDE_EFFORT:-}" --arg l "${CLAUDE_CODE_EFFORT_LEVEL:-}" \
+    '{ANTHROPIC_MODEL: $m, CLAUDE_EFFORT: $e, CLAUDE_CODE_EFFORT_LEVEL: $l}'
 }
 
 # Query the background harness-daemon over its Unix domain socket.

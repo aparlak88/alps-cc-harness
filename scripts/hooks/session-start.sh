@@ -40,14 +40,17 @@ if [ -n "$trimmed_key" ]; then
 fi
 
 project_root="$(harness_project_root "$WORKSPACE_ROOT")"
+parent_env_json="$(harness_parent_env_json)"
 req_payload="$(printf '%s\n' "$HOOK_INPUT" | jq -c \
   --arg ws "$WORKSPACE_ROOT" \
   --arg pr "$project_root" \
   --argjson missing "$missing_bins_json" \
   --argjson ekp "$env_key_present" \
-  '(if type == "object" then . else {} end) + {workspace: $ws, projectRoot: $pr, missingBins: $missing, envKeyPresent: $ekp}' 2>/dev/null \
+  --argjson penv "$parent_env_json" \
+  '(if type == "object" then . else {} end) + {workspace: $ws, projectRoot: $pr, missingBins: $missing, envKeyPresent: $ekp, parentEnv: $penv}' 2>/dev/null \
   || jq -nc --arg ws "$WORKSPACE_ROOT" --arg pr "$project_root" --argjson missing "$missing_bins_json" --argjson ekp "$env_key_present" \
-     '{workspace: $ws, projectRoot: $pr, missingBins: $missing, envKeyPresent: $ekp}')"
+     --argjson penv "$parent_env_json" \
+     '{workspace: $ws, projectRoot: $pr, missingBins: $missing, envKeyPresent: $ekp, parentEnv: $penv}')"
 
 if daemon_resp="$(harness_daemon_call "/hook/session-start" "$req_payload")" && \
    printf '%s' "$daemon_resp" | jq -e 'type == "object" and ((.hookSpecificOutput.additionalContext // "") | length > 0)' >/dev/null 2>&1; then

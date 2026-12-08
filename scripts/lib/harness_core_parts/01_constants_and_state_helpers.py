@@ -2,6 +2,8 @@
 # by scripts/lib/harness_core.py (see _load_parts). Not importable on its own.
 from __future__ import annotations
 
+import hashlib
+
 CACHE_SCHEMA_VERSION = 1
 DEFAULT_DAEMON_TIMEOUT_SEC = 0.35
 DEFAULT_HEALTH_READ_MAX_AGE_SEC = 600
@@ -114,20 +116,27 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def plugin_root_hash() -> str:
+    """Return 8 hex chars of SHA-256 over the resolved plugin root (each plugin install gets its own daemon)."""
+    return hashlib.sha256(str(PLUGIN_ROOT).encode("utf-8")).hexdigest()[:8]
+
+
 def default_socket_path() -> Path:
-    """Resolve the secure per-user AF_UNIX socket path under /tmp."""
+    """Resolve the secure per-user, per-plugin-root AF_UNIX socket path under /tmp."""
     override = os.environ.get("HARNESS_DAEMON_SOCK", "").strip()
     if override:
         return Path(override)
-    return Path(f"/tmp/agy-hd-{os.getuid()}") / "d.sock"
+    return Path(f"/tmp/alps-cc-hd-{os.getuid()}-{plugin_root_hash()}") / "d.sock"
 
 
 def default_data_dir() -> Path:
-    """Resolve the persistent daemon state and log directory."""
+    """Resolve the persistent daemon state and log directory under the Claude Code plugin data dir."""
     override = os.environ.get("HARNESS_DAEMON_DATA_DIR", "").strip()
     if override:
         return Path(override)
-    return Path.home() / ".gemini" / "antigravity" / "sidecar_data" / "alps-cc-harness-daemon"
+    plugin_data = os.environ.get("CLAUDE_PLUGIN_DATA", "").strip()
+    base = Path(plugin_data) if plugin_data else Path.home() / ".claude" / "plugins" / "data"
+    return base / "alps-cc-harness-daemon"
 
 
 def atomic_write_json(target_dir: Path, filename: str, data: Any) -> Path:
@@ -464,6 +473,14 @@ def _first_settings_value(workspace: Path, key: str) -> str:
     return ""
 
 
+def _session_env(hook_input: dict[str, Any], name: str) -> str:
+    """Return session env ``name``: the wrapper-forwarded ``parentEnv`` on daemon requests, else this process env."""
+    forwarded = hook_input.get("parentEnv")
+    if isinstance(forwarded, dict):
+        return str(forwarded.get(name) or "").strip()
+    return os.environ.get(name, "").strip()
+
+
 def read_effort_level(hook_input: dict[str, Any]) -> str:
     """Return the parent session effort level uppercased, or ``""`` when unset/auto."""
     raw = hook_input.get("effort")
@@ -471,7 +488,7 @@ def read_effort_level(hook_input: dict[str, Any]) -> str:
         raw = raw.get("level")
     value = str(raw or "").strip()
     if not value:
-        value = os.environ.get("CLAUDE_EFFORT", "").strip() or os.environ.get("CLAUDE_CODE_EFFORT_LEVEL", "").strip()
+        value = _session_env(hook_input, "CLAUDE_EFFORT") or _session_env(hook_input, "CLAUDE_CODE_EFFORT_LEVEL")
     if not value:
         project_dir = os.environ.get("CLAUDE_PROJECT_DIR") or str(hook_input.get("cwd") or "") or os.getcwd()
         value = _first_settings_value(Path(project_dir), "effortLevel")
@@ -481,7 +498,7 @@ def read_effort_level(hook_input: dict[str, Any]) -> str:
 
 def read_parent_model(hook_input: dict[str, Any], workspace: Path) -> str:
     """Return the SessionStart parent model from hook input, ``ANTHROPIC_MODEL``, or settings ``model``."""
-    model = str(hook_input.get("model") or "").strip() or os.environ.get("ANTHROPIC_MODEL", "").strip()
+    model = str(hook_input.get("model") or "").strip() or _session_env(hook_input, "ANTHROPIC_MODEL")
     return model or _first_settings_value(workspace, "model")
 
 
