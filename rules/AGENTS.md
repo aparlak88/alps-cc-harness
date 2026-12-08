@@ -4,7 +4,7 @@ Wraps `superpowers` with `hooks.json` gates, `jev` calibration, Clean Architectu
 
 ## 1. Session Intake, `jev` Routing & Two-Phase `opusplan` (`harness-orchestrator`)
 - Classify via `jev_classify` (`act_above: 0.80`):
-  - `quick_fix`: `./scripts/stamp-gate.sh quick-fix` (`track.json` exempts Pre-PR & Walkthrough; late registration triggers `force_ask`); skip Spec, micro `allowedFiles`, surgical TDD.
+  - `quick_fix`: `./scripts/stamp-gate.sh quick-fix` (`track.json` exempts Pre-PR & Walkthrough; late registration triggers `ask`); skip Spec, micro `allowedFiles`, surgical TDD.
   - `bug_investigation`: `superpowers:systematic-debugging` -> root-cause plan -> TDD (+ `docs/canon/lessons.md`).
   - `small_change`: Plan (`<= 5` tasks; skip Spec unless trade-offs exist) -> SDD/inline TDD.
   - `full_project`: `superpowers:brainstorming` -> Spec -> `superpowers:writing-plans` -> SDD/inline execution.
@@ -59,7 +59,7 @@ Wraps `superpowers` with `hooks.json` gates, `jev` calibration, Clean Architectu
 - **External CLI (`stamp-gate.sh review --kind spec-plan|pre-pr`):** Primary `agy -p` with Gemini (`spec-plan`/`pre-pr`: `gemini-4-carbon-high`; `tdd`: `gemini-4-neon-medium`), 2-round `full`->`regression`. On `exit 42`, report `reason`, ask the user via `AskUserQuestion` whether to continue via OpenRouter; on yes re-run the same command with `--provider openrouter` (model from `HARNESS_OPENROUTER_MODEL_SPEC_PLAN`/`_PRE_PR`/`_TDD`, key `OPENROUTER_API_KEY`; the harness never picks a model), on no STOP and report. Manual `PASS`/`--reset-rounds`/`--circuit-breaker-override`/`--llm-report` triggers `ask`.
 - **Before `gh pr create` (`pre-pr-readiness`):** Skip (2)–(4) when `track.json == "quick_fix"`; else post-freeze order:
   1. `run-quiet.sh` build/test/fitness (+ `playwright-e2e`/`mobile-logs.sh`).
-  1b. Mutation gate (TDD green -> mutation -> Pre-PR): `./scripts/stamp-gate.sh mutation --auto-stamp [--threshold N]` -> `mutation.json` (`codeTreeSha`; `pass` or `skipped`+reason; `quick_fix` exempt). `FAIL` -> 1 test-fix round; 2nd `FAIL`/3 errors -> `exit 43` (STOP). `needs_llm` -> 5-10 mutants via `--llm-report` (`force_ask`). Single-HTML (`index.html` inline `<script>`): `SRC_EXT` stamps `skipped`; add `os.tmpdir()` `tests/mutation-fitness.test.*`.
+  1b. Mutation gate (TDD green -> mutation -> Pre-PR): `./scripts/stamp-gate.sh mutation --auto-stamp [--threshold N]` -> `mutation.json` (`codeTreeSha`; `pass` or `skipped`+reason; `quick_fix` exempt). `FAIL` -> 1 test-fix round; 2nd `FAIL`/3 errors -> `exit 43` (STOP). `needs_llm` -> 5-10 mutants via `--llm-report` (`ask`). Single-HTML (`index.html` inline `<script>`): `SRC_EXT` stamps `skipped`; add `os.tmpdir()` `tests/mutation-fitness.test.*`.
   1c. Retro (`harness-retro`): `./scripts/stamp-gate.sh retro [--last N] [--out FILE]` prints PROPOSED changes only; NEVER auto-edit `hooks.json`/guards/rules; `AskUserQuestion` first, then branch + PR.
   2. Conditional UI: if UI changed & `impeccable` installed, `stamp-gate.sh ui` -> `ui-pass.json` (`DO_NOT_TRACK=1`, `IMPECCABLE_LIVE_COPY_AGENT=chat|off`).
   3. Unified 2-round Pre-PR: `./scripts/stamp-gate.sh review --kind pre-pr --auto-stamp` (Canon/Clean Arch, 7-Surface Security, TDD). Round 1 `PASS` -> `pr-review-pass.json`; `FAIL` -> 1 batch fix + commit -> Round 2 regression-only; Round 2 `FAIL`/3 errors -> `exit 43` (STOP & ask user).

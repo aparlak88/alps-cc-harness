@@ -17,7 +17,7 @@ PR açılmadan önce aşağıdaki adımlar **tam olarak bu sırayla** yürütül
 
 ### Adım 0: `quick_fix` Muafiyet Kontrolü (`track.json`)
 Önce aktif dalın `.harness/state/<branch-slug>/track.json` kaydını kontrol edin:
-- Görev oturum başında `jev_classify` ile `quick_fix` olarak sınıflandırılmış ve `./scripts/stamp-gate.sh quick-fix` (veya `stamp-gate.sh track --class quick_fix`) ile kaydedilmişse (`recordedHeadOid` mevcut `HEAD`'in atasıysa):
+- Görev oturum başında `jev_classify` ile `quick_fix` olarak sınıflandırılmış ve `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh quick-fix` (veya `stamp-gate.sh track --class quick_fix`) ile kaydedilmişse (`recordedHeadOid` mevcut `HEAD`'in atasıysa):
   - **Adım 2 (UI damgası), Adım 3 (`pr-review-pass.json`) ve Adım 4 (Walkthrough) tamamen muaftır** (dosya veya satır sınırı yoktur).
   - Yine de **Adım 1 (`run-quiet.sh` testleri)**, temiz `git status --porcelain` ve değiştirilen `.md` dokümanlarının sonunda `## Teknik Terimler Sözlüğü` bulunması zorunludur.
   - Adım 1 geçince doğrudan `gh pr create` çalıştırın (`review-pr` / `pr-auditor` tek geçişli olarak otomatik çalışır).
@@ -28,9 +28,9 @@ PR açılmadan önce aşağıdaki adımlar **tam olarak bu sırayla** yürütül
 ### Adım 1: Sessiz Derleme, Test ve Fitness Koşusu
 Tüm platform derleme ve testlerini `run-quiet.sh` üzerinden çalıştırıp her değişikliğin commit edildiğinden emin olun:
 ```bash
-./scripts/run-quiet.sh test-suite -- dotnet test
+"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh test-suite -- dotnet test
 # veya
-./scripts/run-quiet.sh test-suite -- npm test
+"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh test-suite -- npm test
 ```
 - Mimari fitness testlerinin (`NetArchTest`, `Sheriff`, `Konsist`) geçtiğini doğrulayın.
 - Web UI dosyaları değiştiyse `playwright-e2e` ile sıfır-konsol-hatası kontrolü yapın.
@@ -42,8 +42,8 @@ Tüm platform derleme ve testlerini `run-quiet.sh` üzerinden çalıştırıp he
 ### Adım 1.5: Mutation Kapısı (`stamp-gate.sh mutation --auto-stamp`)
 Sıra: **TDD yeşil → mutation → Pre-PR**. Testler yeşilken değişen kaynak dosyalarda mutasyon testi çalıştırılır:
 ```bash
-./scripts/stamp-gate.sh mutation --auto-stamp            # varsayılan eşik 70
-./scripts/stamp-gate.sh mutation --auto-stamp --threshold 80
+"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh mutation --auto-stamp            # varsayılan eşik 70
+"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh mutation --auto-stamp --threshold 80
 ```
 - `pass` veya gerekçeli `skipped` → `.harness/state/<branch-slug>/mutation.json` (`codeTreeSha`'ya bağlı) damgalanır. `fail`, `error` ve `needs_llm` **asla** damgalanmaz.
 - `fail` (exit `1`): hayatta kalan mutantlar için testleri güçlendirin, commit edin ve **bir kez** yeniden çalıştırın. 2. `FAIL` (veya 3 ardışık `error`) → **`exit 43`** devre kesici: DURUN ve kullanıcıya eskalasyon yapın.
@@ -58,7 +58,7 @@ Bu adım **yalnızca** dal farkında üretim UI dosyaları (`.html`, `.tsx`, `.c
 1. Impeccable `critique` / `audit` bulgularında `P0 = 0` ve `P1 = 0` olduğunu doğrulayın (`PRODUCT.md` / `DESIGN.md` uyumu dahil).
 2. `stamp-gate.sh ui` komutu Web UI dosyaları için `impeccable detect --json` taramasını (`DO_NOT_TRACK=1 IMPECCABLE_LIVE_COPY_AGENT=off`) otomatik çalıştırır ve sıfır bulgu aldığında `codeTreeSha` özetine bağlı `ui-pass.json` damgasını yazar:
    ```bash
-   ./scripts/stamp-gate.sh ui --verdict PASS --p0 0 --p1 0
+   "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh ui --verdict PASS --p0 0 --p1 0
    ```
    *(Not: `detect` exit kodu `2` dönerse veya `P0`/`P1 > 0` ise `PASS` damgası reddedilir.)*
 
@@ -69,22 +69,22 @@ Domain Canon (`glossary`, `flows`, `lessons`), Clean Architecture + İngilizce `
 
 1. **1. Tur — Tam Denetim (`agy -p` `gemini-4-carbon-high`):**
    ```bash
-   ./scripts/stamp-gate.sh review \
+   "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review \
      --kind pre-pr \
      --plan "docs/superpowers/plans/YYYY-MM-DD-<konu>.md" \
      --allow-file "src/..." \
      --auto-stamp
    ```
    - **`exit 42` (`agy` erişilemez) OpenRouter Fallback Protokolü:** `agy` CLI kurulu değilse veya hata/zaman aşımı verirse komut `exit 42` ve `reason` JSON'ı döner (tur hakkı yakmaz). Kullanıcıya `reason` bilgisini bildirip `AskUserQuestion` ile aynı incelemenin OpenRouter üzerinden sürdürülüp sürdürülmeyeceğini sorun (zamanlayıcı kurulmaz):
-     - **Evet:** Aynı komutu `--provider openrouter` ile yeniden çalıştırın (TDD incelemesinde `./scripts/stamp-gate.sh tdd --provider openrouter`). Model harness tarafından seçilmez; projenin `.claude/settings.json` `env` alanındaki `HARNESS_OPENROUTER_MODEL_PRE_PR` (`tdd` için `HARNESS_OPENROUTER_MODEL_TDD`) ve `OPENROUTER_API_KEY` kullanılır, eksik değişken `exit 42` ile adıyla bildirilir:
+     - **Evet:** Aynı komutu `--provider openrouter` ile yeniden çalıştırın (TDD incelemesinde `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh tdd --provider openrouter`). Model harness tarafından seçilmez; projenin `.claude/settings.json` `env` alanındaki `HARNESS_OPENROUTER_MODEL_PRE_PR` (`tdd` için `HARNESS_OPENROUTER_MODEL_TDD`) ve `OPENROUTER_API_KEY` kullanılır, eksik değişken `exit 42` ile adıyla bildirilir:
        ```bash
-       ./scripts/stamp-gate.sh review --kind pre-pr --provider openrouter --auto-stamp
+       "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --provider openrouter --auto-stamp
        ```
      - **Hayır:** DURUN ve durumu kullanıcıya raporlayın.
    - **1. Tur `PASS` (`criticalCount == 0`, `importantCount == 0`):** `--auto-stamp` doğrudan `pr-review-pass.json` damgasını yazar. Doğrudan **Adım 4**'e geçin.
 2. **1. Tur `FAIL` -> Tek Toplu Düzeltme (*Batch Fix*) + 2. Tur Regresyon Modu:**
    - Raporlanan tüm `Critical` ve `Important` bulguları **tek bir toplu düzeltme diliminde** giderin, testleri yeniden `run-quiet.sh` ile doğrulayın ve tüm değişiklikleri **yeni bir tek commit olarak kaydedin** (`git commit --amend` kullanmayın; aynı `mergeBaseOid` üzerindeki `--amend` devre kesiciyi sıfırlamaz ve 2. tura sayılır); dal farkında (`<base>..HEAD`) UI dosyası varsa ve `impeccable` kuruluysa yeni `HEAD` üzerinde **commit sonrasında** Adım 2 (`stamp-gate.sh ui`) damgasını tazeleyin (`ui-pass.json`, `HEAD`'in `codeTreeSha` özetine bağlandığı için commit öncesinde basılan damga commit ile bayatlar).
-   - Ardından `./scripts/stamp-gate.sh review --kind pre-pr --auto-stamp` komutunu ikinci kez çalıştırın (varsa yeni test dosyalarını `--allow-file` ile ekleyin; motor 1. tur kümesiyle otomatik birleştirir).
+   - Ardından `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --auto-stamp` komutunu ikinci kez çalıştırın (varsa yeni test dosyalarını `--allow-file` ile ekleyin; motor 1. tur kümesiyle otomatik birleştirir).
    - 2. tur otomatik olarak **Yalnızca Regresyon Modunda** çalışır: yalnızca 1. tur bulgularının kapanışını ve `<round1HeadOid>..HEAD` düzeltme farkının yeni hata sokmadığını denetler; dokunulmamış kod için yeni stil veya spekülatif istek üretmez.
 3. **Devre Kesici (`exit 43`):**
    - 2. tur sonunda hâlâ `FAIL` dönerse (veya ardışık `>= 3` çalıştırma hatası alınırsa) komut **`exit 43`** (`circuitBreakerTripped: true`) ile durur.
@@ -119,7 +119,7 @@ Domain Canon (`glossary`, `flows`, `lessons`), Clean Architecture + İngilizce `
 ### Adım 5: Son Kapı Doğrulaması (`verify-pr-stamps`) ve `gh pr create`
 Damgaların güncel `codeTreeSha` özetiyle eşleştiğini doğrulayın:
 ```bash
-./scripts/stamp-gate.sh verify-pr-stamps
+"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh verify-pr-stamps
 ```
 Çıkış kodu `0` ise, `docs/walkthroughs/*.md` dal farkındaki tüm dosyaları kapsıyorsa ve `git status --porcelain` tamamen temiz ise `gh pr create` komutunu çalıştırın. PR oluşturulduktan sonra `stop-gate.sh`, tek geçişli `review-pr` (`pr-auditor`) denetimini tetikleyecektir.
 

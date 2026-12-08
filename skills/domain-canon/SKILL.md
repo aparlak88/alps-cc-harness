@@ -61,5 +61,5 @@ Kanon üzerinde yeni bir kavram veya akış tanımlandığında, `graphify` arac
 ## 4. Birleşik Pre-PR Kapısı ve On-Demand `canon-auditor` Denetimi
 
 Kanon güncellendikten veya kod yazımı tamamlandıktan sonra:
-1. Standart PR dallarında (`track.json != "quick_fix"`) `docs/canon/{glossary,flows,lessons}.md` uyumu ve `allowedFiles` kontrolü birleşik `./scripts/stamp-gate.sh review --kind pre-pr --auto-stamp` (`pr-review-pass.json`) kapısı içinde tek geçişte doğrulanır (`quick_fix` dalları Pre-PR kapısından muaftır).
+1. Standart PR dallarında (`track.json != "quick_fix"`) `docs/canon/{glossary,flows,lessons}.md` uyumu ve `allowedFiles` kontrolü birleşik `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --auto-stamp` (`pr-review-pass.json`) kapısı içinde tek geçişte doğrulanır (`quick_fix` dalları Pre-PR kapısından muaftır).
 2. `canon-auditor` (`stamp-gate.sh canon`) zorunlu PR kapısından çıkarılmıştır; Pre-Spec/Pre-Plan derin incelemeleri, `entropy-sweep` veya manuel mimari denetimler için isteğe bağlı (**on-demand**) uzman alt ajan olarak çağrılır.

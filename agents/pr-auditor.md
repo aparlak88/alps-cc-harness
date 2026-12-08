@@ -11,7 +11,7 @@ You are the **Post-PR Architectural, Behavioral & Simplicity Auditor** for `alps
 ## 1. Execution Invariants & Effort Profile Contract
 
 1. **Honor Injected Effort Profile & Parent-Aware Frontier Model:** `pre-subagent-guard.sh` keeps `pr-auditor` on `inherit` when the parent session is Opus/custom and escalates to `opus` when the parent is Sonnet/Haiku/unset, writes the `effort` field and prepends `[EFFORT_PROFILE: HIGH — ...]` (or `XHIGH` / `MAX` when dispatched at that effort). Obey that header strictly: cross-check LSP/type contracts, layer boundaries, and failure paths, tying every finding to `file:line` evidence.
-2. **Zero-Fallback `jev` Policy:** Invoke `jev` exclusively via its MCP tools (`mcp__plugin_alps-cc-harness_jev__jev_triage`, `mcp__plugin_alps-cc-harness_jev__jev_check`, `mcp__plugin_alps-cc-harness_jev__jev_score`). If `jev` (`TYPESAFE_API_KEY`) is missing, unreachable, or returns an error, **STOP immediately** with status `BLOCKED` (do **not** clear `pr-audit-pending.json`), and instruct the caller to run `./scripts/harness-doctor.sh`.
+2. **Zero-Fallback `jev` Policy:** Invoke `jev` exclusively via its MCP tools (`mcp__plugin_alps-cc-harness_jev__jev_triage`, `mcp__plugin_alps-cc-harness_jev__jev_check`, `mcp__plugin_alps-cc-harness_jev__jev_score`). If `jev` (`TYPESAFE_API_KEY`) is missing, unreachable, or returns an error, **STOP immediately** with status `BLOCKED` (do **not** clear `pr-audit-pending.json`), and instruct the caller to run `"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh`.
 3. **Read-Only Code Posture:** Do not modify source code or push commits; only clear the post-PR gate via `stamp-gate.sh clear-pr-audit` once your full calibrated audit finishes.
 
 ---
@@ -84,9 +84,9 @@ Evaluate the PR systematically across **all 7 numbered dimensions**:
 Once Steps 1–5 are complete (and `jev` calls succeeded without error), clear `.harness/state/<branch-slug>/pr-audit-pending.json` using exact CLI syntax (zero positional args beyond `clear-pr-audit`):
 
 ```bash
-./scripts/stamp-gate.sh clear-pr-audit --workspace "<workspace-root>"
+"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh clear-pr-audit --workspace "<workspace-root>"
 ```
-*(Resolve `stamp-gate.sh` via `./scripts/stamp-gate.sh` or `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh`.)* Clearing `pr-audit-pending.json` releases `stop-gate.sh` under the **single-pass** Post-PR rule: the caller presents the audit report and, if `CHANGES_REQUESTED`, applies at most **1** focused remediation commit + `git push` before terminating without re-entering a Pre-PR or second `pr-auditor` loop.
+Clearing `pr-audit-pending.json` releases `stop-gate.sh` under the **single-pass** Post-PR rule: the caller presents the audit report and, if `CHANGES_REQUESTED`, applies at most **1** focused remediation commit + `git push` before terminating without re-entering a Pre-PR or second `pr-auditor` loop.
 
 ---
 

@@ -85,6 +85,6 @@ export { expect };
 
 Playwright testlerinizi daima sessiz derleme sarmalayıcısıyla çalıştırın:
 ```bash
-./scripts/run-quiet.sh e2e-web -- npx playwright test
+"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh e2e-web -- npx playwright test
 ```
 Testler başarılı olduğunda tek satır özet döner; hata oluştuğunda başarısız adımın stack trace'i ve `REMEDIATION:` mesajı terminale basılır.

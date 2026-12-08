@@ -48,7 +48,7 @@ Doğrulanan sürüm iki noktaya kaydedilir:
 2. **Harness Damgası (`stamp-gate.sh context7`):**
    Paket kurulum komutunu (`npm install` vb.) çalıştırmadan önce terminalde damgayı oluşturun:
    ```bash
-   ./scripts/stamp-gate.sh context7 \
+   "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh context7 \
      --package "<paket-adı>" \
      --version "<sürüm-numarası>" \
      --source "locked|greenfield-latest"

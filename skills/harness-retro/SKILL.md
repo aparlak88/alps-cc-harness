@@ -12,13 +12,13 @@ Bu skill, harness'ın kendi performansını **insan onayıyla** iyileştirmek i�
 ## 1. Rapor Üretimi
 
 ```bash
-./scripts/stamp-gate.sh retro [--last N] [--out FILE]
+"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh retro [--last N] [--out FILE]
 ```
 
 - Veri kaynağı `.harness/metrics.jsonl` (git dışı; harness çıktıları yalnızca yerelde kalır, commit edilmez). `--last N` yalnızca son N kaydı okur.
 - Rapor stdout'a basılır ve varsayılan olarak `.harness/state/retro-report.md` dosyasına (git dışı) yazılır; `--out FILE` ile değiştirilebilir.
 - İçerik: kapı FAIL oranları, en çok başarısız kapılar, devre kesici (`exit 43`) sayısı, `skipped`/`llm` mutasyon payı, en çok hayatta kalan mutatörler, tekrarlayan hata sınıfları, **PROPOSED harness changes**, **Eşik kalibrasyonu önerisi** ve (uygun `mode: llm` koşuları varsa) **Taslak mutasyon profili önerisi** bölümü.
-- Mutasyon belleği için ayrıca `./scripts/stamp-gate.sh lessons-suggest` (yalnızca stdout; `lessons.md`'ye yazmaz).
+- Mutasyon belleği için ayrıca `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh lessons-suggest` (yalnızca stdout; `lessons.md`'ye yazmaz).
 
 ## 2. Öneri Sunumu ve Onay
 

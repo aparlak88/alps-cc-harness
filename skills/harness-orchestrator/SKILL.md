@@ -24,9 +24,9 @@ Kullanıcının ilk isteğini veya hedefini alarak `jev_classify` çağrısı ya
 ```
 
 > [!CRITICAL]
-> **Sıfır Fallback Kuralı:** Eğer `TYPESAFE_API_KEY` tanımlı değilse veya `jev` MCP çağrısı başarısız olursa **asla varsayım yapmayın veya sessizce atlamayın**. Derhal durun ve geliştiriciye `./scripts/harness-doctor.sh` komutunu çalıştırmasını söyleyin.
+> **Sıfır Fallback Kuralı:** Eğer `TYPESAFE_API_KEY` tanımlı değilse veya `jev` MCP çağrısı başarısız olursa **asla varsayım yapmayın veya sessizce atlamayın**. Derhal durun ve geliştiriciye `"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh` komutunu çalıştırmasını söyleyin.
 
-Eğer sınıflandırma güven skoru `< 0.80` ise en güvenli yol olan `full_project` (`superpowers:brainstorming`) rotasını seçin. Sınıflandırma **`quick_fix`** olduğunda gecikmeden `./scripts/stamp-gate.sh quick-fix` (veya `./scripts/stamp-gate.sh track --class quick_fix`) çalıştırarak dal muafiyetini (`track.json`) kaydedin.
+Eğer sınıflandırma güven skoru `< 0.80` ise en güvenli yol olan `full_project` (`superpowers:brainstorming`) rotasını seçin. Sınıflandırma **`quick_fix`** olduğunda gecikmeden `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh quick-fix` (veya `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh track --class quick_fix`) çalıştırarak dal muafiyetini (`track.json`) kaydedin.
 
 ---
 
@@ -34,7 +34,7 @@ Eğer sınıflandırma güven skoru `< 0.80` ise en güvenli yol olan `full_proj
 
 | Rota / Sınıf | Spec & Brainstorming | Uygulama Planı | Yürütme Modu | Zorunlu PR Kapıları |
 | :--- | :--- | :--- | :--- | :--- |
-| **`quick_fix` (Trivial)** | Atlanır | `./scripts/stamp-gate.sh quick-fix` (`track.json` + mikro `allowedFiles`) | TDD ile cerrahi düzeltme | Pre-PR & Walkthrough muaf; temiz `git status`, `.md` sözlük kontrolü ve otomatik **tek geçişli (`single-pass`) `pr-auditor`** |
+| **`quick_fix` (Trivial)** | Atlanır | `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh quick-fix` (`track.json` + mikro `allowedFiles`) | TDD ile cerrahi düzeltme | Pre-PR & Walkthrough muaf; temiz `git status`, `.md` sözlük kontrolü ve otomatik **tek geçişli (`single-pass`) `pr-auditor`** |
 | **`bug_investigation` (Bugfix)** | Atlanır (`systematic-debugging`) | Kök neden sonrası kısa plan | TDD ile düzeltme | Koşullu `ui-pass.json`, 2 turlu `pr-review-pass.json`, kod donması sonrası Walkthrough, tek geçişli `pr-auditor` |
 | **`small_change` (Standard)** | Atlanır (mimari trade-off yoksa) | Kısa Plan (`<= 5` görev) | SDD veya Inline TDD | Koşullu `ui-pass.json`, 2 turlu `pr-review-pass.json`, kod donması sonrası Walkthrough, tek geçişli `pr-auditor` |
 | **`full_project` (Architectural)** | Zorunlu (`brainstorming` + `ADR`) | Kapsamlı DDD Planı (`writing-plans`) | SDD (İzole Worktree) | Koşullu `ui-pass.json`, 2 turlu `pr-review-pass.json`, kod donması sonrası Walkthrough, tek geçişli `pr-auditor` |
@@ -82,7 +82,7 @@ Ana Oturum (`HOOK_INPUT.modelName`) Duyarlı Katman Eşlemesi:
 
 Context çürümesini önlemek için tüm derleme, test ve statik analiz komutlarını `scripts/run-quiet.sh` üzerinden yürütün:
 ```bash
-./scripts/run-quiet.sh <etiket> -- <komut...>
+"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh <etiket> -- <komut...>
 ```
 Başarılı komutlar tek satır özet döner (`✅ PASS [...]`); ham çıktılar `.harness/logs/last.log` dosyasında saklanır.
 
@@ -129,16 +129,16 @@ Spec/Plan onayı öncesi ve PR öncesi birleşik denetimler birincil olarak `agy
 
 ```bash
 # 1. Spec / Plan İncelemesi (gemini-4-carbon-high — maks. 2 tur full->regression, kayıt: spec-plan-review.json)
-./scripts/stamp-gate.sh review --kind spec-plan --target "docs/superpowers/specs/<spec>.md" --target "docs/superpowers/plans/<plan>.md"
+"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind spec-plan --target "docs/superpowers/specs/<spec>.md" --target "docs/superpowers/plans/<plan>.md"
 
 # 2. Birleşik Pre-PR İncelemesi (gemini-4-carbon-high — maks. 2 tur, temizse pr-review-pass.json damgalar)
-./scripts/stamp-gate.sh review --kind pre-pr --plan "docs/superpowers/plans/<plan>.md" --allow-file "src/..." --auto-stamp
+"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --plan "docs/superpowers/plans/<plan>.md" --allow-file "src/..." --auto-stamp
 ```
 
 ### `exit 42` (`agy` Erişilemez) Durumunda OpenRouter Fallback Protokolü
 1. `agy` CLI kurulu değilse veya hata/zaman aşımı verirse komut **sessiz fallback yapmaz**; `reason` ve `fallback` içeren JSON dönüp `exit 42` ile çıkar (tur hakkı yakmaz).
 2. Ana ajan `reason` değerini kullanıcıya bildirir ve `AskUserQuestion` ile aynı incelemenin OpenRouter üzerinden sürdürülüp sürdürülmeyeceğini sorar (zamanlayıcı kurulmaz):
-   - **Evet:** Aynı komutu `--provider openrouter` ekleyerek yeniden çalıştırın (ör. `./scripts/stamp-gate.sh review --kind pre-pr --provider openrouter --auto-stamp`; TDD için `./scripts/stamp-gate.sh tdd --provider openrouter`). Model harness tarafından seçilmez: projenin `.claude/settings.json` `env` alanındaki `HARNESS_OPENROUTER_MODEL_SPEC_PLAN` / `HARNESS_OPENROUTER_MODEL_PRE_PR` / `HARNESS_OPENROUTER_MODEL_TDD` ve `OPENROUTER_API_KEY` kullanılır; eksik değişken yine `exit 42` ile adı belirtilerek bildirilir.
+   - **Evet:** Aynı komutu `--provider openrouter` ekleyerek yeniden çalıştırın (ör. `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --provider openrouter --auto-stamp`; TDD için `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh tdd --provider openrouter`). Model harness tarafından seçilmez: projenin `.claude/settings.json` `env` alanındaki `HARNESS_OPENROUTER_MODEL_SPEC_PLAN` / `HARNESS_OPENROUTER_MODEL_PRE_PR` / `HARNESS_OPENROUTER_MODEL_TDD` ve `OPENROUTER_API_KEY` kullanılır; eksik değişken yine `exit 42` ile adı belirtilerek bildirilir.
    - **Hayır:** DURUN ve durumu kullanıcıya raporlayın.
 
 ### 2 Turlu Devre Kesici (`exit 43`) ve `ask` Koruması

@@ -28,7 +28,7 @@ Bağımlılıklar: `code-review@claude-plugins-official` ve `pr-review-toolkit@c
 ### Adım 1: Alt Ajan Kaydı (Subagent Dispatch)
 Önce `stamp-gate.sh dispatch` ile `pr-auditor` için kayıt oluşturun:
 ```bash
-./scripts/stamp-gate.sh dispatch \
+"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh dispatch \
   --role "PR Auditor" \
   --type "pr-auditor" \
   --tier "critical_architecture_or_audit"
@@ -67,7 +67,7 @@ Alt ajan aşağıdaki adımları sırayla icra eder:
 Post-PR `pr-auditor` denetimi kesin olarak **tek geçişlidir (`single-pass`)**:
 1. İnceleme tamamlandığında `pr-auditor` `pr-audit-pending.json` bayrağını temizler:
    ```bash
-   ./scripts/stamp-gate.sh clear-pr-audit
+   "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh clear-pr-audit
    ```
    Bu komut `pr-audit-pending.json` dosyasını silerek `stop-gate.sh` kilidini açar (`{}`).
 2. Eğer `pr-auditor` raporu `PASS` ise oturumu temiz biçimde sonlandırın.
