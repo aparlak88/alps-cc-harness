@@ -381,6 +381,7 @@ def _run_pre_pr_external_review_phase3(base_state, completed_rounds, consecutive
         diff_patch_path=diff_patch_path,
         round1_report_path=round1_report_path,
         fix_diff_patch_path=fix_diff_patch_path,
+        inline=provider == "openrouter",
     )
 
     ok_cli, provider_label, report_text, err_payload, cli_rc = _invoke_external_review_cli(

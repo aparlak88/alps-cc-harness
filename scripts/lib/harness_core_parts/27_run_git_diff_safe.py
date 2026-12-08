@@ -88,6 +88,26 @@ def _materialize_pre_pr_diff_patch(
     return _atomic_write_text(state_dir, filename, "\n".join(full_lines) + "\n"), ""
 
 
+OPENROUTER_MAX_PROMPT_BYTES = 400_000
+OPENROUTER_NO_TOOLS_NOTE = "You have no tool or filesystem access: every file you must review is inlined below in full.\n"
+
+
+def _inline_review_files(workspace: Path, paths: list[Any]) -> str:
+    """Return the full text of ``paths`` (workspace-relative or absolute) as labelled blocks for a tool-less reviewer."""
+    blocks: list[str] = []
+    for raw in paths:
+        fp = raw if isinstance(raw, Path) else workspace / str(raw)
+        label = str(raw)
+        try:
+            body = fp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            body = "(file not present in the working tree)\n"
+        if not body.endswith("\n"):
+            body += "\n"
+        blocks.append(f"=== FILE: {label} ===\n{body}=== END FILE: {label} ===\n")
+    return "\n" + "".join(blocks) if blocks else "\n(no files to inline)\n"
+
+
 def _format_prompt_path_list(label: str, items: list[str], limit: int = 50) -> str:
     """Format a bounded bullet list of relative paths for CLI prompts."""
     if not items:
@@ -108,8 +128,12 @@ def _build_pre_pr_review_prompt(
     diff_patch_path: Optional[Path] = None,
     round1_report_path: Optional[Path] = None,
     fix_diff_patch_path: Optional[Path] = None,
+    inline: bool = False,
 ) -> str:
-    """Build a concise (<4 KB) read-only Round 1 Full or Round 2 Regression Pre-PR review prompt."""
+    """Build a read-only Round 1 Full or Round 2 Regression Pre-PR review prompt.
+
+    ``inline`` (OpenRouter) embeds the diff patches and Round 1 report instead of asking for tool reads.
+    """
     clean_targets = [_normalize_rel_path(t) for t in (targets or []) if _normalize_rel_path(t)]
     clean_allowed = [_normalize_rel_path(f) for f in (allowed_files or []) if _normalize_rel_path(f)]
     clean_plan = _normalize_rel_path(plan)
@@ -138,12 +162,22 @@ def _build_pre_pr_review_prompt(
             f"Round 1 findings report (Read this first): {r1_str}\n"
             f"Fix diff since Round 1 (Read this first): {fix_str}\n"
             f"Full branch diff for context (Read only if needed): {patch_str}\n\n"
-            "Use your read-only tools (Read, Grep, Glob) to inspect the Round 1 report, the fix diff, and touched files.\n"
+            + (
+                OPENROUTER_NO_TOOLS_NOTE
+                if inline
+                else "Use your read-only tools (Read, Grep, Glob) to inspect the Round 1 report, the fix diff, and touched files.\n"
+            )
+            +
             "Evaluate STRICTLY under Regression-Only rules:\n"
             "1. Closure Check: Verify whether every Critical and Important blocking finding from Round 1 is resolved.\n"
             "2. Fix Regression Check: Verify whether the fix diff introduces any NEW Critical or Important security, correctness, scope (`allowedFiles`), or test-regression defect.\n"
             "3. STRICTLY PROHIBITED: Do NOT invent new style preferences, speculative abstractions, or unrelated edge-case test requests on untouched code.\n\n"
             f"{verdict_footer}"
+            + (
+                _inline_review_files(workspace, [p for p in (round1_report_path, fix_diff_patch_path, diff_patch_path) if p])
+                if inline
+                else ""
+            )
         )
 
     need_tdd, branch_code_files = requires_tdd_stamp(workspace)
@@ -167,7 +201,12 @@ def _build_pre_pr_review_prompt(
         f"{allowed_block}"
         f"{target_block}"
         f"Branch diff patch (Read lines 1-80 first for `# Changed Files` and `# Diff File Line Index`, then Read runtime/security/contract sections directly by line offset instead of paging sequentially through large deleted blocks): {patch_str}\n\n"
-        "Use your read-only tools (Read, Grep, Glob) to inspect the branch diff patch and changed workspace files.\n"
+        + (
+            OPENROUTER_NO_TOOLS_NOTE
+            if inline
+            else "Use your read-only tools (Read, Grep, Glob) to inspect the branch diff patch and changed workspace files.\n"
+        )
+        +
         "Audit all 4 dimensions in a single pass:\n"
         "1. Intent, Scope Lock & YAGNI / Rule of Three: Verify changes align with the plan/intent, stay within allowedFiles (if specified), and avoid speculative bloat.\n"
         "2. Domain Canon & Clean Architecture: Check docs/canon/ alignment (if present), Clean Architecture boundaries, English `REMEDIATION:` architectural fitness rule guidance where applicable, "
@@ -178,6 +217,7 @@ def _build_pre_pr_review_prompt(
         "Serialization boundaries, Firebase/Firestore rules (if present), Mobile Keychain/Keystore & ATS (if present), and CI/CD SHA pinning & permissions.\n"
         f"{tdd_section}\n"
         f"{verdict_footer}"
+        + (_inline_review_files(workspace, [diff_patch_path] if diff_patch_path else []) if inline else "")
     )
 
 
@@ -286,6 +326,13 @@ def run_openrouter_review(prompt: str, kind: str, timeout_sec: int) -> tuple[boo
             "",
             {"status": "openrouter_unavailable", "kind": kind, "provider": "openrouter", "model": model, "reason": reason},
             REVIEW_AGY_UNAVAILABLE_EXIT,
+        )
+
+    prompt_bytes = len(prompt.encode("utf-8"))
+    if prompt_bytes > OPENROUTER_MAX_PROMPT_BYTES:
+        return _fail(
+            f"Inlined review content is {prompt_bytes} bytes, over the {OPENROUTER_MAX_PROMPT_BYTES}-byte OpenRouter prompt limit; "
+            "narrow the review scope (--target / --allow-file) or use agy."
         )
 
     base = (os.environ.get("HARNESS_OPENROUTER_BASE_URL", "").strip() or "https://openrouter.ai/api/v1").rstrip("/")

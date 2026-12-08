@@ -1236,10 +1236,14 @@ EOF
   assert_json_field "$stub_dir/req.json" ".body.reasoning.effort" "high"
   assert_json_field "$stub_dir/req.json" ".body.messages[0].role" "user"
   assert_contains "$(jq -r '.body.messages[0].content' "$stub_dir/req.json")" "src/Math.ts"
+  # OpenRouter has no tools: changed files are inlined in the prompt and the tool instruction is gone
+  assert_contains "$(jq -r '.body.messages[0].content' "$stub_dir/req.json")" "export const double = (n: number) => n * 2;"
+  assert_not_contains "$(jq -r '.body.messages[0].content' "$stub_dir/req.json")" "Use your read-only tools"
 
   echo 'VERDICT_JSON: {"verdict":"PASS","criticalGaps":0,"importantGaps":0,"summary":"spec ok"}' > "$stub_dir/reply.txt"
   env "${or_env[@]}" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan --provider openrouter --target "docs/superpowers/specs/math-spec.md" >/dev/null
   assert_json_field "$stub_dir/req.json" ".body.model" "vendor/spec-model"
+  assert_contains "$(jq -r '.body.messages[0].content' "$stub_dir/req.json")" "# Spec"
   assert_json_field "$stub_dir/req.json" ".body.reasoning.effort" "medium"
 
   echo 'VERDICT_JSON: {"verdict":"FAIL","criticalCount":0,"importantCount":1,"summary":"r1 issue"}' > "$stub_dir/reply.txt"
@@ -1249,6 +1253,8 @@ EOF
   assert_json_field "$out_or_r1" ".completedRounds" "1"
   assert_json_field "$out_or_r1" ".provider" "openrouter"
   assert_json_field "$stub_dir/req.json" ".body.model" "vendor/prepr-model"
+  assert_contains "$(jq -r '.body.messages[0].content' "$stub_dir/req.json")" "+export const double = (n: number) => n * 2;"
+  assert_not_contains "$(jq -r '.body.messages[0].content' "$stub_dir/req.json")" "Use your read-only tools"
   assert_json_field "$stub_dir/req.json" ".body.reasoning.effort" "high"
   echo "export const double = (n: number) => 2 * n;" > "$repo/src/Math.ts"
   git -C "$repo" add src/Math.ts
@@ -1261,6 +1267,20 @@ EOF
   assert_eq "43" "$rc_or_r2" "OpenRouter Round 2 FAIL must trip circuit breaker with exit 43"
   assert_json_field "$out_or_r2" ".round" "2"
   assert_json_field "$out_or_r2" ".completedRounds" "2"
+  assert_contains "$(jq -r '.body.messages[0].content' "$stub_dir/req.json")" "+export const double = (n: number) => 2 * n;"
+  assert_contains "$(jq -r '.body.messages[0].content' "$stub_dir/req.json")" "r1 issue"
+  # Inlined content over the size cap fails closed with exit 42 before any request
+  head -c 500000 /dev/zero | tr '\0' 'x' > "$repo/src/Big.ts"
+  rm -f "$stub_dir/req.json"
+  set +e
+  local out_or_big rc_or_big=0
+  out_or_big=$(env "${or_env[@]}" "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider openrouter --target "src/Big.ts" 2>/dev/null)
+  rc_or_big=$?
+  set -e
+  rm -f "$repo/src/Big.ts"
+  assert_eq "42" "$rc_or_big" "Oversized OpenRouter prompt must exit 42"
+  assert_json_field "$out_or_big" ".status" "openrouter_unavailable"
+  [ ! -e "$stub_dir/req.json" ] || { echo "Oversized prompt must not be sent" >&2; return 1; }
   # Upstream HTTP 500 -> exit 42 openrouter_unavailable, key never echoed
   echo 'HTTP500' > "$stub_dir/reply.txt"
   set +e

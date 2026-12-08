@@ -223,10 +223,21 @@ def _build_external_review_prompt(
     targets: Optional[list[str]] = None,
     round_num: int = 1,
     round1_report_path: Optional[Path] = None,
+    inline: bool = False,
 ) -> str:
-    """Build a focused, read-only review prompt for ``agy -p`` or OpenRouter."""
+    """Build a focused, read-only review prompt for ``agy -p`` or, with ``inline`` file contents, OpenRouter."""
     clean_targets = [_normalize_rel_path(t) for t in (targets or []) if _normalize_rel_path(t)]
+
+    def _tools_line(agy_line: str) -> str:
+        return OPENROUTER_NO_TOOLS_NOTE if inline else agy_line
+
     if kind == "spec-plan":
+        spec_docs: list[Any] = list(clean_targets) or sorted(
+            p.relative_to(workspace).as_posix()
+            for sub in ("specs", "plans")
+            for p in (workspace / "docs" / "superpowers" / sub).glob("*.md")
+        )
+        inline_docs = _inline_review_files(workspace, spec_docs) if inline else ""
         target_block = "\n".join(f"- {t}" for t in clean_targets) if clean_targets else "- (Inspect docs/superpowers/specs/ and docs/superpowers/plans/)"
         verdict_footer = (
             "Report concrete file:line findings grouped by Critical, Important, and Minor.\n"
@@ -242,25 +253,29 @@ def _build_external_review_prompt(
                 "Target document(s):\n"
                 f"{target_block}\n"
                 f"Round 1 findings report (Read this first): {r1_str}\n\n"
-                "Use your read-only tools (Read, Grep, Glob) to inspect the Round 1 findings report and the updated target document(s).\n"
+                + _tools_line("Use your read-only tools (Read, Grep, Glob) to inspect the Round 1 findings report and the updated target document(s).\n")
+                +
                 "Evaluate STRICTLY under Regression-Only rules:\n"
                 "1. Closure Check: Verify whether every Critical and Important finding from Round 1 is resolved.\n"
                 "2. Revision Regression Check: Verify whether the revisions introduce any NEW Critical or Important contradiction, Clean Architecture violation, or canon conflict.\n"
                 "3. STRICTLY PROHIBITED: Do NOT invent new speculative edge cases, style preferences, or additional scope requests beyond Round 1 findings.\n"
                 "(Glossary note: `## Teknik Terimler Sözlüğü` / `## Technical Glossary` applies ONLY to `README.md` and `docs/**/*.md` excluding `docs/canon/glossary.md`, `docs/parking-lot.md`, and `docs/walkthroughs/*`; `PRODUCT.md`, `DESIGN.md`, and `.impeccable/**` are exempt.)\n\n"
                 f"{verdict_footer}"
+                + (_inline_review_files(workspace, [round1_report_path, *spec_docs] if round1_report_path else spec_docs) if inline else "")
             )
         return (
             "You are performing a read-only Spec & Implementation Plan Review for this repository.\n"
             f"Workspace: {workspace}\n"
             "Target document(s):\n"
             f"{target_block}\n\n"
-            "Use your read-only tools (Read, Grep, Glob) to inspect the target document(s) and any referenced code/canon files.\n"
+            + _tools_line("Use your read-only tools (Read, Grep, Glob) to inspect the target document(s) and any referenced code/canon files.\n")
+            +
             "Evaluate:\n"
             "1. Ambiguities, contradictions, or missing edge cases/failure modes.\n"
             "2. Clean Architecture boundaries, YAGNI / Rule of Three (reject speculative bloat).\n"
             "3. Alignment with docs/canon/ (if present), testable acceptance criteria, and end-of-doc glossary (`## Teknik Terimler Sözlüğü` or `## Technical Glossary`) ONLY on `README.md` and `docs/**/*.md` (excluding `docs/canon/glossary.md`, `docs/parking-lot.md`, and `docs/walkthroughs/*`; `PRODUCT.md`, `DESIGN.md`, and `.impeccable/**` are explicitly exempt).\n"
             f"{verdict_footer}"
+            + inline_docs
         )
 
     _, code_files = requires_tdd_stamp(workspace)
@@ -271,7 +286,8 @@ def _build_external_review_prompt(
         f"Workspace: {workspace}\n"
         "Changed code/test files in scope:\n"
         f"{file_block}\n\n"
-        "Use your read-only tools (Read, Grep, Glob) to inspect the changed production files and their corresponding unit/integration tests.\n"
+        + _tools_line("Use your read-only tools (Read, Grep, Glob) to inspect the changed production files and their corresponding unit/integration tests.\n")
+        +
         "Evaluate strictly:\n"
         "1. Real observable behavior vs. tautological mock-echo assertions (reject tests that only verify mock calls without asserting state/output).\n"
         "2. Edge cases: null/empty inputs, boundary values, error/rollback paths, fail-closed guards, and bugfix regressions.\n"
@@ -281,6 +297,7 @@ def _build_external_review_prompt(
         "End your response with a single final line in exact JSON format:\n"
         'VERDICT_JSON: {"verdict":"PASS"|"FAIL","criticalGaps":<int>,"importantGaps":<int>,"summary":"<one sentence>"}\n'
         "(Use verdict PASS only when criticalGaps == 0 and importantGaps == 0.)\n"
+        + (_inline_review_files(workspace, scope_files) if inline else "")
     )
 
 
