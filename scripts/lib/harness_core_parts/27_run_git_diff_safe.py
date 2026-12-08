@@ -92,16 +92,54 @@ OPENROUTER_MAX_PROMPT_BYTES = 400_000
 OPENROUTER_NO_TOOLS_NOTE = "You have no tool or filesystem access: every file you must review is inlined below in full.\n"
 
 
+INLINE_SECRET_NAME_GLOBS = (
+    ".env*",
+    "*.pem",
+    "*.key",
+    "id_rsa*",
+    "id_ed25519*",
+    ".npmrc",
+    "*credentials*",
+    "*.p12",
+    "*.pfx",
+)
+
+
+def _inline_review_file_body(workspace_real: str, fp: Path) -> str:
+    """Return one file's inlinable text, or a ``(skipped: ...)`` placeholder; never reads outside the workspace."""
+    real = os.path.realpath(str(fp))
+    if real != workspace_real and not real.startswith(workspace_real.rstrip(os.sep) + os.sep):
+        return "(skipped: outside workspace)\n"
+    name = os.path.basename(real).lower()
+    if any(fnmatch.fnmatchcase(name, pat) for pat in INLINE_SECRET_NAME_GLOBS):
+        return "(skipped: secret-like file)\n"
+    try:
+        if not os.path.isfile(real):
+            return "(file not present in the working tree)\n"
+        size = os.path.getsize(real)
+        if size > OPENROUTER_MAX_PROMPT_BYTES:
+            return f"(skipped: {size} bytes, over the {OPENROUTER_MAX_PROMPT_BYTES}-byte inline cap)\n"
+        with open(real, "rb") as fh:
+            data = fh.read(OPENROUTER_MAX_PROMPT_BYTES + 1)
+    except OSError:
+        return "(file not present in the working tree)\n"
+    if b"\x00" in data[:8192]:
+        return "(skipped: binary file)\n"
+    return SECRET_REDACT_RE.sub("[REDACTED]", data.decode("utf-8", errors="replace"))
+
+
 def _inline_review_files(workspace: Path, paths: list[Any]) -> str:
-    """Return the full text of ``paths`` (workspace-relative or absolute) as labelled blocks for a tool-less reviewer."""
+    """Return the full text of ``paths`` (workspace-relative or absolute) as labelled blocks for a tool-less reviewer.
+
+    The prompt leaves the machine, so only regular text files inside the workspace are inlined: files outside it,
+    secret-like names, binaries and oversized files become placeholders, and token-shaped secrets are redacted.
+    """
+    workspace_real = os.path.realpath(str(workspace))
     blocks: list[str] = []
     for raw in paths:
         fp = raw if isinstance(raw, Path) else workspace / str(raw)
         label = str(raw)
-        try:
-            body = fp.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            body = "(file not present in the working tree)\n"
+        body = _inline_review_file_body(workspace_real, fp)
         if not body.endswith("\n"):
             body += "\n"
         blocks.append(f"=== FILE: {label} ===\n{body}=== END FILE: {label} ===\n")

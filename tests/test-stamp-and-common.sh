@@ -2799,4 +2799,31 @@ EOF
   assert_not_contains "$(cat "$prompt_log")" "REGRESSION-ONLY MODE"
 }
 
+test_openrouter_inline_review_files_guards() {
+  local ws outside
+  ws=$(make_temp_repo)
+  outside=$(mktemp -d)
+  printf 'ok text\ntoken ghp_abcdefghijklmnop1234\n' > "$ws/notes.md"
+  printf 'SECRET=1\n' > "$ws/.env.local"
+  printf 'abc\0def\n' > "$ws/blob.bin"
+  printf 'LEAKED_CONTENT\n' > "$outside/leak.txt"
+  ln -s "$outside/leak.txt" "$ws/link.txt"
+  head -c 400100 /dev/zero | tr '\0' 'a' > "$ws/big.txt"
+  local out
+  out=$(python3 -B -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import harness_core
+ws = Path(sys.argv[2])
+print(harness_core._inline_review_files(ws, ["notes.md", ".env.local", "blob.bin", "link.txt", "../x", Path(sys.argv[3]) / "leak.txt", "big.txt"]))' \
+    "$REPO_ROOT/scripts/lib" "$ws" "$outside")
+  assert_contains "$out" "ok text" "workspace text file must be inlined"
+  assert_contains "$out" "[REDACTED]" "token-shaped secrets must be redacted"
+  assert_not_contains "$out" "ghp_abcdefghijklmnop1234" "raw token must not be inlined"
+  assert_contains "$out" "(skipped: secret-like file)" ".env* must be skipped"
+  assert_not_contains "$out" "SECRET=1" ".env content must not be inlined"
+  assert_contains "$out" "(skipped: binary file)" "binary file must be skipped"
+  assert_not_contains "$out" "LEAKED_CONTENT" "symlinked/absolute paths outside the workspace must not be inlined"
+  [ "$(grep -c '(skipped: outside workspace)' <<< "$out")" = "3" ] || { echo "expected 3 outside-workspace placeholders" >&2; return 1; }
+  assert_contains "$out" "inline cap" "oversized file must be skipped before reading"
+  rm -rf "$outside"
+}
+
 run_tests "$@"
