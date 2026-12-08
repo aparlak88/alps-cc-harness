@@ -31,7 +31,9 @@ agent_payload() {
 seed_parent_session() {
   local sd="$1/.harness/state"
   mkdir -p "$sd"
-  jq -nc --arg sid "$2" --arg m "$3" '{sessionId: $sid, model: $m}' > "$sd/parent-session.json"
+  local prev='{}'
+  [ -f "$sd/parent-session.json" ] && prev=$(cat "$sd/parent-session.json")
+  jq -c --arg sid "$2" --arg m "$3" '.sessions[$sid] = {model: $m, ts: now}' <<< "$prev" > "$sd/parent-session.json"
 }
 
 test_security_and_pr_auditor_auto_updated_input_to_opus() {

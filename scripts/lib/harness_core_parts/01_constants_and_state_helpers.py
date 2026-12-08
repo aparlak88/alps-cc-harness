@@ -502,18 +502,27 @@ def read_parent_model(hook_input: dict[str, Any], workspace: Path) -> str:
     return model or _first_settings_value(workspace, "model")
 
 
+PARENT_SESSION_CAP = 20
+
+
 def write_parent_session(workspace: Path, session_id: str, model: str) -> None:
-    """Persist the parent session model in the project root's branch-independent ``parent-session.json``."""
+    """Record ``session_id``'s parent model in the project root's ``parent-session.json`` (newest 20 sessions kept)."""
     state_dir = harness_project_root(workspace) / ".harness" / "state"
-    atomic_write_json(state_dir, "parent-session.json", {"sessionId": session_id, "model": model})
+    with locked_state_file(state_dir, "parent-session"):
+        data = read_json_file(state_dir / "parent-session.json")
+        raw = data.get("sessions") if isinstance(data, dict) else None
+        sessions = {k: v for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
+        sessions[session_id] = {"model": model, "ts": time.time()}
+        newest = sorted(sessions.items(), key=lambda kv: float(kv[1].get("ts") or 0), reverse=True)[:PARENT_SESSION_CAP]
+        atomic_write_json(state_dir, "parent-session.json", {"sessions": dict(newest)})
 
 
 def read_parent_session(workspace: Path, session_id: str) -> str:
-    """Return the stored parent model for ``session_id``, or ``""`` when missing or mismatched."""
+    """Return the stored parent model for ``session_id``, or ``""`` when missing."""
     data = read_json_file(harness_project_root(workspace) / ".harness" / "state" / "parent-session.json") or {}
-    if not session_id or data.get("sessionId") != session_id:
-        return ""
-    return str(data.get("model") or "")
+    sessions = data.get("sessions") if isinstance(data, dict) else None
+    entry = sessions.get(session_id) if session_id and isinstance(sessions, dict) else None
+    return str(entry.get("model") or "") if isinstance(entry, dict) else ""
 
 
 def _run_git(workspace: Path, args: list[str], stdin_data: Optional[str] = None) -> subprocess.CompletedProcess[str]:

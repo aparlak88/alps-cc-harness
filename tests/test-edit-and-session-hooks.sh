@@ -1004,8 +1004,12 @@ test_session_start_records_parent_model_without_deprecation_warning() {
   assert_not_contains "$msg" "[MODEL DEPRECATION WARNING]" "SessionStart must not emit deprecation warnings"
   assert_not_contains "$msg" "[SWARM UNSUPPORTED]" "SessionStart must not emit swarm lines"
   assert_not_contains "$msg" "Swarm Worker Mode" "SessionStart must not emit swarm lines"
-  assert_json_field "$repo/.harness/state/parent-session.json" ".sessionId" "sess-model" "parent-session.json must store the session id"
-  assert_json_field "$repo/.harness/state/parent-session.json" ".model" "claude-opus-5-5" "parent-session.json must store the input model"
+  assert_json_field "$repo/.harness/state/parent-session.json" '.sessions["sess-model"].model' "claude-opus-5-5" "parent-session.json must store the input model under the session id"
+
+  # A concurrent second session keeps its own entry and does not overwrite the first
+  jq -nc --arg ws "$repo" '{cwd: $ws, session_id: "sess-two", model: "claude-sonnet-5-5"}' | "$SESSION_START" >/dev/null
+  assert_json_field "$repo/.harness/state/parent-session.json" '.sessions["sess-two"].model' "claude-sonnet-5-5" "Second session must be recorded"
+  assert_json_field "$repo/.harness/state/parent-session.json" '.sessions["sess-model"].model' "claude-opus-5-5" "Second session must not overwrite the first"
 
   # /swarm in the prompt no longer produces any notice
   local msg_slash
