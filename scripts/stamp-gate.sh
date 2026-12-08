@@ -43,7 +43,7 @@ Usage:
   stamp-gate.sh ui --verdict PASS|FAIL --p0 <n> --p1 <n> [--target <relpath> ...] [--workspace <dir>]
   stamp-gate.sh context7 --package <name> --version <ver> --source locked|greenfield-latest [--workspace <dir>]
   stamp-gate.sh dispatch --role <role> --type <typeName> --tier <tier> [--parent-model <modelName>] [--effort LOW|MEDIUM|HIGH|XHIGH|MAX] [--conversation-id <id>] [--workspace <dir>]
-  stamp-gate.sh select-model --tier <tier> [--parent-model <modelName>] [--caller-model <tier>] [--effort LOW|MEDIUM|HIGH|XHIGH|MAX] [--workspace <dir>]
+  stamp-gate.sh select-model --tier <tier> [--parent-model <modelName>] [--effort LOW|MEDIUM|HIGH|XHIGH|MAX] [--workspace <dir>]
   stamp-gate.sh verify-pr-stamps [--workspace <dir>]
   stamp-gate.sh clear-pr-audit [--workspace <dir>]
 EOF

@@ -193,7 +193,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             tier=args.tier,
             model=args.model,
             effort=args.effort,
-            conversation_id=args.conversation_id,
+            session_id=args.conversation_id,
         )
         return 0
 

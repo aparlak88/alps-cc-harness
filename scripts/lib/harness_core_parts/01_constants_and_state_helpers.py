@@ -486,14 +486,14 @@ def read_parent_model(hook_input: dict[str, Any], workspace: Path) -> str:
 
 
 def write_parent_session(workspace: Path, session_id: str, model: str) -> None:
-    """Persist the parent session model for later hooks in ``parent-session.json``."""
-    atomic_write_json(get_state_dir(workspace), "parent-session.json", {"sessionId": session_id, "model": model})
+    """Persist the parent session model in the project root's branch-independent ``parent-session.json``."""
+    state_dir = harness_project_root(workspace) / ".harness" / "state"
+    atomic_write_json(state_dir, "parent-session.json", {"sessionId": session_id, "model": model})
 
 
 def read_parent_session(workspace: Path, session_id: str) -> str:
     """Return the stored parent model for ``session_id``, or ``""`` when missing or mismatched."""
-    state_dir = workspace / ".harness" / "state" / get_branch_slug(workspace)
-    data = read_json_file(state_dir / "parent-session.json") or {}
+    data = read_json_file(harness_project_root(workspace) / ".harness" / "state" / "parent-session.json") or {}
     if not session_id or data.get("sessionId") != session_id:
         return ""
     return str(data.get("model") or "")

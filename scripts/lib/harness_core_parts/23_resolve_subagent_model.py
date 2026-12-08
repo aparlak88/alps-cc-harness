@@ -2,37 +2,26 @@
 # by scripts/lib/harness_core.py (see _load_parts). Not importable on its own.
 from __future__ import annotations
 
-def resolve_subagent_model(
-    parent_model: str,
-    tier: str,
-    caller_model: str = "",
-    floor_upgraded: bool = False,
-) -> str:
-    """Resolve parent-aware Antigravity ``invoke_subagent`` Model tier."""
+ROUTING_TABLE = {
+    # tier: (opus / fable / custom, sonnet, opusplan, haiku / unset)
+    "trivial_lookup": ("haiku", "haiku", "haiku", "haiku"),
+    "bounded_execution": ("opus", "inherit", "inherit", "sonnet"),
+    "multi_module_integration": ("inherit", "opus", "opus", "opus"),
+    "critical_architecture_or_audit": ("inherit", "opus", "opus", "opus"),
+}
+ROUTING_COLUMN = {"opus": 0, "fable": 0, "custom": 0, "sonnet": 1, "opusplan": 2, "haiku": 3, "unset": 3}
+
+
+def resolve_subagent_model(parent_model: str, tier: str, parent_effort: str = "") -> str:
+    """Resolve the parent-aware Claude Code ``Agent`` model: inherit|haiku|sonnet|opus."""
+    if tier not in ROUTING_TABLE:
+        raise ValueError(f"Unknown subagent dispatch tier: {tier}")
     family = classify_parent_model(parent_model)
-    if tier == "trivial_lookup":
-        return "flash_lite"
-    if tier == "bounded_execution":
-        if family in (*ORCHESTRATOR_FAMILIES, "hydrogen", "frontier_low", "claude_sonnet"):
-            return "inherit"
-        if family in ("neon", "carbon", "argon", "claude_opus", "custom"):
-            return "pro"
-        return "flash"
-    if tier == "multi_module_integration":
-        if family in ORCHESTRATOR_FAMILIES:
-            return "pro"
-        if family in ("neon", "carbon"):
-            return "inherit" if caller_model == "inherit" else "pro"
-        if family in ("claude_opus", "argon", "custom"):
-            return "inherit"
-        if family in ("frontier_low", "hydrogen", "claude_sonnet", "flash"):
-            return "pro"
-        return "pro" if floor_upgraded else "inherit"
-    if tier == "critical_architecture_or_audit":
-        if family in ("neon", "carbon", "claude_opus", "argon", "custom"):
-            return "inherit"
-        return "pro"
-    raise ValueError(f"Unknown subagent dispatch tier: {tier}")
+    column = ROUTING_COLUMN[family]
+    if family == "opus" and parent_effort == "LOW":
+        column = ROUTING_COLUMN["sonnet"]
+    model = ROUTING_TABLE[tier][column]
+    return "opus" if model == "inherit" and family == "fable" else model
 
 
 def dispatch_register(
@@ -43,12 +32,12 @@ def dispatch_register(
     model: str,
     effort: str,
     timestamp: Optional[str] = None,
-    conversation_id: str = "",
+    session_id: str = "",
 ) -> None:
     """Atomically register a subagent dispatch entry in ``subagent-dispatch.json`` under ``flock``."""
     state_dir = get_state_dir(workspace)
     ts = timestamp or utc_now_iso()
-    norm_conv = (conversation_id or "").strip()
+    norm_conv = (session_id or "").strip()
     with locked_state_file(state_dir, "subagent-dispatch"):
         dispatch_path = state_dir / "subagent-dispatch.json"
         existing = read_json_file(dispatch_path)
@@ -68,7 +57,7 @@ def dispatch_register(
             "timestamp": ts,
         }
         if norm_conv:
-            entry["conversationId"] = norm_conv
+            entry["sessionId"] = norm_conv
 
         if role not in pending_queues or not isinstance(pending_queues.get(role), list):
             prev_entry = entries.get(role)
@@ -174,8 +163,8 @@ def _ordered_candidate_worktrees(workspace: Path, prompt_text: str = "") -> list
 
 
 def _conversation_matches(record: dict[str, Any], current_conv_id: str) -> tuple[bool, bool]:
-    """Return ``(is_compatible, is_exact_match)`` comparing optional ``conversationId`` fields."""
-    rec_conv = str(record.get("conversationId") or "").strip()
+    """Return ``(is_compatible, is_exact_match)`` comparing optional ``sessionId`` fields."""
+    rec_conv = str(record.get("sessionId") or "").strip()
     cur_conv = current_conv_id.strip()
     if rec_conv and cur_conv:
         matched = rec_conv == cur_conv
@@ -195,9 +184,8 @@ def mark_pr_audit_dispatched(
     preferred_ws: Optional[Path] = None,
 ) -> None:
     """Atomically set ``auditDispatched = True`` on matching ``pr-audit-pending.json``."""
-    args = (hook_input.get("toolCall") or {}).get("args") if isinstance(hook_input.get("toolCall"), dict) else {}
-    prompt_text = str(args.get("Prompt") or "") if isinstance(args, dict) else ""
-    cur_conv = str(hook_input.get("conversationId") or "").strip()
+    prompt_text = str(hook_tool_input(hook_input).get("prompt") or "")
+    cur_conv = hook_session_id(hook_input)
 
     ordered: list[Path] = []
     seen: set[str] = set()
@@ -317,7 +305,7 @@ def _consume_dispatch_entry(
                     if require_valid_model_effort:
                         model = str(entry.get("model") or "")
                         effort = str(entry.get("effortProfile") or "")
-                        if not model or not is_valid_effort_profile(effort):
+                        if model not in VALID_SUBAGENT_MODELS or not is_valid_effort_profile(effort):
                             diagnostics["invalid_entry"] = True
                             continue
                     entry["consumed"] = True
@@ -344,15 +332,12 @@ def _try_consume_optional_dispatch(
     return entry, wt
 
 
-def _has_explicit_swarm_slash_command(text: str) -> bool:
-    """Return True strictly when user input explicitly invokes ``/swarm``."""
-    if not text:
-        return False
-    return bool(SWARM_SLASH_CMD_RE.search(text))
-
-
-def _build_subagent_updated_input(model: str, effort: str, orig_prompt: str) -> dict[str, Any]:
-    """Construct ``invoke_subagent`` PreToolUse allow+updatedInput response preserving prompt bytes."""
+def _build_subagent_updated_input(tool_input: dict[str, Any], model: str, effort: str, orig_prompt: str) -> dict[str, Any]:
+    """Construct ``Agent`` PreToolUse allow+updatedInput locking model/effort and preserving prompt bytes."""
     header = EFFORT_PROFILE_HEADERS[effort]
     new_prompt = orig_prompt if orig_prompt.startswith("[EFFORT_PROFILE:") else f"{header}\n\n{orig_prompt}"
-    return {"decision": "allow", "updatedInput": {"Model": model, "Prompt": new_prompt}}
+    updated = {k: v for k, v in tool_input.items() if k != "model"}
+    updated.update({"effort": effort.lower(), "prompt": new_prompt})
+    if model != "inherit":
+        updated["model"] = model
+    return {"decision": "allow", "updatedInput": updated}

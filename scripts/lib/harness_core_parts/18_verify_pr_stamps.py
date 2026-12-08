@@ -43,81 +43,20 @@ def verify_pr_stamps(
     return True, ""
 
 
-def _is_low_model_variant(norm: str) -> bool:
-    """Return True when normalized model name indicates a low-effort tier variant."""
-    return norm.endswith("-low") or "(low)" in norm or " low" in norm
-
-
-def is_extra_effort_model(norm: str) -> bool:
-    """Return True when normalized model name indicates an Extra / XHigh reasoning tier."""
-    return (
-        norm.endswith("-xhigh")
-        or norm.endswith("-extra")
-        or "(xhigh)" in norm
-        or " xhigh" in norm
-        or "(extra)" in norm
-        or " extra" in norm
-    )
-
-
 def detect_parent_effort_hint(raw: str) -> str:
-    """Extract parent reasoning effort hint (LOW|MEDIUM|HIGH|XHIGH|'') from ``modelName``."""
-    norm = (raw or "").strip().lower()
-    if not norm:
-        return ""
-    if is_extra_effort_model(norm):
-        return "XHIGH"
-    if norm.endswith("-high") or "(high)" in norm or " high" in norm:
-        return "HIGH"
-    if norm.endswith("-medium") or "(medium)" in norm or " medium" in norm:
-        return "MEDIUM"
-    if _is_low_model_variant(norm):
-        return "LOW"
-    return ""
-
-
-def is_deprecated_parent_model(raw: str) -> bool:
-    """Return True when ``raw`` identifies a model retiring on 2026-11-30."""
-    norm = (raw or "").strip().lower()
-    if not norm:
-        return False
-    if "argon" in norm or "3.8-flash" in norm or "3.8 flash" in norm or "gpt-oss" in norm:
-        return True
-    if ("claude" in norm or "sonnet" in norm or "opus" in norm) and ("4-6" in norm or "4.6" in norm):
-        return True
-    return False
+    """Normalize a parent effort level (``low``…``max``) to LOW|MEDIUM|HIGH|XHIGH|MAX, or ``""``."""
+    norm = (raw or "").strip().upper()
+    return norm if norm in EFFORT_PROFILE_HEADERS else ""
 
 
 def classify_parent_model(raw: str) -> str:
-    """Classify parent modelName into canonical routing family."""
-    trimmed = re.sub(r"\s+", "", raw or "")
-    if not trimmed:
+    """Classify the parent session model into opus|sonnet|opusplan|haiku|fable|unset|custom."""
+    norm = (raw or "").strip().lower()
+    if not norm:
         return "unset"
-    norm = (raw or "").lower()
-    if "orchestrator" in norm or norm.strip() == "auto":
-        if "neon" in norm:
-            return "orchestrator_neon"
-        if "argon" in norm:
-            return "orchestrator_argon"
-        if "carbon" in norm:
-            return "orchestrator_carbon"
-        return "orchestrator"
-    if "neon" in norm:
-        return "frontier_low" if _is_low_model_variant(norm) else "neon"
-    if "carbon" in norm:
-        return "frontier_low" if _is_low_model_variant(norm) else "carbon"
-    if "argon" in norm:
-        return "frontier_low" if _is_low_model_variant(norm) else "argon"
-    if "hydrogen" in norm:
-        return "hydrogen"
-    if "sonnet" in norm:
-        return "claude_sonnet"
-    if "opus" in norm or "claude" in norm:
-        return "frontier_low" if _is_low_model_variant(norm) else "claude_opus"
-    if "flash" in norm or "gpt-oss" in norm:
-        return "flash"
-    if "gemini-4" in norm or "gemini 4" in norm:
-        return "frontier_low" if _is_low_model_variant(norm) else "neon"
+    for family in ("fable", "opusplan", "opus", "sonnet", "haiku"):
+        if family in norm:
+            return family
     return "custom"
 
 

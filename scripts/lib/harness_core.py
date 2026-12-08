@@ -14,7 +14,6 @@ import sys
 
 sys.dont_write_bytecode = True
 
-import ast
 import contextlib
 import fcntl
 import fnmatch

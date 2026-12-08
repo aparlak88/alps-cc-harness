@@ -60,7 +60,7 @@ test_session_start_injects_status_and_respects_harness_ignore() {
   model_payload=$(jq -nc --arg ws "$repo" '{cwd: $ws, model: "gemini-4-carbon-high"}')
   model_out=$(printf '%s' "$model_payload" | "$SESSION_START")
   model_msg=$(printf '%s' "$model_out" | jq -r '.hookSpecificOutput.additionalContext')
-  assert_contains "$model_msg" "Active Session Model: gemini-4-carbon-high (family: carbon)" "SessionStart must surface active modelName and family"
+  assert_contains "$model_msg" "Active Session Model: gemini-4-carbon-high (family: custom)" "SessionStart must surface active modelName and family"
 
   # 3. Test missing CLI warning via HARNESS_CHECK_BINS
   local warned_out
@@ -1015,12 +1015,12 @@ test_session_start_records_parent_model_without_deprecation_warning() {
   out=$(jq -nc --arg ws "$repo" '{cwd: $ws, session_id: "sess-model", model: "claude-opus-5-5"}' | "$SESSION_START")
   msg=$(printf '%s\n' "$out" | jq -r '.hookSpecificOutput.additionalContext')
   assert_json_field "$out" ".hookSpecificOutput.hookEventName" "SessionStart"
-  assert_contains "$msg" "Active Session Model: claude-opus-5-5 (family: claude_opus)" "SessionStart must surface the input model and family"
+  assert_contains "$msg" "Active Session Model: claude-opus-5-5 (family: opus)" "SessionStart must surface the input model and family"
   assert_not_contains "$msg" "[MODEL DEPRECATION WARNING]" "SessionStart must not emit deprecation warnings"
   assert_not_contains "$msg" "[SWARM UNSUPPORTED]" "SessionStart must not emit swarm lines"
   assert_not_contains "$msg" "Swarm Worker Mode" "SessionStart must not emit swarm lines"
-  assert_json_field "$repo/.harness/state/main/parent-session.json" ".sessionId" "sess-model" "parent-session.json must store the session id"
-  assert_json_field "$repo/.harness/state/main/parent-session.json" ".model" "claude-opus-5-5" "parent-session.json must store the input model"
+  assert_json_field "$repo/.harness/state/parent-session.json" ".sessionId" "sess-model" "parent-session.json must store the session id"
+  assert_json_field "$repo/.harness/state/parent-session.json" ".model" "claude-opus-5-5" "parent-session.json must store the input model"
 
   # /swarm in the prompt no longer produces any notice
   local msg_slash
