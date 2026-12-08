@@ -1,0 +1,381 @@
+# Part of harness_core: executed into the shared harness_core module namespace
+# by scripts/lib/harness_core.py (see _load_parts). Not importable on its own.
+from __future__ import annotations
+
+def _evaluate_pre_command_step2(base_common_dir, branch_pipeline_entry, branch_pipeline_uncertain, cwds, exe_base, from_cond_shell, get_ws_ctx, in_cond_block, prev_delim, seg, seg_cwd, seg_delim, virtual_branches, workspace, ws_resolve_memo):
+    # Gate 2: PR-only main/master guard
+    if exe_base == "git":
+        git_subcmd, git_target_dir, subcmd_idx = _parse_git_invocation(seg, seg_cwd)
+        seg_ws = _resolve_segment_workspace(workspace, base_common_dir, git_target_dir, ws_resolve_memo)
+        ctx = get_ws_ctx(seg_ws)
+        if ctx["ignored"]:
+            return ("C", None, {})
+        ws_key = str(seg_ws)
+        effective_branches = virtual_branches.get(ws_key, {ctx["branch"]})
+        is_protected_branch = any(b in ("main", "master") for b in effective_branches)
+        rem_res = ctx["remRes"]
+        remotes = ctx["remotes"]
+
+        switched, proven_switch = _parse_git_branch_switch(seg, git_subcmd, subcmd_idx, seg_ws)
+        if switched is not None:
+            cur_set = set(virtual_branches.get(ws_key, {ctx["branch"]}))
+            if ws_key not in branch_pipeline_entry:
+                branch_pipeline_entry[ws_key] = set(cur_set)
+            unconditional = (
+                proven_switch
+                and len(cwds) == 1
+                and not in_cond_block
+                and not from_cond_shell
+                and prev_delim not in ("||", "|", "|&")
+                and seg_delim == "&&"
+            )
+            if switched == "-":
+                cur_set.add("main")
+                virtual_branches[ws_key] = cur_set
+                branch_pipeline_uncertain.add(ws_key)
+            elif unconditional:
+                virtual_branches[ws_key] = {switched}
+                branch_pipeline_uncertain.add(ws_key)
+            else:
+                cur_set.add(switched)
+                virtual_branches[ws_key] = cur_set
+                branch_pipeline_uncertain.add(ws_key)
+            return ("C", None, {})
+
+        if git_subcmd == "push":
+            if subcmd_idx >= 0:
+                pos: list[str] = []
+                push_all_or_mirror = False
+                pi = subcmd_idx + 1
+                pn = len(seg)
+                saw_push_dd = False
+                push_val_opts = ("-o", "--push-option", "--repo", "--receive-pack", "--exec", "--upload-pack")
+                while pi < pn:
+                    ptok = seg[pi]
+                    if not saw_push_dd and ptok == "--":
+                        saw_push_dd = True
+                        pi += 1
+                        continue
+                    if not saw_push_dd and ptok.startswith("-"):
+                        if ptok in ("--all", "--mirror", "--branches"):
+                            push_all_or_mirror = True
+                        elif ptok in push_val_opts:
+                            pi += 2
+                            continue
+                        elif not ptok.startswith("--") and len(ptok) > 2 and "o" in ptok[1:]:
+                            if ptok.index("o") == len(ptok) - 1:
+                                pi += 2
+                                continue
+                            pi += 1
+                            continue
+                        pi += 1
+                        continue
+                    pos.append(ptok)
+                    pi += 1
+
+                targets_main = "ok"
+                if push_all_or_mirror:
+                    targets_main = "targets_main"
+                elif len(pos) == 0:
+                    targets_main = "bare"
+                elif len(pos) == 1:
+                    targets_main = "remote_only"
+                else:
+                    for refspec in pos[1:]:
+                        stripped = refspec.lstrip("+")
+                        if stripped == ":":
+                            targets_main = "targets_main"
+                            break
+                        if ":" in refspec:
+                            dest = refspec.rsplit(":", 1)[1].lstrip("+")
+                            dest_norm = re.sub(r"^(?:refs/)?heads/", "", dest)
+                            if dest_norm in ("main", "master") or (
+                                any(ch in dest for ch in "*?[")
+                                and any(
+                                    fnmatch.fnmatchcase(cand, dest)
+                                    for cand in ("main", "master", "heads/main", "heads/master", "refs/heads/main", "refs/heads/master")
+                                )
+                            ):
+                                targets_main = "targets_main"
+                                break
+                        else:
+                            ref_norm = re.sub(r"^(?:refs/)?heads/", "", stripped)
+                            if (
+                                ref_norm in ("main", "master")
+                                or (is_protected_branch and ref_norm in ("HEAD", "@"))
+                                or (
+                                    any(ch in stripped for ch in "*?[")
+                                    and any(
+                                        fnmatch.fnmatchcase(cand, stripped)
+                                        for cand in ("main", "master", "heads/main", "heads/master", "refs/heads/main", "refs/heads/master")
+                                    )
+                                )
+                            ):
+                                targets_main = "targets_main"
+                                break
+
+                if rem_res.returncode != 0 and (
+                    targets_main == "targets_main"
+                    or (targets_main in ("bare", "remote_only") and is_protected_branch)
+                ):
+                    return ("R", ({
+                        "decision": "deny",
+                        "reason": "Unable to verify git remotes on main/master (git remote failed or timed out).",
+                    }), None)
+                if remotes:
+                    if targets_main == "targets_main":
+                        return ("R", ({
+                            "decision": "deny",
+                            "reason": "Direct push to main/master is blocked. Pull requests are required for main/master.",
+                        }), None)
+                    if targets_main in ("bare", "remote_only") and is_protected_branch:
+                        return ("R", ({
+                            "decision": "deny",
+                            "reason": "Direct push to main/master is blocked. Pull requests are required for main/master.",
+                        }), None)
+        elif git_subcmd == "merge" and is_protected_branch:
+            ff_only = False
+            merge_pos: list[str] = []
+            if subcmd_idx >= 0:
+                mi = subcmd_idx + 1
+                mn = len(seg)
+                saw_merge_dd = False
+                merge_val_opts = (
+                    "-m",
+                    "-F",
+                    "-s",
+                    "-X",
+                    "--message",
+                    "--file",
+                    "--strategy",
+                    "--strategy-option",
+                    "--into-name",
+                    "--cleanup",
+                )
+                merge_eq_opts = (
+                    "--message=",
+                    "--file=",
+                    "--strategy=",
+                    "--strategy-option=",
+                    "--into-name=",
+                    "--cleanup=",
+                    "--gpg-sign=",
+                )
+                while mi < mn:
+                    mtok = seg[mi]
+                    if not saw_merge_dd and mtok == "--":
+                        saw_merge_dd = True
+                        mi += 1
+                        continue
+                    if not saw_merge_dd and mtok.startswith("-"):
+                        if mtok == "--ff-only":
+                            ff_only = True
+                        elif mtok in ("--no-ff", "--ff"):
+                            ff_only = False
+                        elif mtok in merge_val_opts:
+                            mi += 2
+                            continue
+                        elif mtok.startswith(merge_eq_opts) or mtok == "--gpg-sign":
+                            mi += 1
+                            continue
+                        elif not mtok.startswith("--") and len(mtok) > 1:
+                            consumed = False
+                            for pos_ch, ch in enumerate(mtok[1:]):
+                                if ch in ("m", "F", "s", "X"):
+                                    mi += 2 if pos_ch == len(mtok[1:]) - 1 else 1
+                                    consumed = True
+                                    break
+                            if consumed:
+                                continue
+                        mi += 1
+                        continue
+                    merge_pos.append(mtok)
+                    mi += 1
+            if rem_res.returncode != 0:
+                return ("R", ({
+                    "decision": "deny",
+                    "reason": "Unable to verify git remotes on main/master (git remote failed or timed out).",
+                }), None)
+            if not (ff_only and remotes):
+                if remotes:
+                    return ("R", ({
+                        "decision": "deny",
+                        "reason": "Direct git merge into main/master is blocked when a remote is configured. Pull requests are required.",
+                    }), None)
+                target_branch = merge_pos[0] if merge_pos else ""
+                if target_branch:
+                    mb_res = _run_git(seg_ws, ["merge-base", "HEAD", target_branch])
+                    merge_base = mb_res.stdout.strip() if mb_res.returncode == 0 else "HEAD"
+                    diff_res = _run_git(seg_ws, ["diff", "--name-only", "--diff-filter=ACMR", f"{merge_base}..{target_branch}"])
+                    all_res = _run_git(seg_ws, ["diff", "--name-only", f"{merge_base}..{target_branch}"])
+                    if diff_res.returncode != 0 or all_res.returncode != 0:
+                        return ("R", ({
+                            "decision": "deny",
+                            "reason": "Merge blocked: unable to inspect branch diff (git diff failed or timed out).",
+                        }), None)
+                    diff_files = [l for l in diff_res.stdout.splitlines() if l.strip()]
+                    all_merge_diff = [l for l in all_res.stdout.splitlines() if l.strip()]
+
+                    wt_for_branch: Optional[Path] = None
+                    for wt_info in list_linked_worktrees(seg_ws):
+                        if wt_info.get("branch") == target_branch:
+                            wt_for_branch = Path(wt_info["path"])
+                            break
+
+                    target_slug = slugify_branch(target_branch)
+                    wt_state_dir = wt_for_branch / ".harness" / "state" / target_slug if wt_for_branch is not None else None
+                    seg_state_dir = seg_ws / ".harness" / "state" / target_slug
+
+                    track_state_dir = (
+                        wt_state_dir
+                        if (wt_state_dir is not None and (wt_state_dir / "track.json").is_file())
+                        else seg_state_dir
+                    )
+                    branch_track = get_branch_track(seg_ws, state_dir=track_state_dir, target_ref=target_branch)
+
+                    if branch_track != "quick_fix":
+                        walkthrough_found = False
+                        has_any_wt = False
+                        wt_err = ""
+                        for f in diff_files:
+                            if f.startswith("docs/walkthroughs/") and f.endswith(".md"):
+                                has_any_wt = True
+                                show_res = _run_git(seg_ws, ["show", f"{target_branch}:{f}"])
+                                wt_content = show_res.stdout if show_res.returncode == 0 else ""
+                                ok, err = validate_walkthrough(wt_content, all_merge_diff)
+                                if ok:
+                                    walkthrough_found = True
+                                    break
+                                wt_err = err
+                        if not walkthrough_found:
+                            check_ws = wt_for_branch or seg_ws
+                            search_roots = (
+                                [wt_for_branch, seg_ws]
+                                if (wt_for_branch is not None and wt_for_branch != seg_ws)
+                                else [seg_ws]
+                            )
+                            local_ok, local_has_any, local_err = _find_valid_gitignored_walkthrough(
+                                check_ws, search_roots, all_merge_diff
+                            )
+                            if local_ok:
+                                walkthrough_found = True
+                            elif local_has_any:
+                                has_any_wt = True
+                                if local_err:
+                                    wt_err = local_err
+
+                        if not walkthrough_found:
+                            if not has_any_wt:
+                                return ("R", ({
+                                    "decision": "deny",
+                                    "reason": "Local merge into main requires a walkthrough in docs/walkthroughs/*.md covering every changed file.",
+                                }), None)
+                            return ("R", ({"decision": "deny", "reason": f"Local merge into main blocked: {wt_err}"}), None)
+
+                    for f in diff_files:
+                        if f in ("docs/canon/glossary.md", "docs/parking-lot.md"):
+                            continue
+                        if f == "README.md" or (f.startswith("docs/") and f.endswith(".md")):
+                            show_doc = _run_git(seg_ws, ["show", f"{target_branch}:{f}"])
+                            doc_content = show_doc.stdout if show_doc.returncode == 0 else ""
+                            if not has_glossary_section(doc_content):
+                                return ("R", ({
+                                    "decision": "deny",
+                                    "reason": f"Local merge documentation file '{f}' is missing a valid Technical Glossary section",
+                                }), None)
+
+                    if branch_track != "quick_fix":
+                        target_tree_sha = compute_code_tree_sha(seg_ws, target_branch)
+                        if target_tree_sha == "UNBORN":
+                            return ("R", ({
+                                "decision": "deny",
+                                "reason": f"Local merge stamps cannot verify UNBORN tree SHA for '{target_branch}'.",
+                            }), None)
+
+                        pr_review_path = (
+                            wt_state_dir / "pr-review-pass.json"
+                            if (wt_state_dir is not None and (wt_state_dir / "pr-review-pass.json").is_file())
+                            else seg_state_dir / "pr-review-pass.json"
+                        )
+                        pr_ok, pr_err, pr_data = _validate_pr_review_stamp_data(
+                            pr_review_path,
+                            target_tree_sha,
+                            f"Local merge into main blocked (state .harness/state/{target_slug})",
+                        )
+                        if not pr_ok:
+                            return ("R", ({"decision": "deny", "reason": pr_err}), None)
+
+                        scope_err = _check_allowed_files_scope(
+                            all_merge_diff,
+                            pr_data,
+                            "Local merge blocked",
+                        )
+                        if scope_err is not None:
+                            return ("R", (scope_err), None)
+
+                        need_ui, seg_ui_info, _ = requires_ui_stamp(wt_for_branch or seg_ws, diff_files=diff_files)
+                        ui_path = (
+                            wt_state_dir / "ui-pass.json"
+                            if (wt_state_dir is not None and (wt_state_dir / "ui-pass.json").is_file())
+                            else seg_state_dir / "ui-pass.json"
+                        )
+                        if need_ui or ui_path.is_file():
+                            if wt_for_branch is not None:
+                                req_web = [f for f in seg_ui_info["webFiles"] if (wt_for_branch / f).is_file()]
+                            else:
+                                req_web = [
+                                    f
+                                    for f in seg_ui_info["webFiles"]
+                                    if _run_git(seg_ws, ["cat-file", "-e", f"{target_branch}:{f}"]).returncode == 0
+                                ]
+                            ui_ok, ui_err = _validate_ui_stamp_data(
+                                ui_path,
+                                target_tree_sha,
+                                req_web,
+                                f"Local merge blocked (state .harness/state/{target_slug})",
+                            )
+                            if not ui_ok:
+                                return ("R", ({"decision": "deny", "reason": ui_err}), None)
+
+                        mut_path = (
+                            wt_state_dir / "mutation.json"
+                            if (wt_state_dir is not None and (wt_state_dir / "mutation.json").is_file())
+                            else seg_state_dir / "mutation.json"
+                        )
+                        mut_ok, mut_err = _validate_mutation_stamp_data(
+                            mut_path,
+                            target_tree_sha,
+                            f"Local merge blocked (state .harness/state/{target_slug})",
+                        )
+                        if not mut_ok:
+                            return ("R", ({"decision": "deny", "reason": mut_err}), None)
+    return (None, None, {})
+
+
+def _evaluate_pre_command_step3(base_common_dir, get_ws_ctx, seg, seg_cwd, workspace, ws_resolve_memo):
+    # Gate 3: Package install verification
+    pkgs = extract_install_packages(seg)
+    if pkgs:
+        pkg_target_dir = _extract_pkg_target_dir(seg, seg_cwd)
+        seg_ws = _resolve_segment_workspace(workspace, base_common_dir, pkg_target_dir, ws_resolve_memo)
+        ctx = get_ws_ctx(seg_ws)
+        if not ctx["ignored"]:
+            verified_data = read_json_file(ctx["stateDir"] / "context7-verified.json") or {}
+            verified_pkgs = verified_data.get("packages") if isinstance(verified_data.get("packages"), dict) else {}
+            unverified: list[str] = []
+            for pkg in pkgs:
+                if verified_pkgs.get(pkg) is not None:
+                    continue
+                if _check_pkg_in_specs_with_index(seg_ws, pkg, spec_index=ctx["specIndex"]):
+                    continue
+                unverified.append(pkg)
+            if unverified:
+                return ("R", ({
+                    "decision": "deny",
+                    "reason": (
+                        f"Package install blocked: unverified package(s): {' '.join(unverified)}. "
+                        "Verify versions using dependency-versions / context7 before installing. "
+                        "Run: stamp-gate.sh context7 --package <pkg> --version <ver> --source <locked|greenfield-latest>"
+                    ),
+                }), None)
+    return (None, None, {})

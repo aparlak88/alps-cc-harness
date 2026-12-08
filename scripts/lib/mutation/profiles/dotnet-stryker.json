@@ -1,0 +1,1 @@
+{"id":"dotnet-stryker","detect":["*.sln","*.csproj"],"extensions":[".cs"],"check":"dotnet stryker --version","run":"dotnet stryker {repeat:--mutate} --reporter json --output StrykerOutput","report":"StrykerOutput/**/mutation-report.json","parser":"stryker","cleanupPaths":["StrykerOutput"]}

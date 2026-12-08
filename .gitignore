@@ -1,1 +1,9 @@
 docs/
+# Alps CC Harness
+.harness/
+.worktrees/
+.superpowers/
+*.tmp
+.DS_Store
+__pycache__/
+*.pyc

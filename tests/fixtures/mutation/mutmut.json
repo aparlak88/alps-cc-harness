@@ -1,0 +1,6 @@
+{"mutants":[
+{"id":1,"file":"src/calc.py","line":4,"mutator":"NumberReplacer","status":"killed"},
+{"id":2,"file":"src/calc.py","line":7,"mutator":"ComparisonOperator","status":"killed"},
+{"id":3,"file":"src/calc.py","line":12,"mutator":"BooleanLiteral","status":"survived"},
+{"id":4,"file":"src/calc.py","line":15,"mutator":"LoopControl","status":"timeout"},
+{"id":5,"file":"src/calc.py","line":18,"mutator":"Skip","status":"skipped"}]}
