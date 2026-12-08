@@ -1840,6 +1840,14 @@ test_harness_outputs_never_staged() {
     "git add -u:::deny" \
     "git commit . -m wip:::deny" \
     "git add src/a.ts:::allow"
+
+  # 5. Whole-tree flags from a subdirectory still see the tracked-modified output
+  mkdir -p "$repo/src"
+  _check_staging "$repo/src" \
+    "git commit -am wip:::deny" \
+    "git add -u:::deny" \
+    "git add -A:::deny"
+  _check_staging "$repo" "git -C src commit -am wip:::deny"
 }
 
 run_tests "$@"

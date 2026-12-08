@@ -54,7 +54,7 @@ def _git_stages_harness_output(seg: list[str], git_subcmd: str, subcmd_idx: int,
                     i += 1 if j == len(tok) - 1 else 0
                     break
     if (add_all or tracked_all) and not paths:
-        paths.append(".")
+        ancestor = True  # whole-tree flags ignore the subdirectory cwd
     try:
         root = Path(os.path.realpath(str(seg_ws)))
         base = os.path.realpath(str(git_target_dir))
