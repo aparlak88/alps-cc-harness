@@ -107,6 +107,11 @@ with h.harness_project_scope(h.harness_project_root(Path(sys.argv[2]))):
   assert_eq "False" "$(_ignored_from "$repo" "$repo/nested")" "nested repo under the project must be enforced"
   assert_eq "False" "$(_ignored_from "$repo" "$wt_parent/wt2")" "linked worktree of the project must be enforced"
   assert_eq "False" "$(_bash_ignored "$repo")" "bash gate must enable the project"
+  # settings.local.json false overrides settings.json true (Claude Code precedence)
+  printf '{"enabledPlugins":{"alps-cc-harness@alps-cc-harness":false}}\n' > "$repo/.claude/settings.local.json"
+  assert_eq "True" "$(_ignored_from "$repo" "$repo")" "settings.local.json false must win over settings.json true"
+  assert_eq "True" "$(_bash_ignored "$repo")" "bash gate: settings.local.json false must win over settings.json true"
+  rm -f "$repo/.claude/settings.local.json"
   rm -f "$repo/.claude/settings.json"
   mkdir -p "$wt_parent/wt2/.claude"
   printf '%s\n' "$enabled" > "$wt_parent/wt2/.claude/settings.local.json"

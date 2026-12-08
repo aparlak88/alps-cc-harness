@@ -16,13 +16,16 @@ atomic_write_json() {
   mv -f "$tmp_file" "$state_dir/$filename"
 }
 
-# Return 0 if the plugin is enabled in $1/.claude/settings.json or settings.local.json, 1 otherwise.
+# Return 0 if the plugin is enabled for project $1: an explicit settings.local.json value wins over settings.json.
 _harness_plugin_enabled_in() {
-  local settings
-  for settings in "$1/.claude/settings.json" "$1/.claude/settings.local.json"; do
-    if [ -f "$settings" ] && jq -e '.enabledPlugins["alps-cc-harness@alps-cc-harness"] == true' "$settings" >/dev/null 2>&1; then
-      return 0
-    fi
+  local settings state
+  for settings in "$1/.claude/settings.local.json" "$1/.claude/settings.json"; do
+    [ -f "$settings" ] || continue
+    state="$(jq -r '.enabledPlugins | if type == "object" and has("alps-cc-harness@alps-cc-harness") then (.["alps-cc-harness@alps-cc-harness"] == true | tostring) else "unset" end' "$settings" 2>/dev/null || true)"
+    case "$state" in
+      true) return 0 ;;
+      false) return 1 ;;
+    esac
   done
   return 1
 }

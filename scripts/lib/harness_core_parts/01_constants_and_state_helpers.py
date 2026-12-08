@@ -400,10 +400,26 @@ def _claude_settings_files(workspace: Path) -> list[Path]:
     ]
 
 
+def _plugin_setting_in(path: Path) -> Optional[bool]:
+    """Return the explicit ``enabledPlugins`` value for the harness plugin in ``path``, or None when unset."""
+    enabled = (read_json_file(path) or {}).get("enabledPlugins")
+    if not isinstance(enabled, dict) or HARNESS_PLUGIN_KEY not in enabled:
+        return None
+    return enabled.get(HARNESS_PLUGIN_KEY) is True
+
+
 def _plugin_enabled_in(path: Path) -> bool:
     """Return True when ``path`` enables the harness plugin via ``enabledPlugins``."""
-    enabled = (read_json_file(path) or {}).get("enabledPlugins")
-    return isinstance(enabled, dict) and enabled.get(HARNESS_PLUGIN_KEY) is True
+    return _plugin_setting_in(path) is True
+
+
+def _project_plugin_enabled(project_root: Path) -> bool:
+    """Return the project setting: an explicit ``settings.local.json`` value wins over ``settings.json``."""
+    for path in _claude_settings_files(project_root)[:2]:
+        setting = _plugin_setting_in(path)
+        if setting is not None:
+            return setting
+    return False
 
 
 _HARNESS_PROJECT_SCOPE = threading.local()
@@ -452,7 +468,7 @@ def _is_covered_by_project(workspace: Path, project_root: Path) -> bool:
 def harness_scope_state(workspace: Path) -> str:
     """Return ``project``, ``user_only`` or ``none`` for where the harness plugin is enabled for ``workspace``."""
     root = harness_project_root(workspace)
-    if any(_plugin_enabled_in(p) for p in _claude_settings_files(root)[:2]) and _is_covered_by_project(workspace, root):
+    if _project_plugin_enabled(root) and _is_covered_by_project(workspace, root):
         return "project"
     if _plugin_enabled_in(_claude_settings_files(workspace)[2]):
         return "user_only"
