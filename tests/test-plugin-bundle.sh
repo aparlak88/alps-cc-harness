@@ -377,7 +377,7 @@ EOF
   # ---------------------------------------------------------------------------
   # Step 5: Subagent Dispatch & Overwrite (pre-subagent-guard)
   # ---------------------------------------------------------------------------
-  "$STAMP_GATE" dispatch --workspace "$repo" --role "Billing Subagent" --type "self" --tier "bounded_execution"
+  "$STAMP_GATE" dispatch --workspace "$repo" --role "Billing Subagent" --type "general-purpose" --tier "bounded_execution"
 
   local p_subagent
   p_subagent=$(jq -nc --arg ws "$repo" '{
@@ -387,7 +387,7 @@ EOF
     tool_name: "Agent",
     tool_input: {
       description: "Billing Subagent",
-      subagent_type: "self",
+      subagent_type: "general-purpose",
       model: "inherit",
       prompt: "Implement billing unit tests."
     }

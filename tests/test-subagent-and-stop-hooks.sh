@@ -75,79 +75,67 @@ test_security_and_pr_auditor_auto_updated_input_to_opus() {
   assert_json_field "$repo/.harness/state/main/subagent-dispatch.json" '.entries["Critical PR #99 Auditor"].consumed' "true" "pr-auditor dispatch entry marked consumed"
 }
 
-test_browser_and_image_generator_routing_and_unenabled_project() {
+test_builtin_plan_gated_and_unenabled_project() {
   [ -x "$PRE_SUBAGENT_GUARD" ] || { echo "pre-subagent-guard.sh missing or not executable: $PRE_SUBAGENT_GUARD" >&2; return 1; }
   [ -x "$STOP_GATE" ] || { echo "stop-gate.sh missing or not executable: $STOP_GATE" >&2; return 1; }
 
   local repo
   repo=$(make_temp_repo)
 
-  # 1. browser with omitted model -> updatedInput model sonnet without touching prompt
-  local out_browser_empty
-  out_browser_empty=$(agent_payload "$repo" "browser" "UI Smoke Tester" "Open localhost:3000 and verify header." | "$PRE_SUBAGENT_GUARD")
-  assert_eq "allow" "$(hook_decision "$out_browser_empty")" "browser should be allowed"
-  assert_json_field "$out_browser_empty" ".hookSpecificOutput.updatedInput.model" "sonnet" "browser without model should route to sonnet"
-  assert_json_field "$out_browser_empty" ".hookSpecificOutput.updatedInput.prompt" "Open localhost:3000 and verify header." "browser updatedInput must NOT touch prompt"
+  # 1. Claude Code built-in Plan agent needs a dispatch registration like any other dynamic type
+  local out_plan
+  out_plan=$(agent_payload "$repo" "Plan" "Design Planner" "Plan the change." | "$PRE_SUBAGENT_GUARD")
+  assert_eq "deny" "$(hook_decision "$out_plan")" "Unregistered Plan call must be denied"
 
-  # 2. browser with explicit model -> plain allow without updatedInput
-  local out_browser_explicit
-  out_browser_explicit=$(agent_payload "$repo" "browser" "Complex UI Inspector" "Debug complex canvas state." "opus" | "$PRE_SUBAGENT_GUARD" | jq -c .)
-  assert_eq "{}" "$out_browser_explicit" "browser with explicit model must be a plain allow"
-
-  # 3. image-generator -> direct allow
-  local out_img
-  out_img=$(agent_payload "$repo" "image-generator" "Hero Banner Designer" "Generate minimalist hero icon." | "$PRE_SUBAGENT_GUARD" | jq -c .)
-  assert_eq "{}" "$out_img" "image-generator must be a plain allow"
-
-  # 4. Plugin not enabled for the project bypasses both pre-subagent-guard.sh and stop-gate.sh
+  # 2. Plugin not enabled for the project bypasses both pre-subagent-guard.sh and stop-gate.sh
   rm -rf "$repo/.claude"
   mkdir -p "$repo/.harness/state/main"
   printf '{"prUrl":"https://github.com/org/repo/pull/1","stopRetries":0}\n' > "$repo/.harness/state/main/pr-audit-pending.json"
 
   local out_ignored_self
-  out_ignored_self=$(agent_payload "$repo" "self" "Ignored Worker" "Work freely." | "$PRE_SUBAGENT_GUARD" | jq -c .)
-  assert_eq "{}" "$out_ignored_self" "Unenabled project must allow unregistered self without updatedInput"
+  out_ignored_self=$(agent_payload "$repo" "general-purpose" "Ignored Worker" "Work freely." | "$PRE_SUBAGENT_GUARD" | jq -c .)
+  assert_eq "{}" "$out_ignored_self" "Unenabled project must allow unregistered general-purpose without updatedInput"
 
   local out_ignored_stop
   out_ignored_stop=$(jq -nc --arg ws "$repo" '{cwd: $ws, hook_event_name: "Stop", stop_hook_active: false}' | "$STOP_GATE" | jq -c .)
   assert_eq "{}" "$out_ignored_stop" "Unenabled project must return {} on Stop"
 }
 
-test_self_and_research_denied_without_jev_dispatch_and_consumed_once() {
+test_general_purpose_and_explore_denied_without_jev_dispatch_and_consumed_once() {
   [ -x "$PRE_SUBAGENT_GUARD" ] || { echo "pre-subagent-guard.sh missing or not executable: $PRE_SUBAGENT_GUARD" >&2; return 1; }
 
   local repo
   repo=$(make_temp_repo)
 
-  # 1. Unregistered self -> deny with actionable message
+  # 1. Unregistered general-purpose -> deny with actionable message
   local p_self
-  p_self=$(agent_payload "$repo" "self" "Task 1 Implementer" "Implement Task 1." "opus")
+  p_self=$(agent_payload "$repo" "general-purpose" "Task 1 Implementer" "Implement Task 1." "opus")
   local out_deny1
   out_deny1=$(printf '%s\n' "$p_self" | "$PRE_SUBAGENT_GUARD")
-  assert_eq "deny" "$(hook_decision "$out_deny1")" "Unregistered self call must be denied"
+  assert_eq "deny" "$(hook_decision "$out_deny1")" "Unregistered general-purpose call must be denied"
   local deny_reason1
   deny_reason1=$(printf '%s\n' "$out_deny1" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   assert_contains "$deny_reason1" "jev_classify" "Deny reason should mention jev_classify"
   assert_contains "$deny_reason1" "stamp-gate.sh dispatch" "Deny reason should mention stamp-gate.sh dispatch"
 
-  # 2. Unregistered research -> deny
+  # 2. Unregistered Explore -> deny
   local out_res_unreg
-  out_res_unreg=$(agent_payload "$repo" "research" "Codebase Finder" "Find config files." | "$PRE_SUBAGENT_GUARD")
-  assert_eq "deny" "$(hook_decision "$out_res_unreg")" "Unregistered research call must be denied"
+  out_res_unreg=$(agent_payload "$repo" "Explore" "Codebase Finder" "Find config files." | "$PRE_SUBAGENT_GUARD")
+  assert_eq "deny" "$(hook_decision "$out_res_unreg")" "Unregistered Explore call must be denied"
 
-  # 3. Dispatch Task 1 Implementer (self, bounded_execution -> sonnet + MEDIUM on an unset parent)
-  "$STAMP_GATE" dispatch --role "Task 1 Implementer" --type "self" --tier "bounded_execution" --workspace "$repo"
+  # 3. Dispatch Task 1 Implementer (general-purpose, bounded_execution -> sonnet + MEDIUM on an unset parent)
+  "$STAMP_GATE" dispatch --role "Task 1 Implementer" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
 
-  # Calling with wrong subagent_type ("research") for that description must deny without consuming
+  # Calling with wrong subagent_type ("Explore") for that description must deny without consuming
   local out_wrong_type
-  out_wrong_type=$(agent_payload "$repo" "research" "Task 1 Implementer" "Wrong type test." | "$PRE_SUBAGENT_GUARD")
+  out_wrong_type=$(agent_payload "$repo" "Explore" "Task 1 Implementer" "Wrong type test." | "$PRE_SUBAGENT_GUARD")
   assert_eq "deny" "$(hook_decision "$out_wrong_type")" "Mismatched subagent_type must be denied"
   assert_json_field "$repo/.harness/state/main/subagent-dispatch.json" '.entries["Task 1 Implementer"].consumed' "false" "Mismatched subagent_type must not consume entry"
 
   # 4. First valid call succeeds with sonnet + MEDIUM and marks consumed = true
   local out_allow1
   out_allow1=$(printf '%s\n' "$p_self" | "$PRE_SUBAGENT_GUARD")
-  assert_eq "allow" "$(hook_decision "$out_allow1")" "Dispatched self call should be allowed"
+  assert_eq "allow" "$(hook_decision "$out_allow1")" "Dispatched general-purpose call should be allowed"
   assert_json_field "$out_allow1" ".hookSpecificOutput.updatedInput.model" "sonnet" "bounded_execution must route model to sonnet"
   assert_json_field "$out_allow1" ".hookSpecificOutput.updatedInput.effort" "medium" "bounded_execution must lock effort to medium"
   assert_json_field "$out_allow1" ".hookSpecificOutput.updatedInput.prompt" "${EXPECTED_MEDIUM}"$'\n\n'"Implement Task 1." "bounded_execution must inject MEDIUM header"
@@ -158,10 +146,10 @@ test_self_and_research_denied_without_jev_dispatch_and_consumed_once() {
   out_deny2=$(printf '%s\n' "$p_self" | "$PRE_SUBAGENT_GUARD")
   assert_eq "deny" "$(hook_decision "$out_deny2")" "Second call on consumed Role must be denied"
 
-  # 6. research with trivial_lookup -> haiku + LOW, custom subagent with multi_module_integration -> opus + HIGH
-  "$STAMP_GATE" dispatch --role "Quick Symbol Lookup" --type "research" --tier "trivial_lookup" --workspace "$repo"
+  # 6. Explore with trivial_lookup -> haiku + LOW, custom subagent with multi_module_integration -> opus + HIGH
+  "$STAMP_GATE" dispatch --role "Quick Symbol Lookup" --type "Explore" --tier "trivial_lookup" --workspace "$repo"
   local out_res_ok
-  out_res_ok=$(agent_payload "$repo" "research" "Quick Symbol Lookup" "Locate AuthController." | "$PRE_SUBAGENT_GUARD")
+  out_res_ok=$(agent_payload "$repo" "Explore" "Quick Symbol Lookup" "Locate AuthController." | "$PRE_SUBAGENT_GUARD")
   assert_json_field "$out_res_ok" ".hookSpecificOutput.updatedInput.model" "haiku" "trivial_lookup must route model to haiku"
   assert_json_field "$out_res_ok" ".hookSpecificOutput.updatedInput.prompt" "${EXPECTED_LOW}"$'\n\n'"Locate AuthController." "trivial_lookup must inject LOW header"
 
@@ -234,8 +222,8 @@ test_parent_model_routing_table() {
     for idx in 0 1 2 3; do
       expected="${cols[$((idx + 2))]}"
       role="Route $n ${tiers[$idx]}"
-      "$STAMP_GATE" dispatch --role "$role" --type "self" --tier "${tiers[$idx]}" --workspace "$repo"
-      out=$(agent_payload "$repo" "self" "$role" "Do work." "sonnet" "sess-$n" "$effort" | "$PRE_SUBAGENT_GUARD")
+      "$STAMP_GATE" dispatch --role "$role" --type "general-purpose" --tier "${tiers[$idx]}" --workspace "$repo"
+      out=$(agent_payload "$repo" "general-purpose" "$role" "Do work." "sonnet" "sess-$n" "$effort" | "$PRE_SUBAGENT_GUARD")
       assert_eq "allow" "$(hook_decision "$out")" "parent '$parent' effort '$effort' tier ${tiers[$idx]} allowed"
       if [ "$expected" = "inherit" ]; then
         assert_json_field "$out" ".hookSpecificOutput.updatedInput | has(\"model\")" "false" "parent '$parent' effort '$effort' tier ${tiers[$idx]} -> inherit (model key removed)"
@@ -247,8 +235,8 @@ test_parent_model_routing_table() {
 
   # Session id mismatch -> unset parent -> haiku/unset column
   seed_parent_session "$repo" "sess-other" "claude-opus-5-5"
-  "$STAMP_GATE" dispatch --role "Unset Bounded" --type "self" --tier "bounded_execution" --workspace "$repo"
-  out=$(agent_payload "$repo" "self" "Unset Bounded" "Do work." "" "sess-mine" | "$PRE_SUBAGENT_GUARD")
+  "$STAMP_GATE" dispatch --role "Unset Bounded" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
+  out=$(agent_payload "$repo" "general-purpose" "Unset Bounded" "Do work." "" "sess-mine" | "$PRE_SUBAGENT_GUARD")
   assert_json_field "$out" ".hookSpecificOutput.updatedInput.model" "sonnet" "Mismatched session id falls back to the unset column"
 
   # Auditors: opus parent keeps inherit, sonnet/opusplan parents escalate to opus; parent xhigh lifts pr-auditor to XHIGH
@@ -282,16 +270,16 @@ test_parent_model_survives_branch_and_worktree_switch() {
   [ -f "$repo/.harness/state/parent-session.json" ] || { echo "parent-session.json must live at the project root state dir" >&2; return 1; }
 
   git -C "$repo" checkout -b "feat/x" --quiet
-  "$STAMP_GATE" dispatch --role "Branch Worker" --type "self" --tier "bounded_execution" --workspace "$repo"
-  out=$(agent_payload "$repo" "self" "Branch Worker" "Do work." "" "sess-switch" | "$PRE_SUBAGENT_GUARD")
+  "$STAMP_GATE" dispatch --role "Branch Worker" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
+  out=$(agent_payload "$repo" "general-purpose" "Branch Worker" "Do work." "" "sess-switch" | "$PRE_SUBAGENT_GUARD")
   assert_json_field "$out" ".hookSpecificOutput.updatedInput.model" "opus" "Opus parent survives a branch switch (bounded -> opus)"
 
   wt_parent=$(mktemp -d "${TMPDIR:-/tmp}/harness-wt-parent.XXXXXX")
   echo "$wt_parent" >> "$_HARNESS_TEMP_TRACKER"
   wt="$wt_parent/wt-y"
   git -C "$repo" worktree add "$wt" -b "feat/y" --quiet
-  "$STAMP_GATE" dispatch --role "Worktree Worker" --type "self" --tier "bounded_execution" --workspace "$wt"
-  out=$(agent_payload "$wt" "self" "Worktree Worker" "Do work." "" "sess-switch" | "$PRE_SUBAGENT_GUARD")
+  "$STAMP_GATE" dispatch --role "Worktree Worker" --type "general-purpose" --tier "bounded_execution" --workspace "$wt"
+  out=$(agent_payload "$wt" "general-purpose" "Worktree Worker" "Do work." "" "sess-switch" | "$PRE_SUBAGENT_GUARD")
   assert_json_field "$out" ".hookSpecificOutput.updatedInput.model" "opus" "Opus parent is found from a linked worktree (bounded -> opus)"
 }
 
@@ -307,8 +295,8 @@ test_fable_parent_never_routes_fable() {
   for pair in "trivial_lookup|haiku" "bounded_execution|opus" "multi_module_integration|opus" "critical_architecture_or_audit|opus"; do
     tier="${pair%%|*}"
     expected="${pair##*|}"
-    "$STAMP_GATE" dispatch --role "Fable $tier" --type "self" --tier "$tier" --workspace "$repo"
-    out=$(agent_payload "$repo" "self" "Fable $tier" "Do work." "" "sess-fable" | "$PRE_SUBAGENT_GUARD")
+    "$STAMP_GATE" dispatch --role "Fable $tier" --type "general-purpose" --tier "$tier" --workspace "$repo"
+    out=$(agent_payload "$repo" "general-purpose" "Fable $tier" "Do work." "" "sess-fable" | "$PRE_SUBAGENT_GUARD")
     assert_json_field "$out" ".hookSpecificOutput.updatedInput.model" "$expected" "Fable parent $tier -> $expected"
     assert_not_contains "$out" "fable" "Fable parent output must never name fable ($tier)"
   done
@@ -322,8 +310,8 @@ test_agent_explicit_fable_denied() {
 
   local repo out
   repo=$(make_temp_repo)
-  "$STAMP_GATE" dispatch --role "Fable Caller" --type "self" --tier "bounded_execution" --workspace "$repo"
-  out=$(agent_payload "$repo" "self" "Fable Caller" "Do work." "fable" | "$PRE_SUBAGENT_GUARD")
+  "$STAMP_GATE" dispatch --role "Fable Caller" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
+  out=$(agent_payload "$repo" "general-purpose" "Fable Caller" "Do work." "fable" | "$PRE_SUBAGENT_GUARD")
   assert_eq "deny" "$(hook_decision "$out")" "Agent call with model fable must be denied"
   assert_json_field "$out" ".hookSpecificOutput.permissionDecisionReason" "Fable modeli bu harness'ta kullanılmaz." "Fable deny reason"
   assert_json_field "$repo/.harness/state/main/subagent-dispatch.json" '.entries["Fable Caller"].consumed' "false" "Fable deny must not consume the dispatch entry"
@@ -331,9 +319,9 @@ test_agent_explicit_fable_denied() {
   # Registered entries whose model is outside inherit|haiku|sonnet|opus are invalid and never routed
   local dispatch_file="$repo/.harness/state/main/subagent-dispatch.json" bad_model bad_json
   for bad_model in fable flash; do
-    bad_json=$(jq --arg m "$bad_model" '.entries["Bad Model"] = {typeName: "self", tier: "bounded_execution", model: $m, effortProfile: "MEDIUM", consumed: false} | del(.pendingQueues["Bad Model"])' "$dispatch_file")
+    bad_json=$(jq --arg m "$bad_model" '.entries["Bad Model"] = {typeName: "general-purpose", tier: "bounded_execution", model: $m, effortProfile: "MEDIUM", consumed: false} | del(.pendingQueues["Bad Model"])' "$dispatch_file")
     printf '%s\n' "$bad_json" > "$dispatch_file"
-    out=$(agent_payload "$repo" "self" "Bad Model" "Do work." | "$PRE_SUBAGENT_GUARD")
+    out=$(agent_payload "$repo" "general-purpose" "Bad Model" "Do work." | "$PRE_SUBAGENT_GUARD")
     assert_eq "deny" "$(hook_decision "$out")" "Dispatch entry with model '$bad_model' must be denied"
     assert_contains "$(printf '%s\n' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "geçersiz model veya effortProfile" "Model '$bad_model' entry reported as invalid"
   done
@@ -400,23 +388,23 @@ test_pr_auditor_dispatch_marks_pending_audit_by_session() {
   assert_json_field "$out" ".hookSpecificOutput.updatedInput.effort" "max" "Namespaced pr-auditor must take the MAX dispatch effort"
   assert_json_field "$out" ".hookSpecificOutput.updatedInput.subagent_type" "alps-cc-harness:pr-auditor" "Namespaced subagent_type must be preserved"
 
-  # 2. Unrelated dispatched self worker (prompt mentions pr-audit-pending) must not flip the flag
+  # 2. Unrelated dispatched general-purpose worker (prompt mentions pr-audit-pending) must not flip the flag
   seed_pending "$pending_file" "sess-pr"
-  "$STAMP_GATE" dispatch --role "Formatter Worker" --type "self" --tier "bounded_execution" --workspace "$repo"
-  out=$(agent_payload "$repo" "self" "Formatter Worker" "Format files and check pr-audit-pending / clear-pr-audit docs." "" "sess-pr" | "$PRE_SUBAGENT_GUARD")
-  assert_eq "allow" "$(hook_decision "$out")" "Dispatched unrelated self worker must be allowed"
-  assert_json_field "$pending_file" ".auditDispatched" "false" "Unrelated self worker must leave auditDispatched=false"
+  "$STAMP_GATE" dispatch --role "Formatter Worker" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
+  out=$(agent_payload "$repo" "general-purpose" "Formatter Worker" "Format files and check pr-audit-pending / clear-pr-audit docs." "" "sess-pr" | "$PRE_SUBAGENT_GUARD")
+  assert_eq "allow" "$(hook_decision "$out")" "Dispatched unrelated general-purpose worker must be allowed"
+  assert_json_field "$pending_file" ".auditDispatched" "false" "Unrelated general-purpose worker must leave auditDispatched=false"
 
-  # 3. Unregistered self PR audit is denied and does not flip the flag
-  out=$(agent_payload "$repo" "self" "PR Auditor" "Execute review-pr and clear-pr-audit." "" "sess-pr" | "$PRE_SUBAGENT_GUARD")
-  assert_eq "deny" "$(hook_decision "$out")" "Unregistered self PR auditor must be denied"
-  assert_json_field "$pending_file" ".auditDispatched" "false" "Denied self PR auditor must leave auditDispatched=false"
+  # 3. Unregistered general-purpose PR audit is denied and does not flip the flag
+  out=$(agent_payload "$repo" "general-purpose" "PR Auditor" "Execute review-pr and clear-pr-audit." "" "sess-pr" | "$PRE_SUBAGENT_GUARD")
+  assert_eq "deny" "$(hook_decision "$out")" "Unregistered general-purpose PR auditor must be denied"
+  assert_json_field "$pending_file" ".auditDispatched" "false" "Denied general-purpose PR auditor must leave auditDispatched=false"
 
-  # 4. Dispatched self PR auditor flips the flag
-  "$STAMP_GATE" dispatch --role "Async PR Auditor" --type "self" --tier "critical_architecture_or_audit" --workspace "$repo"
-  out=$(agent_payload "$repo" "self" "Async PR Auditor" "Execute review-pr and clear-pr-audit." "" "sess-pr" | "$PRE_SUBAGENT_GUARD")
-  assert_eq "allow" "$(hook_decision "$out")" "Dispatched self PR auditor must be allowed"
-  assert_json_field "$pending_file" ".auditDispatched" "true" "Dispatched self PR auditor must set auditDispatched=true"
+  # 4. Dispatched general-purpose PR auditor flips the flag
+  "$STAMP_GATE" dispatch --role "Async PR Auditor" --type "general-purpose" --tier "critical_architecture_or_audit" --workspace "$repo"
+  out=$(agent_payload "$repo" "general-purpose" "Async PR Auditor" "Execute review-pr and clear-pr-audit." "" "sess-pr" | "$PRE_SUBAGENT_GUARD")
+  assert_eq "allow" "$(hook_decision "$out")" "Dispatched general-purpose PR auditor must be allowed"
+  assert_json_field "$pending_file" ".auditDispatched" "true" "Dispatched general-purpose PR auditor must set auditDispatched=true"
 
   # 5. Pending audit in a sibling worktree is flipped by the matching session only
   local wt_parent wt_backend pending_be
@@ -585,7 +573,7 @@ test_parallel_subagent_dispatch_locking_and_sibling_worktree_discovery() {
   # 1. Parallel dispatch registration under flock: 8 concurrent workers must leave all 8 entries intact
   local dpids=()
   for i in 1 2 3 4 5 6 7 8; do
-    "$STAMP_GATE" dispatch --role "Worker $i" --type "self" --tier "bounded_execution" --workspace "$main_repo" &
+    "$STAMP_GATE" dispatch --role "Worker $i" --type "general-purpose" --tier "bounded_execution" --workspace "$main_repo" &
     dpids+=("$!")
   done
   for p in "${dpids[@]}"; do
@@ -604,14 +592,14 @@ test_parallel_subagent_dispatch_locking_and_sibling_worktree_discovery() {
   local cpids=()
   for i in 1 2 3 4 5 6 7 8; do
     (
-      agent_payload "$main_repo" "self" "Worker $i" "Run task." \
+      agent_payload "$main_repo" "general-purpose" "Worker $i" "Run task." \
         | "$PRE_SUBAGENT_GUARD" > "$out_dir/w-$i.json"
     ) &
     cpids+=("$!")
   done
   for d in 1 2; do
     (
-      agent_payload "$main_repo" "self" "Worker 1" "Duplicate task." \
+      agent_payload "$main_repo" "general-purpose" "Worker 1" "Duplicate task." \
         | "$PRE_SUBAGENT_GUARD" > "$out_dir/dup-$d.json"
     ) &
     cpids+=("$!")
@@ -670,7 +658,7 @@ def gated_dispatch_read(path: Path):
 def hold_dispatch():
     global t1_tid
     t1_tid = threading.get_ident()
-    harness_core.dispatch_register(ws, "BarrierRoleA", "self", "bounded_execution", "inherit", "")
+    harness_core.dispatch_register(ws, "BarrierRoleA", "general-purpose", "bounded_execution", "inherit", "")
 
 fcntl.flock = gated_dispatch_flock
 harness_core.read_json_file = gated_dispatch_read
@@ -678,7 +666,7 @@ try:
     th1 = threading.Thread(target=hold_dispatch)
     th1.start()
     assert t1_in.wait(timeout=5), "Thread 1 did not enter dispatch flock critical section"
-    th2 = threading.Thread(target=lambda: harness_core.dispatch_register(ws, "BarrierRoleB", "self", "bounded_execution", "inherit", ""))
+    th2 = threading.Thread(target=lambda: harness_core.dispatch_register(ws, "BarrierRoleB", "general-purpose", "bounded_execution", "inherit", ""))
     th2.start()
     assert t2_trying.wait(timeout=5), "Thread 2 never reached fcntl.flock acquisition"
     assert not t2_in.wait(timeout=0.1), "Thread 2 entered subagent-dispatch read while Thread 1 held flock!"
@@ -704,11 +692,11 @@ PYEOF
   git -C "$main_repo" worktree add "$wt_backend" -b "feat/backend" --quiet
   git -C "$main_repo" worktree add "$wt_ios" -b "feat/ios" --quiet
 
-  "$STAMP_GATE" dispatch --role "Shared Implementer" --type "self" --tier "multi_module_integration" --workspace "$wt_backend"
-  "$STAMP_GATE" dispatch --role "Shared Implementer" --type "self" --tier "trivial_lookup" --workspace "$wt_ios"
+  "$STAMP_GATE" dispatch --role "Shared Implementer" --type "general-purpose" --tier "multi_module_integration" --workspace "$wt_backend"
+  "$STAMP_GATE" dispatch --role "Shared Implementer" --type "general-purpose" --tier "trivial_lookup" --workspace "$wt_ios"
 
   local p_wt_prompt out_wt_prompt
-  p_wt_prompt=$(agent_payload "$main_repo" "self" "Shared Implementer" "Implement controller in $wt_backend/src/Api.cs")
+  p_wt_prompt=$(agent_payload "$main_repo" "general-purpose" "Shared Implementer" "Implement controller in $wt_backend/src/Api.cs")
   out_wt_prompt=$(printf '%s\n' "$p_wt_prompt" | "$PRE_SUBAGENT_GUARD")
   assert_eq "allow" "$(hook_decision "$out_wt_prompt")"
   assert_json_field "$out_wt_prompt" ".hookSpecificOutput.updatedInput.model" "opus" "Prompt mentioning wt_backend must consume wt_backend entry first"
@@ -716,7 +704,7 @@ PYEOF
   assert_json_field "$wt_ios/.harness/state/feat-ios/subagent-dispatch.json" '.entries["Shared Implementer"].consumed' "false"
 
   local p_wt_fallback out_wt_fallback
-  p_wt_fallback=$(agent_payload "$main_repo" "self" "Shared Implementer" "Lookup iOS target.")
+  p_wt_fallback=$(agent_payload "$main_repo" "general-purpose" "Shared Implementer" "Lookup iOS target.")
   out_wt_fallback=$(printf '%s\n' "$p_wt_fallback" | "$PRE_SUBAGENT_GUARD")
   assert_eq "allow" "$(hook_decision "$out_wt_fallback")"
   assert_json_field "$out_wt_fallback" ".hookSpecificOutput.updatedInput.model" "haiku" "Without prompt path, worktree list discovery must consume wt_ios entry"
@@ -778,14 +766,14 @@ test_parallel_same_role_dispatch_queue_and_conversation_affinity() {
   dispatch_file="$repo/.harness/state/main/subagent-dispatch.json"
 
   # 1. Two dispatches for the SAME Role -> FIFO consumption + 3rd deny + .entries[role] sync
-  "$STAMP_GATE" dispatch --role "Parallel Worker" --type "self" --tier "bounded_execution" --workspace "$repo"
-  "$STAMP_GATE" dispatch --role "Parallel Worker" --type "self" --tier "multi_module_integration" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Parallel Worker" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Parallel Worker" --type "general-purpose" --tier "multi_module_integration" --workspace "$repo"
 
   assert_json_field "$dispatch_file" '.pendingQueues["Parallel Worker"] | length' "2" "Two dispatches for same role must queue 2 items"
   assert_json_field "$dispatch_file" '.entries["Parallel Worker"].consumed' "false" "entries[role] must remain unconsumed"
 
   local p_pw out_pw1 out_pw2 out_pw3
-  p_pw=$(agent_payload "$repo" "self" "Parallel Worker" "Execute parallel task.")
+  p_pw=$(agent_payload "$repo" "general-purpose" "Parallel Worker" "Execute parallel task.")
   out_pw1=$(printf '%s\n' "$p_pw" | "$PRE_SUBAGENT_GUARD")
   assert_eq "allow" "$(hook_decision "$out_pw1")" "1st parallel same-role invocation must be allowed"
   assert_json_field "$out_pw1" ".hookSpecificOutput.updatedInput.model" "sonnet" "1st FIFO entry (bounded_execution) must use sonnet"
@@ -805,13 +793,13 @@ test_parallel_same_role_dispatch_queue_and_conversation_affinity() {
 
   # 2. Legacy entries[role] seeding when pendingQueues[role] is absent
   local legacy_json
-  legacy_json=$(jq 'del(.pendingQueues) | .entries["Legacy Role"] = {typeName: "self", tier: "trivial_lookup", model: "haiku", effortProfile: "LOW", consumed: false, timestamp: "2026-11-26T00:00:00Z"}' "$dispatch_file")
+  legacy_json=$(jq 'del(.pendingQueues) | .entries["Legacy Role"] = {typeName: "general-purpose", tier: "trivial_lookup", model: "haiku", effortProfile: "LOW", consumed: false, timestamp: "2026-11-26T00:00:00Z"}' "$dispatch_file")
   printf '%s\n' "$legacy_json" > "$dispatch_file"
-  "$STAMP_GATE" dispatch --role "Legacy Role" --type "self" --tier "critical_architecture_or_audit" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Legacy Role" --type "general-purpose" --tier "critical_architecture_or_audit" --workspace "$repo"
   assert_json_field "$dispatch_file" '.pendingQueues["Legacy Role"] | length' "2" "Existing unconsumed legacy entry must seed pendingQueues before appending"
 
   local p_leg out_leg1 out_leg2 out_leg3
-  p_leg=$(agent_payload "$repo" "self" "Legacy Role" "Legacy task.")
+  p_leg=$(agent_payload "$repo" "general-purpose" "Legacy Role" "Legacy task.")
   out_leg1=$(printf '%s\n' "$p_leg" | "$PRE_SUBAGENT_GUARD")
   assert_json_field "$out_leg1" ".hookSpecificOutput.updatedInput.model" "haiku" "Seeded legacy entry must be consumed first (FIFO)"
   out_leg2=$(printf '%s\n' "$p_leg" | "$PRE_SUBAGENT_GUARD")
@@ -820,60 +808,60 @@ test_parallel_same_role_dispatch_queue_and_conversation_affinity() {
   assert_eq "deny" "$(hook_decision "$out_leg3")" "3rd legacy queue call must deny"
 
   # 3. session_id affinity across parallel same-role dispatches (--conversation-id, --conversation-id=, HARNESS_CONVERSATION_ID)
-  "$STAMP_GATE" dispatch --role "Conv Worker" --type "self" --tier "bounded_execution" --conversation-id "conv-1" --workspace "$repo"
-  "$STAMP_GATE" dispatch --role "Conv Worker" --type "self" --tier "critical_architecture_or_audit" --conversation-id="conv-2" --workspace "$repo"
-  HARNESS_CONVERSATION_ID="conv-3" "$STAMP_GATE" dispatch --role "Conv Worker" --type "self" --tier "trivial_lookup" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Conv Worker" --type "general-purpose" --tier "bounded_execution" --conversation-id "conv-1" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Conv Worker" --type "general-purpose" --tier "critical_architecture_or_audit" --conversation-id="conv-2" --workspace "$repo"
+  HARNESS_CONVERSATION_ID="conv-3" "$STAMP_GATE" dispatch --role "Conv Worker" --type "general-purpose" --tier "trivial_lookup" --workspace "$repo"
 
   local out_c2 out_c3 out_c1 out_c_other
-  out_c2=$(agent_payload "$repo" "self" "Conv Worker" "Run conv-2." "" "conv-2" | "$PRE_SUBAGENT_GUARD")
+  out_c2=$(agent_payload "$repo" "general-purpose" "Conv Worker" "Run conv-2." "" "conv-2" | "$PRE_SUBAGENT_GUARD")
   assert_eq "allow" "$(hook_decision "$out_c2")" "conv-2 must match its queued entry"
   assert_json_field "$out_c2" ".hookSpecificOutput.updatedInput.model" "opus" "conv-2 must receive MAX/opus entry regardless of queue position"
   assert_contains "$(printf '%s\n' "$out_c2" | jq -r '.hookSpecificOutput.updatedInput.prompt')" "[EFFORT_PROFILE: MAX"
   assert_json_field "$dispatch_file" '.entries["Conv Worker"].consumed' "false" "Remaining conv-1 and conv-3 entries must keep entries[role] unconsumed"
 
-  out_c_other=$(agent_payload "$repo" "self" "Conv Worker" "Wrong conv." "" "conv-unrelated" | "$PRE_SUBAGENT_GUARD")
+  out_c_other=$(agent_payload "$repo" "general-purpose" "Conv Worker" "Wrong conv." "" "conv-unrelated" | "$PRE_SUBAGENT_GUARD")
   assert_eq "deny" "$(hook_decision "$out_c_other")" "Unrelated session_id must not steal conv-1 or conv-3 entries"
 
-  out_c3=$(agent_payload "$repo" "self" "Conv Worker" "Run conv-3." "" "conv-3" | "$PRE_SUBAGENT_GUARD")
+  out_c3=$(agent_payload "$repo" "general-purpose" "Conv Worker" "Run conv-3." "" "conv-3" | "$PRE_SUBAGENT_GUARD")
   assert_json_field "$out_c3" ".hookSpecificOutput.updatedInput.model" "haiku" "conv-3 must receive trivial_lookup entry"
 
-  out_c1=$(agent_payload "$repo" "self" "Conv Worker" "Run conv-1." "" "conv-1" | "$PRE_SUBAGENT_GUARD")
+  out_c1=$(agent_payload "$repo" "general-purpose" "Conv Worker" "Run conv-1." "" "conv-1" | "$PRE_SUBAGENT_GUARD")
   assert_json_field "$out_c1" ".hookSpecificOutput.updatedInput.model" "sonnet" "conv-1 must receive bounded_execution entry"
   assert_json_field "$dispatch_file" '.entries["Conv Worker"].consumed' "true" "After all conv entries consumed, entries[role].consumed must be true"
 
   # 4. Exact session_id beats generic (empty session id) entry even when generic is older in queue
-  "$STAMP_GATE" dispatch --role "Affinity Order" --type "self" --tier "trivial_lookup" --workspace "$repo"
-  "$STAMP_GATE" dispatch --role "Affinity Order" --type "self" --tier "critical_architecture_or_audit" --conversation-id "conv-vip" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Affinity Order" --type "general-purpose" --tier "trivial_lookup" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Affinity Order" --type "general-purpose" --tier "critical_architecture_or_audit" --conversation-id "conv-vip" --workspace "$repo"
   local out_vip out_vip_fallback
-  out_vip=$(agent_payload "$repo" "self" "Affinity Order" "VIP first." "" "conv-vip" | "$PRE_SUBAGENT_GUARD")
+  out_vip=$(agent_payload "$repo" "general-purpose" "Affinity Order" "VIP first." "" "conv-vip" | "$PRE_SUBAGENT_GUARD")
   assert_json_field "$out_vip" ".hookSpecificOutput.updatedInput.model" "opus" "Exact session_id entry must beat older generic entry"
-  out_vip_fallback=$(agent_payload "$repo" "self" "Affinity Order" "VIP fallback." "" "conv-vip" | "$PRE_SUBAGENT_GUARD")
+  out_vip_fallback=$(agent_payload "$repo" "general-purpose" "Affinity Order" "VIP fallback." "" "conv-vip" | "$PRE_SUBAGENT_GUARD")
   assert_json_field "$out_vip_fallback" ".hookSpecificOutput.updatedInput.model" "haiku" "Second call falls back to older generic entry"
 
   # 5. Error semantics (mismatch_type & invalid_entry) preserved on queued entries without consuming
-  "$STAMP_GATE" dispatch --role "Type Guard" --type "research" --tier "trivial_lookup" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Type Guard" --type "Explore" --tier "trivial_lookup" --workspace "$repo"
   local out_mismatch
-  out_mismatch=$(agent_payload "$repo" "self" "Type Guard" "Mismatch." | "$PRE_SUBAGENT_GUARD")
+  out_mismatch=$(agent_payload "$repo" "general-purpose" "Type Guard" "Mismatch." | "$PRE_SUBAGENT_GUARD")
   assert_eq "deny" "$(hook_decision "$out_mismatch")" "Type mismatch in queue must deny"
-  assert_contains "$(printf '%s\n' "$out_mismatch" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "research" "Mismatch reason must cite registered typeName"
+  assert_contains "$(printf '%s\n' "$out_mismatch" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "Explore" "Mismatch reason must cite registered typeName"
   assert_json_field "$dispatch_file" '.entries["Type Guard"].consumed' "false" "Type mismatch must not consume queued entry"
 
   local bad_queue_json
-  bad_queue_json=$(jq '.pendingQueues["Invalid Role"] = [{typeName: "self", tier: "bounded_execution", model: "", effortProfile: "BAD", consumed: false}] | .entries["Invalid Role"] = {typeName: "self", tier: "bounded_execution", model: "", effortProfile: "BAD", consumed: false}' "$dispatch_file")
+  bad_queue_json=$(jq '.pendingQueues["Invalid Role"] = [{typeName: "general-purpose", tier: "bounded_execution", model: "", effortProfile: "BAD", consumed: false}] | .entries["Invalid Role"] = {typeName: "general-purpose", tier: "bounded_execution", model: "", effortProfile: "BAD", consumed: false}' "$dispatch_file")
   printf '%s\n' "$bad_queue_json" > "$dispatch_file"
   local out_invalid
-  out_invalid=$(agent_payload "$repo" "self" "Invalid Role" "Invalid." | "$PRE_SUBAGENT_GUARD")
+  out_invalid=$(agent_payload "$repo" "general-purpose" "Invalid Role" "Invalid." | "$PRE_SUBAGENT_GUARD")
   assert_eq "deny" "$(hook_decision "$out_invalid")" "Invalid queued entry must deny"
   assert_contains "$(printf '%s\n' "$out_invalid" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "geçersiz model veya effortProfile" "Invalid queued entry must preserve invalid_entry reason"
 
   # 6. Queue pruning keeps at most 20 consumed items while retaining new unconsumed entry
   local prune_json
   prune_json=$(jq '
-    .pendingQueues["Pruned Role"] = [range(0; 23) | {typeName: "self", tier: "trivial_lookup", model: "haiku", effortProfile: "LOW", consumed: true, timestamp: "2026-11-26T00:00:00Z"}]
-    | .entries["Pruned Role"] = {typeName: "self", tier: "trivial_lookup", model: "haiku", effortProfile: "LOW", consumed: true, timestamp: "2026-11-26T00:00:00Z"}
+    .pendingQueues["Pruned Role"] = [range(0; 23) | {typeName: "general-purpose", tier: "trivial_lookup", model: "haiku", effortProfile: "LOW", consumed: true, timestamp: "2026-11-26T00:00:00Z"}]
+    | .entries["Pruned Role"] = {typeName: "general-purpose", tier: "trivial_lookup", model: "haiku", effortProfile: "LOW", consumed: true, timestamp: "2026-11-26T00:00:00Z"}
   ' "$dispatch_file")
   printf '%s\n' "$prune_json" > "$dispatch_file"
-  "$STAMP_GATE" dispatch --role "Pruned Role" --type "self" --tier "bounded_execution" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Pruned Role" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
   assert_json_field "$dispatch_file" '[.pendingQueues["Pruned Role"][] | select(.consumed == true)] | length' "20" "Pruning must retain at most 20 consumed items"
   assert_json_field "$dispatch_file" '[.pendingQueues["Pruned Role"][] | select(.consumed == false)] | length' "1" "Pruning must retain newly registered unconsumed item"
 }

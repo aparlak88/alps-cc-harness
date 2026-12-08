@@ -63,10 +63,12 @@ Her dinamik `Agent` çağrısından önce, işin karmaşıklığına göre `stam
 ```bash
 ./scripts/stamp-gate.sh dispatch \
   --role "<Alt Ajan Rolü>" \
-  --type "self" \
+  --type "general-purpose" \
   --tier "trivial_lookup|bounded_execution|multi_module_integration|critical_architecture_or_audit" \
   [--effort "LOW|MEDIUM|HIGH|XHIGH|MAX"]
 ```
+
+Claude Code yerleşik ajan tipleri (`general-purpose`, `Explore`, `Plan`) de bu kayda tabidir. Eklenti ajanları `alps-cc-harness:<ajan>` adıyla (ör. `alps-cc-harness:canon-auditor`) hem `--type` hem `subagent_type` olarak verilir.
 
 Ana oturum modeli `SessionStart` sırasında `.harness/state/` altındaki oturum durum dosyasına yazılır; ana oturum eforu canlı `PreToolUse` girdisinden okunur. Ana Oturum Duyarlı Model Eşlemesi:
 

@@ -426,7 +426,7 @@ test_large_utf8_multiline_payload_completes_under_2s_on_bin_bash() {
   git -C "$repo" commit -m "chore: init" --quiet
   git -C "$repo" checkout -b "feat/utf8-perf" --quiet
 
-  "$STAMP_GATE" dispatch --role "Big UTF-8 Worker" --type "self" --tier "bounded_execution" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Big UTF-8 Worker" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
 
   python3 -B - "$repo" "$PRE_EDIT_GUARD" "$PRE_SUBAGENT_GUARD" <<'PY'
 import json
@@ -465,7 +465,7 @@ sub_payload = json.dumps(
     {
         "cwd": repo,
         "tool_name": "Agent",
-        "tool_input": {"subagent_type": "self", "description": "Big UTF-8 Worker", "prompt": big_text},
+        "tool_input": {"subagent_type": "general-purpose", "description": "Big UTF-8 Worker", "prompt": big_text},
     },
     ensure_ascii=False,
 )

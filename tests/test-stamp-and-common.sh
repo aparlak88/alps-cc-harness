@@ -193,10 +193,10 @@ test_dispatch_tier_mapping() {
   local state_dir
   state_dir=$(harness_state_dir "$repo")
 
-  "$STAMP_GATE" dispatch --role "Log Finder" --type "research" --tier "trivial_lookup" --workspace "$repo"
-  "$STAMP_GATE" dispatch --role "Unit Implementer" --type "self" --tier "bounded_execution" --workspace "$repo"
-  "$STAMP_GATE" dispatch --role "Auth Integrator" --type "self" --tier "multi_module_integration" --workspace "$repo"
-  "$STAMP_GATE" dispatch --role "Security Auditor" --type "research" --tier "critical_architecture_or_audit" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Log Finder" --type "Explore" --tier "trivial_lookup" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Unit Implementer" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Auth Integrator" --type "general-purpose" --tier "multi_module_integration" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Security Auditor" --type "Explore" --tier "critical_architecture_or_audit" --workspace "$repo"
 
   local dispatch_file="$state_dir/subagent-dispatch.json"
   [ -f "$dispatch_file" ] || { echo "subagent-dispatch.json not created" >&2; return 1; }
@@ -204,7 +204,7 @@ test_dispatch_tier_mapping() {
   jq -e '
     .entries["Log Finder"].model == "haiku" and
     .entries["Log Finder"].effortProfile == "LOW" and
-    .entries["Log Finder"].typeName == "research" and
+    .entries["Log Finder"].typeName == "Explore" and
     .entries["Log Finder"].tier == "trivial_lookup" and
     .entries["Log Finder"].consumed == false and
 
@@ -222,11 +222,11 @@ test_dispatch_tier_mapping() {
   ' "$dispatch_file" >/dev/null
 
   # Leading-hyphen session id passes safely through to python argparse
-  "$STAMP_GATE" dispatch --role "Dash Conv" --type "self" --tier "bounded_execution" --conversation-id "-conv-dash" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Dash Conv" --type "general-purpose" --tier "bounded_execution" --conversation-id "-conv-dash" --workspace "$repo"
   assert_json_field "$dispatch_file" '.entries["Dash Conv"].sessionId' "-conv-dash" "Leading-hyphen session id must be preserved"
 
   # Invalid tier must fail
-  if "$STAMP_GATE" dispatch --role "Bad" --type "self" --tier "unknown_tier" --workspace "$repo" >/dev/null 2>&1; then
+  if "$STAMP_GATE" dispatch --role "Bad" --type "general-purpose" --tier "unknown_tier" --workspace "$repo" >/dev/null 2>&1; then
     echo "dispatch with invalid tier must fail" >&2
     return 1
   fi
@@ -258,7 +258,7 @@ test_parent_model_classification_and_selector() {
   assert_json_field "$sel" ".effortProfile" "XHIGH" "select-model supports explicit XHIGH effort"
 
   # dispatch with --parent-model and --effort XHIGH
-  "$STAMP_GATE" dispatch --role "Sonnet Worker" --type "self" --tier "bounded_execution" --parent-model "claude-sonnet-5-5" --effort "XHIGH" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Sonnet Worker" --type "general-purpose" --tier "bounded_execution" --parent-model "claude-sonnet-5-5" --effort "XHIGH" --workspace "$repo"
   assert_json_field "$state_dir/subagent-dispatch.json" '.entries["Sonnet Worker"].model' "inherit" "Dispatch with Sonnet parent stores inherit"
   assert_json_field "$state_dir/subagent-dispatch.json" '.entries["Sonnet Worker"].effortProfile' "XHIGH" "Dispatch stores XHIGH effortProfile"
 }

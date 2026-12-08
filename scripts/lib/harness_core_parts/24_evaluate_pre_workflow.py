@@ -54,14 +54,6 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
     if "fable" in caller_model.lower():
         return {"decision": "deny", "reason": "Fable modeli bu harness'ta kullanılmaz."}
 
-    if type_name == "image-generator":
-        return {"decision": "allow"}
-
-    if type_name == "browser":
-        if not caller_model.strip():
-            return {"decision": "allow", "updatedInput": {**args, "model": "sonnet"}}
-        return {"decision": "allow"}
-
     if agent_name == "security-reviewer":
         candidates = _ordered_candidate_worktrees(workspace, orig_prompt) if role else []
         _try_consume_optional_dispatch(candidates, role, cur_conv=cur_conv)
@@ -142,7 +134,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
             ),
         }
 
-    if type_name == "self" and SELF_PR_AUDIT_RE.search(role.lower()):
+    if type_name == "general-purpose" and SELF_PR_AUDIT_RE.search(role.lower()):
         mark_pr_audit_dispatched(workspace, hook_input, preferred_ws=matched_ws)
 
     entry_tier = str(matched_entry.get("tier") or "")

@@ -1885,15 +1885,15 @@ test_cwd_detached_and_parallel_dispatch_daemon_vs_cold_parity() {
   assert_eq "deny" "$(hook_decision "$out_du_off")" "Cold OFF must deny unstamped pkg in detached-wt-*"
 
   # 3. Parallel same-role dispatch parity (1st consumed via daemon ON, 2nd via cold OFF, 3rd denied on both)
-  "$STAMP_GATE" dispatch --role "Daemon Queue Role" --type "self" --tier "bounded_execution" --conversation-id "conv-d1" --workspace "$main_repo"
-  "$STAMP_GATE" dispatch --role "Daemon Queue Role" --type "self" --tier "multi_module_integration" --conversation-id "conv-d2" --workspace "$main_repo"
+  "$STAMP_GATE" dispatch --role "Daemon Queue Role" --type "general-purpose" --tier "bounded_execution" --conversation-id "conv-d1" --workspace "$main_repo"
+  "$STAMP_GATE" dispatch --role "Daemon Queue Role" --type "general-purpose" --tier "multi_module_integration" --conversation-id "conv-d2" --workspace "$main_repo"
 
   local out_dq1 out_dq2 out_dq3_on out_dq3_off
   out_dq1=$(jq -nc --arg ws "$main_repo" '{
     cwd: $ws,
     session_id: "conv-d1",
     tool_name: "Agent",
-    tool_input: {description: "Daemon Queue Role", subagent_type: "self", prompt: "Q1"}
+    tool_input: {description: "Daemon Queue Role", subagent_type: "general-purpose", prompt: "Q1"}
   }' | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_SUBAGENT_GUARD")
   assert_eq "allow" "$(hook_decision "$out_dq1")"
   assert_json_field "$out_dq1" ".hookSpecificOutput.updatedInput.model" "sonnet"
@@ -1902,7 +1902,7 @@ test_cwd_detached_and_parallel_dispatch_daemon_vs_cold_parity() {
     cwd: $ws,
     session_id: "conv-d2",
     tool_name: "Agent",
-    tool_input: {description: "Daemon Queue Role", subagent_type: "self", prompt: "Q2"}
+    tool_input: {description: "Daemon Queue Role", subagent_type: "general-purpose", prompt: "Q2"}
   }' | HARNESS_DISABLE_DAEMON="1" "$PRE_SUBAGENT_GUARD")
   assert_eq "allow" "$(hook_decision "$out_dq2")"
   assert_json_field "$out_dq2" ".hookSpecificOutput.updatedInput.model" "opus"
@@ -1911,13 +1911,13 @@ test_cwd_detached_and_parallel_dispatch_daemon_vs_cold_parity() {
     cwd: $ws,
     session_id: "conv-d1",
     tool_name: "Agent",
-    tool_input: {description: "Daemon Queue Role", subagent_type: "self", prompt: "Q3"}
+    tool_input: {description: "Daemon Queue Role", subagent_type: "general-purpose", prompt: "Q3"}
   }' | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_SUBAGENT_GUARD")
   out_dq3_off=$(jq -nc --arg ws "$main_repo" '{
     cwd: $ws,
     session_id: "conv-d1",
     tool_name: "Agent",
-    tool_input: {description: "Daemon Queue Role", subagent_type: "self", prompt: "Q3"}
+    tool_input: {description: "Daemon Queue Role", subagent_type: "general-purpose", prompt: "Q3"}
   }' | HARNESS_DISABLE_DAEMON="1" "$PRE_SUBAGENT_GUARD")
   assert_eq "deny" "$(hook_decision "$out_dq3_on")" "Daemon ON must deny after queue exhausted"
   assert_eq "deny" "$(hook_decision "$out_dq3_off")" "Cold OFF must deny after queue exhausted"
