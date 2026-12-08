@@ -144,7 +144,7 @@ Spec/Plan onayı öncesi ve PR öncesi birleşik denetimler birincil olarak `agy
 ### `exit 42` (`agy` Erişilemez) Durumunda OpenRouter Fallback Protokolü
 1. `agy` CLI kurulu değilse veya hata/zaman aşımı verirse komut **sessiz fallback yapmaz**; `reason` ve `fallback` içeren JSON dönüp `exit 42` ile çıkar (tur hakkı yakmaz).
 2. Ana ajan `reason` değerini kullanıcıya bildirir ve `AskUserQuestion` ile aynı incelemenin OpenRouter üzerinden sürdürülüp sürdürülmeyeceğini sorar (zamanlayıcı kurulmaz):
-   - **Evet:** Aynı komutu `--provider openrouter` ekleyerek yeniden çalıştırın (ör. `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --provider openrouter --auto-stamp`; TDD için `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh tdd --provider openrouter`). Model harness tarafından seçilmez: projenin `.claude/settings.json` `env` alanındaki `HARNESS_OPENROUTER_MODEL_SPEC_PLAN` / `HARNESS_OPENROUTER_MODEL_PRE_PR` / `HARNESS_OPENROUTER_MODEL_TDD` ve `OPENROUTER_API_KEY` kullanılır; eksik değişken yine `exit 42` ile adı belirtilerek bildirilir.
+   - **Evet:** Aynı komutu `--provider openrouter` ekleyerek yeniden çalıştırın (ör. `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --provider openrouter --auto-stamp`; TDD için `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind tdd --provider openrouter --auto-stamp`). Model harness tarafından seçilmez: projenin `.claude/settings.json` `env` alanındaki `HARNESS_OPENROUTER_MODEL_SPEC_PLAN` / `HARNESS_OPENROUTER_MODEL_PRE_PR` / `HARNESS_OPENROUTER_MODEL_TDD` ve `OPENROUTER_API_KEY` kullanılır; eksik değişken yine `exit 42` ile adı belirtilerek bildirilir.
    - **Hayır:** DURUN ve durumu kullanıcıya raporlayın.
 
 ### 2 Turlu Devre Kesici (`exit 43`) ve `ask` Koruması

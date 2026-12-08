@@ -76,7 +76,7 @@ Domain Canon (`glossary`, `flows`, `lessons`), Clean Architecture + İngilizce `
      --auto-stamp
    ```
    - **`exit 42` (`agy` erişilemez) OpenRouter Fallback Protokolü:** `agy` CLI kurulu değilse veya hata/zaman aşımı verirse komut `exit 42` ve `reason` JSON'ı döner (tur hakkı yakmaz). Kullanıcıya `reason` bilgisini bildirip `AskUserQuestion` ile aynı incelemenin OpenRouter üzerinden sürdürülüp sürdürülmeyeceğini sorun (zamanlayıcı kurulmaz):
-     - **Evet:** Aynı komutu `--provider openrouter` ile yeniden çalıştırın (TDD incelemesinde `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh tdd --provider openrouter`). Model harness tarafından seçilmez; projenin `.claude/settings.json` `env` alanındaki `HARNESS_OPENROUTER_MODEL_PRE_PR` (`tdd` için `HARNESS_OPENROUTER_MODEL_TDD`) ve `OPENROUTER_API_KEY` kullanılır, eksik değişken `exit 42` ile adıyla bildirilir:
+     - **Evet:** Aynı komutu `--provider openrouter` ile yeniden çalıştırın (TDD incelemesinde `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind tdd --provider openrouter --auto-stamp`). Model harness tarafından seçilmez; projenin `.claude/settings.json` `env` alanındaki `HARNESS_OPENROUTER_MODEL_PRE_PR` (`tdd` için `HARNESS_OPENROUTER_MODEL_TDD`) ve `OPENROUTER_API_KEY` kullanılır, eksik değişken `exit 42` ile adıyla bildirilir:
        ```bash
        "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --provider openrouter --auto-stamp
        ```
