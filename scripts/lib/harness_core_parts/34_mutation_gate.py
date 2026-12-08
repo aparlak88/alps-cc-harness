@@ -240,7 +240,7 @@ def _validate_mutation_stamp_data(mut_file: Path, expected_sha: str, prefix: str
     if not mut_file.is_file():
         return (
             False,
-            f"{prefix}: missing mutation stamp ({mut_file}); run {PLUGIN_ROOT}/scripts/stamp-gate.sh mutation --auto-stamp",
+            f"{prefix}: missing mutation stamp ({mut_file}); run \"{PLUGIN_ROOT}/scripts/stamp-gate.sh\" mutation --auto-stamp",
         )
     data = read_json_file(mut_file) or {}
     status = str(data.get("status", ""))

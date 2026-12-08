@@ -146,6 +146,7 @@ test_chained_package_install_requires_context7_stamp() {
   reason_pkg=$(printf '%s' "$out_pkg_deny" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   assert_contains "$reason_pkg" "zod" "Reason must name unverified package 'zod'"
   assert_contains "$reason_pkg" "context7" "Reason must mention context7"
+  assert_contains "$reason_pkg" "\"$REPO_ROOT/scripts/stamp-gate.sh\" context7" "Reason must give the quoted absolute stamp-gate.sh path"
 
   # 3. Stamp context7 for zod
   "$STAMP_GATE" context7 --package zod --version 3.23.8 --source greenfield-latest --workspace "$repo"
@@ -1810,7 +1811,7 @@ test_harness_outputs_never_staged() {
         deny)
           assert_eq "Harness çıktıları (docs/superpowers, docs/walkthroughs, docs/canon, docs/parking-lot.md, .harness/) git'e eklenemez." "$reason" "Explicit/forced output staging deny reason: $cmd" ;;
         deny-ignore)
-          assert_contains "$reason" "$REPO_ROOT/scripts/harness-doctor.sh --fix --only gitignore" "Not-ignored broad add must point at the gitignore fix: $cmd" ;;
+          assert_contains "$reason" "\"$REPO_ROOT/scripts/harness-doctor.sh\" --fix --only gitignore" "Not-ignored broad add must point at the gitignore fix: $cmd" ;;
         deny-tracked)
           assert_contains "$reason" "git rm --cached" "Tracked output staging must point at git rm --cached: $cmd"
           assert_contains "$reason" "docs/walkthroughs/w.md" "Tracked output staging must name the tracked path: $cmd" ;;

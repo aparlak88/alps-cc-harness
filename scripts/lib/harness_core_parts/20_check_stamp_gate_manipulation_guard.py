@@ -221,7 +221,7 @@ def _evaluate_pre_command_step1(base_common_dir, pending_ask, seg, seg_cwd, work
         if not has_d:
             return ("R", ({
                 "decision": "deny",
-                "reason": f"Infinite mobile log stream blocked: 'adb logcat' without '-d' runs indefinitely. Use 'adb logcat -d' for snapshots or use {PLUGIN_ROOT}/scripts/mobile-logs.sh.",
+                "reason": f"Infinite mobile log stream blocked: 'adb logcat' without '-d' runs indefinitely. Use 'adb logcat -d' for snapshots or use \"{PLUGIN_ROOT}/scripts/mobile-logs.sh\".",
             }), None)
     elif exe_base == "simctl" or (exe_base == "xcrun" and "simctl" in seg):
         log_idx = seg.index("log") if "log" in seg else None
@@ -231,6 +231,6 @@ def _evaluate_pre_command_step1(base_common_dir, pending_ask, seg, seg_cwd, work
             if not has_bound:
                 return ("R", ({
                     "decision": "deny",
-                    "reason": f"Infinite mobile log stream blocked: 'simctl log stream' without '--timeout' or '--last' runs indefinitely. Bound the stream or use {PLUGIN_ROOT}/scripts/mobile-logs.sh.",
+                    "reason": f"Infinite mobile log stream blocked: 'simctl log stream' without '--timeout' or '--last' runs indefinitely. Bound the stream or use \"{PLUGIN_ROOT}/scripts/mobile-logs.sh\".",
                 }), None)
     return (None, None, _pick(locals(), ('exe_base', 'pending_ask')))

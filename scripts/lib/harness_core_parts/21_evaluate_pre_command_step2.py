@@ -20,7 +20,7 @@ def _harness_outputs_not_ignored_reason() -> str:
     return (
         "Harness çıktı yolları (docs/superpowers/specs/, docs/superpowers/plans/, docs/walkthroughs/, docs/canon/, "
         "docs/parking-lot.md, .harness/) .gitignore kapsamında değil; geniş kapsamlı git add bunları ekleyebilir. "
-        f"'{PLUGIN_ROOT}/scripts/harness-doctor.sh --fix --only gitignore --yes' çalıştırın veya yalnızca açık dosya yollarını ekleyin."
+        f"`\"{PLUGIN_ROOT}/scripts/harness-doctor.sh\" --fix --only gitignore --yes` çalıştırın veya yalnızca açık dosya yollarını ekleyin."
     )
 
 
@@ -491,7 +491,7 @@ def _evaluate_pre_command_step3(base_common_dir, get_ws_ctx, seg, seg_cwd, works
                     "reason": (
                         f"Package install blocked: unverified package(s): {' '.join(unverified)}. "
                         "Verify versions using dependency-versions / context7 before installing. "
-                        "Run: stamp-gate.sh context7 --package <pkg> --version <ver> --source <locked|greenfield-latest>"
+                        f"Run: \"{PLUGIN_ROOT}/scripts/stamp-gate.sh\" context7 --package <pkg> --version <ver> --source <locked|greenfield-latest>"
                     ),
                 }), None)
     return (None, None, {})

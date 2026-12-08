@@ -118,7 +118,7 @@ test_general_purpose_and_explore_denied_without_jev_dispatch_and_consumed_once()
   local deny_reason1
   deny_reason1=$(printf '%s\n' "$out_deny1" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   assert_contains "$deny_reason1" "jev_classify" "Deny reason should mention jev_classify"
-  assert_contains "$deny_reason1" "stamp-gate.sh dispatch" "Deny reason should mention stamp-gate.sh dispatch"
+  assert_contains "$deny_reason1" "stamp-gate.sh\" dispatch" "Deny reason should mention stamp-gate.sh dispatch"
 
   # 2. Unregistered Explore -> deny
   local out_res_unreg

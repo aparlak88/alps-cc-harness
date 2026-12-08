@@ -215,7 +215,7 @@ def evaluate_pre_edit(
                 "decision": "deny",
                 "reason": (
                     f"Direct write/edit to protected harness state file '{rel_path}' is blocked. "
-                    f"Use {PLUGIN_ROOT}/scripts/stamp-gate.sh to manage gate stamps and track state."
+                    f"Use \"{PLUGIN_ROOT}/scripts/stamp-gate.sh\" to manage gate stamps and track state."
                 ),
             }
         if rel_lower == ".harness/mutation.json":
