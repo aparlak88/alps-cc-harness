@@ -41,6 +41,7 @@ test_session_start_injects_status_and_respects_harness_ignore() {
   assert_contains "$msg" "run-quiet.sh" "Must mention run-quiet protocol"
   assert_contains "$msg" "Harness scripts: $(cd "$REPO_ROOT" && pwd -P)/scripts" "Must state the absolute plugin scripts dir"
   assert_contains "$msg" "jev" "Must mention jev protocol"
+  assert_contains "$msg" "Parent-aware Agent/Workflow model and effort lock (opus/sonnet/opusplan/haiku; never fable)" "Must describe the Claude Code routing lock"
 
   # 2. Present canon files and graphify
   mkdir -p "$repo/docs/canon" "$repo/graphify-out"

@@ -626,7 +626,7 @@ def build_session_start_payload(
         ui_gate_line,
         "- Protocols:",
         "  - Use jev_classify, jev_check, and jev_ask for intent, architecture trade-offs, and verification.",
-        "  - Parent-aware Gemini 4 / Orchestrator subagent & workflow routing is enforced by pre-subagent-guard.sh (keeps Neon/Carbon/Opus audits on inherit; escalates Orchestrator/Hydrogen/Sonnet/frontier_low audits to frontier pro).",
+        "  - Parent-aware Agent/Workflow model and effort lock (opus/sonnet/opusplan/haiku; never fable) is enforced by pre-subagent-guard.sh.",
         f"  - Wrap high-output shell commands with {PLUGIN_ROOT}/scripts/run-quiet.sh.",
         "  - All documentation must conclude with a ## Teknik Terimler Sözlüğü or ## Technical Glossary section.",
     ]
