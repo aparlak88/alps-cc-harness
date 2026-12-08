@@ -2,8 +2,8 @@
 # Alps CC Harness - Environment & Setup Diagnostics (harness-doctor.sh)
 # Usage:
 #   harness-doctor.sh [--workspace <dir>] [--json]
-#   harness-doctor.sh --fix [--dry-run] [--yes|-y] [--only plugins] [--workspace <dir>] [--json]
-#   harness-doctor.sh setup-deps [--dry-run] [--yes|-y] [--only plugins] [--workspace <dir>] [--json]
+#   harness-doctor.sh --fix [--dry-run] [--yes|-y] [--only plugins|gitignore|rules] [--workspace <dir>] [--json]
+#   harness-doctor.sh setup-deps [--dry-run] [--yes|-y] [--only plugins|gitignore|rules] [--workspace <dir>] [--json]
 set -euo pipefail
 
 subcmd="doctor"
@@ -65,8 +65,8 @@ while [ $# -gt 0 ]; do
       cat <<'EOF'
 Usage:
   harness-doctor.sh [--workspace <dir>] [--json]
-  harness-doctor.sh --fix [--dry-run] [--yes|-y] [--only plugins] [--workspace <dir>] [--json]
-  harness-doctor.sh setup-deps [--dry-run] [--yes|-y] [--only plugins] [--workspace <dir>] [--json]
+  harness-doctor.sh --fix [--dry-run] [--yes|-y] [--only plugins|gitignore|rules] [--workspace <dir>] [--json]
+  harness-doctor.sh setup-deps [--dry-run] [--yes|-y] [--only plugins|gitignore|rules] [--workspace <dir>] [--json]
 EOF
       exit 0
       ;;

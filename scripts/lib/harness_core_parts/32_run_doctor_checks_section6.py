@@ -57,18 +57,10 @@ def _run_doctor_checks_section6(add_check, cfg_dir, h_root, probe_daemon, worksp
                 "No UI/Frontend surface detected (Impeccable optional module dormant)",
             )
 
-    # Sidecar daemon manifest & live socket check
+    # Sidecar daemon script & live socket check
     sidecar_dir = h_root / "sidecars" / "harness-daemon"
-    sidecar_manifest = sidecar_dir / "sidecar.json"
     sidecar_script = sidecar_dir / "daemon.py"
-    manifest_data = read_json_file(sidecar_manifest)
-    if (
-        isinstance(manifest_data, dict)
-        and manifest_data.get("command") == "python3"
-        and manifest_data.get("args") == ["daemon.py"]
-        and manifest_data.get("restart_policy") == "always"
-        and sidecar_script.is_file()
-    ):
+    if sidecar_script.is_file():
         if probe_daemon:
             alive, health = probe_daemon_health()
             if alive and health:
@@ -83,7 +75,7 @@ def _run_doctor_checks_section6(add_check, cfg_dir, h_root, probe_daemon, worksp
                     "harness_daemon",
                     "workspace",
                     "INFO",
-                    "harness-daemon manifest valid (not running; cold fallback active)",
+                    "harness-daemon script present (not running; cold fallback active)",
                 )
         else:
             add_check("harness_daemon", "workspace", "OK", "harness-daemon sidecar active")
@@ -92,8 +84,8 @@ def _run_doctor_checks_section6(add_check, cfg_dir, h_root, probe_daemon, worksp
             "harness_daemon",
             "workspace",
             "FAIL",
-            f"harness-daemon sidecar manifest or script invalid/missing at {sidecar_dir}",
-            f"Fix: restore {sidecar_manifest} and {sidecar_script}",
+            f"harness-daemon script missing at {sidecar_script}",
+            f"Fix: restore {sidecar_script}",
         )
     return (None, None, {})
 
@@ -105,19 +97,19 @@ def run_doctor_checks(
     gh_bin: Optional[str] = None,
     xcrun_bin: Optional[str] = None,
     adb_bin: Optional[str] = None,
-    agy_bin: Optional[str] = None,
+    claude_bin: Optional[str] = None,
     harness_root: Optional[Path] = None,
     env_key_present: Optional[bool] = None,
     scrub_env: bool = True,
     probe_daemon: bool = True,
 ) -> dict[str, Any]:
-    """Run all environment, plugin, MCP, zero-secret-leakage key, LSP, mobile, and daemon checks."""
-    cfg_dir = config_dir or Path(os.environ.get("HARNESS_CONFIG_DIR") or (Path.home() / ".gemini" / "config"))
+    """Run all environment, plugin, MCP, key, project-scope, OpenRouter, gitignore, rules, LSP, mobile, and daemon checks."""
+    cfg_dir = config_dir or Path(os.environ.get("HARNESS_CONFIG_DIR") or (Path.home() / ".claude"))
     key_file = typesafe_key_file or Path(os.environ.get("HARNESS_TYPESAFE_KEY_FILE") or (Path.home() / ".config" / "typesafe" / "key"))
     gh_cmd = gh_bin or os.environ.get("HARNESS_GH_BIN") or "gh"
     xcrun_cmd = xcrun_bin or os.environ.get("HARNESS_XCRUN_BIN") or "xcrun"
     adb_cmd = adb_bin or os.environ.get("HARNESS_ADB_BIN") or "adb"
-    agy_cmd = agy_bin or os.environ.get("HARNESS_AGY_BIN") or "agy"
+    claude_cmd = claude_bin or os.environ.get("HARNESS_CLAUDE_BIN") or "claude"
     h_root = harness_root or PLUGIN_ROOT
 
     raw_env_key = os.environ.get("TYPESAFE_API_KEY", "").strip()
@@ -160,17 +152,18 @@ def run_doctor_checks(
 
     _sig, _val, _out = _run_doctor_checks_section1(_safe_cmd_run, add_check, gh_cmd)
 
-    _sig, _val, _out = _run_doctor_checks_section2(
-        add_check, cfg_dir, h_root, workspace, _safe_cmd_run=_safe_cmd_run, agy_cmd=agy_cmd
-    )
+    installed_plugins = _list_installed_plugins(harness_project_root(workspace), claude_cmd=claude_cmd, cmd_runner=_safe_cmd_run)
+    _sig, _val, _out = _run_doctor_checks_section2(add_check, installed_plugins)
 
-    _sig, _val, _out = _run_doctor_checks_section3(add_check, cfg_dir, has_env_key, key_file)
+    _sig, _val, _out = _run_doctor_checks_section3(add_check, h_root, has_env_key, key_file)
 
     _sig, _val, _out = _run_doctor_checks_section4(adb_cmd, add_check, workspace, xcrun_cmd)
 
-    _sig, _val, _out = _run_doctor_checks_section5(add_check, cfg_dir, workspace)
+    _sig, _val, _out = _run_doctor_checks_section5(add_check, workspace)
 
     _sig, _val, _out = _run_doctor_checks_section6(add_check, cfg_dir, h_root, probe_daemon, workspace)
+
+    _sig, _val, _out = _run_doctor_checks_project(add_check, workspace, h_root)
 
     total = len(checks)
     ok_count = sum(1 for c in checks if c["status"] == "OK")
@@ -226,11 +219,15 @@ def format_doctor_text(doctor_result: dict[str, Any], workspace: Path, config_di
     group_labels = {
         "cli": "1. CLI Tools & GitHub Authentication",
         "plugins": "2. Plugin Dependencies",
-        "mcp": "3. Mandatory Global MCP Servers",
+        "mcp": "3. Harness MCP Servers (.mcp.json)",
         "security": "4. Zero-Secret TYPESAFE_API_KEY Readiness",
         "lsp": "5. LSP & Graphify Tools",
         "mobile": "6. Mobile Platform Tools",
         "workspace": "7. Active Workspace Health",
+        "project": "8. Project Scope",
+        "openrouter": "9. OpenRouter External Review Fallback",
+        "gitignore": "10. Harness Output Git-Ignore",
+        "rules": "11. Project Rules",
     }
     sym_map = {"OK": "[OK]  ", "WARN": "[WARN]", "INFO": "[INFO]", "FAIL": "[FAIL]"}
     lines: list[str] = [
@@ -266,7 +263,11 @@ def format_doctor_text(doctor_result: dict[str, Any], workspace: Path, config_di
     return "\n".join(lines)
 
 
-DOCTOR_FIX_SUPPORTED_GROUPS: tuple[str, ...] = ("plugins",)
+DOCTOR_FIX_SUPPORTED_GROUPS: tuple[str, ...] = ("plugins", "gitignore", "rules")
+DOCTOR_MARKETPLACE_SOURCES: dict[str, str] = {
+    "claude-plugins-official": "anthropics/claude-plugins-official",
+    "knowledge-work-plugins": "anthropics/knowledge-work-plugins",
+}
 
 
 def _compact_cmd_error(res: Optional[subprocess.CompletedProcess[str]], fallback: str) -> str:
@@ -280,6 +281,18 @@ def _compact_cmd_error(res: Optional[subprocess.CompletedProcess[str]], fallback
     return one_line
 
 
+def _known_marketplaces(claude_path: Optional[str]) -> set[str]:
+    """Return configured marketplace names from ``claude plugin marketplace list --json`` (empty when unavailable)."""
+    if not claude_path:
+        return set()
+    try:
+        res = subprocess.run([claude_path, "plugin", "marketplace", "list", "--json"], capture_output=True, text=True, timeout=10.0)
+        parsed = json.loads(res.stdout) if res.returncode == 0 else []
+    except Exception:
+        return set()
+    return {e["name"] for e in parsed if isinstance(e, dict) and isinstance(e.get("name"), str)} if isinstance(parsed, list) else set()
+
+
 def run_doctor_fix(
     workspace: Path,
     config_dir: Optional[Path] = None,
@@ -287,8 +300,7 @@ def run_doctor_fix(
     gh_bin: Optional[str] = None,
     xcrun_bin: Optional[str] = None,
     adb_bin: Optional[str] = None,
-    agy_bin: Optional[str] = None,
-    git_bin: Optional[str] = None,
+    claude_bin: Optional[str] = None,
     harness_root: Optional[Path] = None,
     dry_run: bool = False,
     assume_yes: bool = False,
@@ -296,7 +308,7 @@ def run_doctor_fix(
     probe_daemon: bool = True,
     confirm_fn: Optional[Callable[[str], bool]] = None,
 ) -> tuple[dict[str, Any], int]:
-    """Idempotently install missing external dependencies (plugins) and re-run doctor checks."""
+    """Idempotently install missing plugins, gitignore lines and rules, then re-run doctor checks."""
     only_norm = (only or "").strip().lower()
     if only_norm and only_norm != "all" and only_norm not in DOCTOR_FIX_SUPPORTED_GROUPS:
         supported = ", ".join(DOCTOR_FIX_SUPPORTED_GROUPS)
@@ -314,253 +326,148 @@ def run_doctor_fix(
         )
 
     effective_only = only_norm if only_norm in DOCTOR_FIX_SUPPORTED_GROUPS else "all"
-    cfg_dir = config_dir or Path(os.environ.get("HARNESS_CONFIG_DIR") or (Path.home() / ".gemini" / "config"))
-    agy_cmd = agy_bin or os.environ.get("HARNESS_AGY_BIN") or "agy"
-    git_cmd = git_bin or os.environ.get("HARNESS_GIT_BIN") or "git"
-
+    cfg_dir = config_dir or Path(os.environ.get("HARNESS_CONFIG_DIR") or (Path.home() / ".claude"))
+    claude_cmd = claude_bin or os.environ.get("HARNESS_CLAUDE_BIN") or "claude"
+    h_root = harness_root or PLUGIN_ROOT
+    project = harness_project_root(workspace)
+    claude_path = _resolve_doctor_bin(claude_cmd)
     child_env = dict(os.environ)
     child_env.pop("TYPESAFE_API_KEY", None)
 
-    agy_plugins = _list_agy_installed_plugins(agy_cmd=agy_cmd)
+    def wanted(group: str) -> bool:
+        return effective_only in ("all", group)
+
+    def command_action(name: str, group: str, kind: str, argv: list[str]) -> dict[str, Any]:
+        display = ["claude", *argv]
+        exec_cmd = [claude_path or claude_cmd, *argv]
+
+        def run() -> tuple[bool, str, str]:
+            if not claude_path:
+                return False, f"claude CLI ({claude_cmd}) not found in PATH.", f"Run manually: {shlex.join(display)}"
+            try:
+                proc = subprocess.run(exec_cmd, capture_output=True, text=True, timeout=120.0, env=child_env, cwd=str(project))
+            except Exception as exc:
+                return False, f"{shlex.join(display)} failed: {exc}", f"Run manually: {shlex.join(display)}"
+            if proc.returncode == 0:
+                return True, f"Ran {shlex.join(display)}.", ""
+            detail = _compact_cmd_error(proc, "command failed")
+            return False, f"{shlex.join(display)} failed (exit {proc.returncode}): {detail}", f"Run manually: {shlex.join(display)}"
+
+        return {"name": name, "group": group, "kind": kind, "command": display, "commandStr": shlex.join(display), "run": run}
 
     actions: list[dict[str, Any]] = []
-    pending: list[tuple[dict[str, str], list[str], list[str], Optional[Path]]] = []
+    pending: list[dict[str, Any]] = []
 
-    git_path = _resolve_doctor_bin(git_cmd)
-    agy_path = _resolve_doctor_bin(agy_cmd)
+    if wanted("plugins"):
+        installed = _list_installed_plugins(project, claude_cmd=claude_cmd)
+        missing_deps = [d for d in PLUGIN_DEPENDENCIES if d["id"] not in installed]
+        known = _known_marketplaces(claude_path)
+        for market in sorted({d["id"].split("@", 1)[1] for d in missing_deps} - known):
+            source = DOCTOR_MARKETPLACE_SOURCES.get(market)
+            if source:
+                pending.append(command_action(f"marketplace:{market}", "plugins", "marketplace", ["plugin", "marketplace", "add", source]))
+        for dep in PLUGIN_DEPENDENCIES:
+            name = dep["id"].split("@", 1)[0]
+            if dep in missing_deps:
+                pending.append(command_action(name, "plugins", "marketplace_plugin", _plugin_install_command(dep["id"])[1:]))
+            else:
+                display = _plugin_install_command(dep["id"])
+                actions.append(
+                    {
+                        "name": name,
+                        "group": "plugins",
+                        "kind": "marketplace_plugin",
+                        "status": "skipped",
+                        "command": display,
+                        "commandStr": shlex.join(display),
+                        "message": f"Plugin {name} is already installed; skipping.",
+                    }
+                )
 
-    for dep in DOCTOR_PLUGIN_DEPS:
-        p_name = dep["name"]
-        kind = dep["kind"]
-        if kind == "git":
-            target_dir: Optional[Path] = cfg_dir / "plugins" / p_name
-            display_cmd = ["git", "clone", dep["repo_url"], str(target_dir)]
-            exec_cmd = [git_path or git_cmd, "clone", dep["repo_url"], str(target_dir)]
-        else:
-            target_dir = None
-            display_cmd = ["agy", "plugin", "install", dep["target"]]
-            exec_cmd = [agy_path or agy_cmd, "plugin", "install", dep["target"]]
+    if wanted("gitignore"):
+        missing_ignores = _missing_gitignore_paths(project) or []
+        if missing_ignores:
 
-        if _is_plugin_installed(p_name, cfg_dir=cfg_dir, workspace=workspace, agy_plugins=agy_plugins):
-            actions.append(
+            def append_ignores() -> tuple[bool, str, str]:
+                target = project / ".gitignore"
+                try:
+                    existing = target.read_text(errors="replace") if target.is_file() else ""
+                    prefix = "" if not existing or existing.endswith("\n") else "\n"
+                    target.write_text(existing + prefix + "".join(f"{p}\n" for p in missing_ignores))
+                except OSError as exc:
+                    return False, f"Unable to update {target}: {exc}", f"Add manually: {' '.join(missing_ignores)}"
+                return True, f"Appended {len(missing_ignores)} line(s) to {target}.", ""
+
+            pending.append(
                 {
-                    "name": p_name,
-                    "group": "plugins",
-                    "kind": kind,
-                    "status": "skipped",
-                    "command": display_cmd,
-                    "commandStr": shlex.join(display_cmd),
-                    "message": f"Plugin {p_name} is already installed; skipping.",
+                    "name": "harness_outputs_gitignored",
+                    "group": "gitignore",
+                    "kind": "file",
+                    "command": [],
+                    "commandStr": f"append to .gitignore: {' '.join(missing_ignores)}",
+                    "run": append_ignores,
                 }
             )
-        else:
-            pending.append((dep, display_cmd, exec_cmd, target_dir))
+
+    if wanted("rules"):
+        missing_rules, _differing = _rules_status(project, h_root)
+        if missing_rules:
+
+            def copy_rules() -> tuple[bool, str, str]:
+                try:
+                    (project / ".claude" / "rules").mkdir(parents=True, exist_ok=True)
+                    for rule_name in missing_rules:
+                        shutil.copyfile(h_root / "rules" / rule_name, project / ".claude" / "rules" / rule_name)
+                except OSError as exc:
+                    return False, f"Unable to copy rules: {exc}", f"Copy {h_root / 'rules'}/*.md into {project / '.claude' / 'rules'} manually"
+                return True, f"Copied {len(missing_rules)} rule file(s) into {project / '.claude' / 'rules'}.", ""
+
+            pending.append(
+                {
+                    "name": "rules_installed",
+                    "group": "rules",
+                    "kind": "file",
+                    "command": [],
+                    "commandStr": f"copy to .claude/rules/: {' '.join(missing_rules)}",
+                    "run": copy_rules,
+                }
+            )
+
+    def record(item: dict[str, Any], status: str, message: str, manual_hint: str = "") -> None:
+        entry = {k: v for k, v in item.items() if k != "run"}
+        entry.update({"status": status, "message": message})
+        if manual_hint:
+            entry["manualHint"] = manual_hint
+        actions.append(entry)
 
     if dry_run:
-        for dep, display_cmd, _exec_cmd, _target_dir in pending:
-            cmd_str = shlex.join(display_cmd)
-            actions.append(
-                {
-                    "name": dep["name"],
-                    "group": "plugins",
-                    "kind": dep["kind"],
-                    "status": "dry_run",
-                    "command": display_cmd,
-                    "commandStr": cmd_str,
-                    "message": f"Would run: {cmd_str}",
-                }
-            )
+        for item in pending:
+            record(item, "dry_run", f"Would run: {item['commandStr']}")
     elif pending:
         proceed = assume_yes
         abort_reason = "Aborted by user; no changes were made."
         if not proceed:
-            prompt_msg = f"Install {len(pending)} missing plugin(s)? [y/N]: "
+            prompt_msg = f"Apply {len(pending)} planned fix(es)? [y/N]: "
             if confirm_fn is not None:
                 proceed = bool(confirm_fn(prompt_msg))
             elif sys.stdin.isatty():
-                print("Planned plugin installation command(s):", file=sys.stderr)
-                for _dep, display_cmd, _exec_cmd, _target_dir in pending:
-                    print(f"  $ {shlex.join(display_cmd)}", file=sys.stderr)
+                print("Planned fix command(s):", file=sys.stderr)
+                for item in pending:
+                    print(f"  $ {item['commandStr']}", file=sys.stderr)
                 try:
                     ans = input(prompt_msg).strip().lower()
                 except EOFError:
                     ans = ""
                 proceed = ans in ("y", "yes")
             else:
-                proceed = False
                 abort_reason = "Confirmation required in non-interactive mode; re-run with --yes or --dry-run."
 
-        if not proceed:
-            for dep, display_cmd, _exec_cmd, _target_dir in pending:
-                actions.append(
-                    {
-                        "name": dep["name"],
-                        "group": "plugins",
-                        "kind": dep["kind"],
-                        "status": "aborted",
-                        "command": display_cmd,
-                        "commandStr": shlex.join(display_cmd),
-                        "message": abort_reason,
-                    }
-                )
-        else:
-            for dep, display_cmd, exec_cmd, target_dir in pending:
-                p_name = dep["name"]
-                kind = dep["kind"]
-                cmd_str = shlex.join(display_cmd)
-                if kind == "git":
-                    assert target_dir is not None
-                    if not git_path:
-                        actions.append(
-                            {
-                                "name": p_name,
-                                "group": "plugins",
-                                "kind": kind,
-                                "status": "failed",
-                                "command": display_cmd,
-                                "commandStr": cmd_str,
-                                "message": f"git binary ({git_cmd}) not found in PATH.",
-                                "manualHint": f"Install git and run: {dep['fix']}",
-                            }
-                        )
-                        continue
-                    if target_dir.exists():
-                        actions.append(
-                            {
-                                "name": p_name,
-                                "group": "plugins",
-                                "kind": kind,
-                                "status": "failed",
-                                "command": display_cmd,
-                                "commandStr": cmd_str,
-                                "message": f"Target path {target_dir} already exists and is not a plugin directory; refusing to overwrite.",
-                                "manualHint": f"Inspect {target_dir} manually, then run: {dep['fix']}",
-                            }
-                        )
-                        continue
-                    try:
-                        target_dir.parent.mkdir(parents=True, exist_ok=True)
-                    except OSError as exc:
-                        actions.append(
-                            {
-                                "name": p_name,
-                                "group": "plugins",
-                                "kind": kind,
-                                "status": "failed",
-                                "command": display_cmd,
-                                "commandStr": cmd_str,
-                                "message": f"Unable to create parent directory {target_dir.parent}: {exc}",
-                                "manualHint": f"Check directory permissions, then run: {dep['fix']}",
-                            }
-                        )
-                        continue
-                    try:
-                        proc = subprocess.run(exec_cmd, capture_output=True, text=True, timeout=120.0, env=child_env)
-                    except Exception as exc:
-                        if target_dir.exists():
-                            shutil.rmtree(target_dir, ignore_errors=True)
-                        actions.append(
-                            {
-                                "name": p_name,
-                                "group": "plugins",
-                                "kind": kind,
-                                "status": "failed",
-                                "command": display_cmd,
-                                "commandStr": cmd_str,
-                                "message": f"git clone failed: {exc}",
-                                "manualHint": f"Run manually: {dep['fix']}",
-                            }
-                        )
-                        continue
-                    if proc.returncode == 0 and target_dir.is_dir():
-                        actions.append(
-                            {
-                                "name": p_name,
-                                "group": "plugins",
-                                "kind": kind,
-                                "status": "installed",
-                                "command": display_cmd,
-                                "commandStr": cmd_str,
-                                "message": f"Installed {p_name} into {target_dir}.",
-                            }
-                        )
-                    else:
-                        if target_dir.exists():
-                            shutil.rmtree(target_dir, ignore_errors=True)
-                        err_detail = _compact_cmd_error(proc, "git clone did not create plugin directory")
-                        actions.append(
-                            {
-                                "name": p_name,
-                                "group": "plugins",
-                                "kind": kind,
-                                "status": "failed",
-                                "command": display_cmd,
-                                "commandStr": cmd_str,
-                                "message": f"git clone failed (exit {proc.returncode}): {err_detail}",
-                                "manualHint": f"Run manually: {dep['fix']}",
-                            }
-                        )
-                else:
-                    manual_hint = (
-                        f"Install manually via Antigravity Plugins Manager "
-                        f"(Marketplace ID: {dep['catalog_id']}) or run after signing in: {dep['fix']}"
-                    )
-                    if not agy_path:
-                        actions.append(
-                            {
-                                "name": p_name,
-                                "group": "plugins",
-                                "kind": kind,
-                                "status": "failed",
-                                "command": display_cmd,
-                                "commandStr": cmd_str,
-                                "message": f"agy CLI ({agy_cmd}) not found in PATH.",
-                                "manualHint": manual_hint,
-                            }
-                        )
-                        continue
-                    try:
-                        proc = subprocess.run(exec_cmd, capture_output=True, text=True, timeout=120.0, env=child_env)
-                    except Exception as exc:
-                        actions.append(
-                            {
-                                "name": p_name,
-                                "group": "plugins",
-                                "kind": kind,
-                                "status": "failed",
-                                "command": display_cmd,
-                                "commandStr": cmd_str,
-                                "message": f"agy plugin install {dep['target']} failed: {exc}",
-                                "manualHint": manual_hint,
-                            }
-                        )
-                        continue
-                    if proc.returncode == 0:
-                        actions.append(
-                            {
-                                "name": p_name,
-                                "group": "plugins",
-                                "kind": kind,
-                                "status": "installed",
-                                "command": display_cmd,
-                                "commandStr": cmd_str,
-                                "message": f"Installed {p_name} ({dep['target']}).",
-                            }
-                        )
-                    else:
-                        err_detail = _compact_cmd_error(proc, "agy plugin install failed")
-                        actions.append(
-                            {
-                                "name": p_name,
-                                "group": "plugins",
-                                "kind": kind,
-                                "status": "failed",
-                                "command": display_cmd,
-                                "commandStr": cmd_str,
-                                "message": f"agy plugin install {dep['target']} failed (exit {proc.returncode}): {err_detail}",
-                                "manualHint": manual_hint,
-                            }
-                        )
+        for item in pending:
+            if not proceed:
+                record(item, "aborted", abort_reason)
+                continue
+            ok, message, hint = item["run"]()
+            record(item, "installed" if ok else "failed", message, hint)
 
     doctor_res = run_doctor_checks(
         workspace=workspace,
@@ -569,7 +476,7 @@ def run_doctor_fix(
         gh_bin=gh_bin,
         xcrun_bin=xcrun_bin,
         adb_bin=adb_bin,
-        agy_bin=agy_cmd,
+        claude_bin=claude_cmd,
         harness_root=harness_root,
         probe_daemon=probe_daemon,
     )
@@ -586,9 +493,9 @@ def run_doctor_fix(
         rc = 0
     elif fix_summary["aborted"] > 0 or fix_summary["failed"] > 0:
         rc = 1
-    elif effective_only == "plugins":
-        plugin_checks = [c for c in doctor_res.get("checks", []) if c.get("group") == "plugins"]
-        rc = 0 if all(c.get("status") != "FAIL" for c in plugin_checks) else 1
+    elif effective_only != "all":
+        group_checks = [c for c in doctor_res.get("checks", []) if c.get("group") == effective_only]
+        rc = 0 if all(c.get("status") != "FAIL" for c in group_checks) else 1
     else:
         rc = 0 if doctor_res.get("healthy") else 1
 

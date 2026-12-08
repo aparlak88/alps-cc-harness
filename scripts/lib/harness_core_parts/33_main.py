@@ -371,7 +371,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     if args.subcommand in ("doctor", "setup-deps"):
         ws = Path(args.workspace)
-        cfg_dir = Path(os.environ.get("HARNESS_CONFIG_DIR") or (Path.home() / ".gemini" / "config"))
+        cfg_dir = Path(os.environ.get("HARNESS_CONFIG_DIR") or (Path.home() / ".claude"))
         is_fix_mode = (args.subcommand == "setup-deps") or bool(getattr(args, "fix", False)) or bool(args.dry_run)
         if not is_fix_mode:
             if args.only:

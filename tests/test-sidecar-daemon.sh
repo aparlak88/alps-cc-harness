@@ -1236,16 +1236,17 @@ test_harness_doctor_daemon_check_and_zero_secret_leakage() {
   _TD_DIRS+=("$sock_dir" "$data_dir")
   sock_path="$sock_dir/d.sock"
 
-  mkdir -p "$cfg_dir/plugins/superpowers" "$bin_dir"
-  cat << 'EOF' > "$cfg_dir/plugins.json"
-{"plugins":[{"name":"superpowers"},{"name":"firebase"},{"name":"postman"},{"name":"chrome-devtools-plugin"}]}
-EOF
-  cat << 'EOF' > "$cfg_dir/mcp_config.json"
-{"mcpServers":{"jev":{},"context7":{},"csharp-lsp":{},"typescript-lsp":{},"playwright":{},"graphify":{},"revenuecat":{},"filesystem":{}}}
-EOF
+  mkdir -p "$cfg_dir" "$bin_dir" "$repo/.claude/rules" "$repo/home"
   printf '#!/usr/bin/env bash\nexit 0\n' > "$bin_dir/gh"
   printf '#!/usr/bin/env bash\necho "uv 0.5.0"\n' > "$bin_dir/uv"
-  chmod +x "$bin_dir/gh" "$bin_dir/uv"
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness_core; print("\n".join(d["id"] for d in harness_core.PLUGIN_DEPENDENCIES))' "$REPO_ROOT/scripts/lib" \
+    | jq -R '{id: .}' | jq -s . > "$repo/plugins.json"
+  printf '#!/usr/bin/env bash\ncat "%s"\n' "$repo/plugins.json" > "$bin_dir/claude"
+  chmod +x "$bin_dir/gh" "$bin_dir/uv" "$bin_dir/claude"
+  printf 'docs/\n.harness/\n' >> "$repo/.git/info/exclude"
+  cp "$REPO_ROOT"/rules/*.md "$repo/.claude/rules/"
+  export HOME="$repo/home" HARNESS_CLAUDE_BIN="$bin_dir/claude" OPENROUTER_API_KEY="or_k" \
+    HARNESS_OPENROUTER_MODEL_SPEC_PLAN="v/a" HARNESS_OPENROUTER_MODEL_PRE_PR="v/b" HARNESS_OPENROUTER_MODEL_TDD="v/c"
 
   local secret_val="ts_live_super_secret_daemon_999"
 

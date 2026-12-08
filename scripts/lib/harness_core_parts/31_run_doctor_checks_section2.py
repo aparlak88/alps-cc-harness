@@ -2,38 +2,18 @@
 # by scripts/lib/harness_core.py (see _load_parts). Not importable on its own.
 from __future__ import annotations
 
-DOCTOR_PLUGIN_DEPS: tuple[dict[str, str], ...] = (
-    {
-        "name": "superpowers",
-        "description": "superpowers framework plugin",
-        "kind": "git",
-        "repo_url": "https://github.com/obra/superpowers.git",
-        "fix": "git clone https://github.com/obra/superpowers.git ~/.gemini/config/plugins/superpowers",
-    },
-    {
-        "name": "chrome-devtools-plugin",
-        "description": "chrome-devtools-plugin marketplace plugin",
-        "kind": "marketplace",
-        "target": "chrome-devtools-plugin@antigravity-plugins-official",
-        "catalog_id": "antigravity-plugins-official/plugin/chrome-devtools-plugin",
-        "fix": "agy plugin install chrome-devtools-plugin@antigravity-plugins-official",
-    },
-    {
-        "name": "firebase",
-        "description": "firebase marketplace plugin",
-        "kind": "marketplace",
-        "target": "firebase@antigravity-plugins-official",
-        "catalog_id": "antigravity-plugins-official/plugin/firebase",
-        "fix": "agy plugin install firebase@antigravity-plugins-official",
-    },
-    {
-        "name": "postman",
-        "description": "postman marketplace plugin",
-        "kind": "marketplace",
-        "target": "postman@antigravity-plugins-partners",
-        "catalog_id": "antigravity-plugins-partners/plugin/postman",
-        "fix": "agy plugin install postman@antigravity-plugins-partners",
-    },
+HARNESS_OUTPUT_GITIGNORE_PATHS: tuple[str, ...] = (
+    "docs/superpowers/specs/",
+    "docs/superpowers/plans/",
+    "docs/walkthroughs/",
+    "docs/canon/",
+    "docs/parking-lot.md",
+    ".harness/",
+)
+OPENROUTER_MODEL_VARS: tuple[str, ...] = (
+    "HARNESS_OPENROUTER_MODEL_SPEC_PLAN",
+    "HARNESS_OPENROUTER_MODEL_PRE_PR",
+    "HARNESS_OPENROUTER_MODEL_TDD",
 )
 
 
@@ -46,245 +26,118 @@ def _resolve_doctor_bin(cmd: str) -> Optional[str]:
     return shutil.which(cmd)
 
 
-def _normalize_plugin_identifier(raw: str) -> set[str]:
-    """Extract normalized plugin names from bare names, plugin@marketplace, catalog IDs, or paths."""
-    cleaned = raw.strip()
-    if not cleaned:
-        return set()
-    names: set[str] = {cleaned}
-    if "@" in cleaned:
-        base = cleaned.split("@", 1)[0].strip()
-        if base:
-            names.add(base)
-    if "/" in cleaned:
-        tail = cleaned.rstrip("/").rsplit("/", 1)[-1].strip()
-        if tail:
-            names.add(tail)
-            if "@" in tail:
-                tail_base = tail.split("@", 1)[0].strip()
-                if tail_base:
-                    names.add(tail_base)
-    return names
+def _plugin_install_command(plugin_id: str) -> list[str]:
+    """Return the project-scope install command for ``plugin_id`` (display form)."""
+    return ["claude", "plugin", "install", plugin_id, "--scope", "project"]
 
 
-def _list_agy_installed_plugins(
-    agy_cmd: str = "agy",
+def _list_installed_plugins(
+    workspace: Path,
+    claude_cmd: str = "claude",
     cmd_runner: Optional[Callable[..., Any]] = None,
 ) -> set[str]:
-    """Query ``agy plugin list --json`` and return normalized installed plugin identifiers.
+    """Return installed ``name@marketplace`` plugin ids from ``claude plugin list --json``.
 
-    Silently returns an empty set if ``agy`` is missing, fails, times out, or emits invalid JSON.
+    Falls back to ``enabledPlugins`` in the project/user settings when the command is unavailable or unparsable.
     """
-    agy_path = _resolve_doctor_bin(agy_cmd)
-    if not agy_path:
-        return set()
-    if cmd_runner is not None:
-        res = cmd_runner([agy_path, "plugin", "list", "--json"])
-    else:
+    claude_path = _resolve_doctor_bin(claude_cmd)
+    if claude_path:
+        argv = [claude_path, "plugin", "list", "--json"]
         try:
-            res = subprocess.run([agy_path, "plugin", "list", "--json"], capture_output=True, text=True, timeout=10.0)
+            res = cmd_runner(argv) if cmd_runner is not None else subprocess.run(argv, capture_output=True, text=True, timeout=10.0)
+            parsed = json.loads((res.stdout or "").strip()) if res is not None and res.returncode == 0 else None
         except Exception:
-            return set()
-    if res is None or res.returncode != 0:
-        return set()
-    raw_out = (res.stdout or "").strip()
-    if not raw_out:
-        return set()
-    try:
-        parsed = json.loads(raw_out)
-    except Exception:
-        return set()
-
-    entries: list[Any] = []
-    if isinstance(parsed, list):
-        entries = parsed
-    elif isinstance(parsed, dict) and isinstance(parsed.get("plugins"), list):
-        entries = parsed["plugins"]
-    else:
-        return set()
-
-    found: set[str] = set()
-    for item in entries:
-        if isinstance(item, str):
-            found.update(_normalize_plugin_identifier(item))
-        elif isinstance(item, dict):
-            if item.get("installed") is False:
-                continue
-            for key in ("name", "id", "pluginId", "catalogId", "catalog_id", "target", "dir", "path"):
-                val = item.get(key)
-                if isinstance(val, str) and val.strip():
-                    found.update(_normalize_plugin_identifier(val))
-    return found
+            parsed = None
+        if isinstance(parsed, dict):
+            parsed = parsed.get("plugins")
+        if isinstance(parsed, list):
+            found: set[str] = set()
+            for item in parsed:
+                if isinstance(item, str):
+                    found.add(item)
+                elif isinstance(item, dict) and item.get("enabled") is not False:
+                    plugin_id = item.get("id") or (
+                        f"{item['name']}@{item['marketplace']}" if item.get("name") and item.get("marketplace") else None
+                    )
+                    if isinstance(plugin_id, str):
+                        found.add(plugin_id)
+            return found
+    fallback: set[str] = set()
+    for path in _claude_settings_files(workspace):
+        enabled = (read_json_file(path) or {}).get("enabledPlugins")
+        if isinstance(enabled, dict):
+            fallback.update(k for k, v in enabled.items() if v is True)
+    return fallback
 
 
-def _plugin_entry_allows(plugin_name: str, include_only: Any, exclude: Any) -> bool:
-    def _pat_match(pat: str, target: str) -> bool:
-        if pat == target:
-            return True
-        try:
-            return bool(re.fullmatch(pat, target))
-        except re.error:
-            return False
-
-    if isinstance(include_only, list) and include_only:
-        if not any(isinstance(p, str) and _pat_match(p, plugin_name) for p in include_only):
-            return False
-    if isinstance(exclude, list):
-        if any(isinstance(p, str) and _pat_match(p, plugin_name) for p in exclude):
-            return False
-    return True
+def _doctor_env_value(project: Path, name: str) -> str:
+    """Return ``name`` from the process env, else the settings ``env`` blocks (never logged)."""
+    value = os.environ.get(name, "").strip()
+    if value:
+        return value
+    for path in _claude_settings_files(project):
+        env_block = (read_json_file(path) or {}).get("env")
+        if isinstance(env_block, dict) and str(env_block.get(name) or "").strip():
+            return str(env_block[name]).strip()
+    return ""
 
 
-def _is_plugin_installed(
-    name: str,
-    cfg_dir: Path,
-    workspace: Path,
-    agy_plugins: Optional[set[str]] = None,
-) -> bool:
-    """Detect whether a plugin is installed via directories, config/plugins.json, or agy CLI."""
-    if (cfg_dir / "plugins" / name).is_dir() or (workspace / ".agents" / "plugins" / name).is_dir():
-        return True
-    if agy_plugins and name in agy_plugins:
-        return True
-    for base in (cfg_dir, workspace / ".agents"):
-        for fn in ("plugins.json", "config.json"):
-            fp = base / fn
-            if fp.is_file():
-                try:
-                    data = json.loads(fp.read_text(errors="replace"))
-                    if isinstance(data, dict):
-                        plugins_val = data.get("plugins")
-                        if isinstance(plugins_val, dict) and name in plugins_val:
-                            return True
-                        if isinstance(plugins_val, list):
-                            for p in plugins_val:
-                                if (isinstance(p, dict) and p.get("name") == name) or p == name:
-                                    return True
-                        entries_val = data.get("entries")
-                        if isinstance(entries_val, list):
-                            for entry in entries_val:
-                                if not isinstance(entry, dict):
-                                    continue
-                                raw_path = entry.get("path")
-                                if not isinstance(raw_path, str) or not raw_path.strip():
-                                    continue
-                                if not _plugin_entry_allows(name, entry.get("include_only"), entry.get("exclude")):
-                                    continue
-                                expanded_p = os.path.expanduser(raw_path.strip())
-                                if os.path.isabs(expanded_p):
-                                    cand_dirs = [Path(expanded_p)]
-                                else:
-                                    cand_dirs = [base.parent / expanded_p, base / expanded_p, workspace / expanded_p]
-                                for cdir in cand_dirs:
-                                    if (cdir / name).is_dir() or (cdir.name == name and cdir.is_dir()):
-                                        return True
-                    elif isinstance(data, list) and name in data:
-                        return True
-                except Exception:
-                    pass
-    return False
+def _missing_gitignore_paths(project: Path) -> Optional[list[str]]:
+    """Return the harness output paths not ignored by version control in ``project``, or None outside a repository."""
+    if not (project / ".git").exists():
+        return None
+    return [p for p in HARNESS_OUTPUT_GITIGNORE_PATHS if _run_git(project, ["check-ignore", "-q", p]).returncode != 0]
 
 
-def _run_doctor_checks_section2(
-    add_check,
-    cfg_dir,
-    h_root,
-    workspace,
-    _safe_cmd_run: Optional[Callable[..., Any]] = None,
-    agy_cmd: str = "agy",
-):
-    # 2. Plugin Dependencies
-    agy_plugins = _list_agy_installed_plugins(agy_cmd=agy_cmd, cmd_runner=_safe_cmd_run)
+def _rules_status(project: Path, h_root: Path) -> tuple[list[str], list[str]]:
+    """Return (missing, differing) plugin ``rules/*.md`` names versus the project's ``.claude/rules/``."""
+    missing: list[str] = []
+    differing: list[str] = []
+    for src in sorted((h_root / "rules").glob("*.md")):
+        dst = project / ".claude" / "rules" / src.name
+        if not dst.is_file():
+            missing.append(src.name)
+        elif dst.read_bytes() != src.read_bytes():
+            differing.append(src.name)
+    return missing, differing
 
-    def check_plugin(name: str) -> bool:
-        return _is_plugin_installed(name, cfg_dir=cfg_dir, workspace=workspace, agy_plugins=agy_plugins)
 
-    for dep in DOCTOR_PLUGIN_DEPS:
-        p_name = dep["name"]
-        p_desc = dep["description"]
-        p_fix = dep["fix"]
-        if check_plugin(p_name):
-            add_check(p_name, "plugins", "OK", f"Plugin {p_name} is installed")
+def _run_doctor_checks_section2(add_check, installed_plugins: set[str]):
+    # 2. Plugin Dependencies (claude plugin list --json)
+    for dep in PLUGIN_DEPENDENCIES:
+        plugin_id = dep["id"]
+        name = plugin_id.split("@", 1)[0]
+        if plugin_id in installed_plugins:
+            add_check(name, "plugins", "OK", f"Plugin {plugin_id} is installed")
         else:
-            add_check(p_name, "plugins", "FAIL", f"Plugin {p_name} is missing ({p_desc})", f"Fix: {p_fix}")
-
-    # 2b. Subagent frontmatter validation
-    agent_dirs = [
-        h_root / "agents",
-        workspace / "agents",
-        workspace / ".agents" / "agents",
-    ]
-    agent_dirs.extend(Path(p) for p in glob.glob(str(workspace / ".agents" / "plugins" / "*" / "agents")))
-    agent_dirs.extend(Path(p) for p in glob.glob(str(cfg_dir / "plugins" / "*" / "agents")))
-
-    seen_agent_files: set[str] = set()
-    subagent_errors: list[str] = []
-    checked_agent_count = 0
-
-    for adir in agent_dirs:
-        if not adir.is_dir():
-            continue
-        for fp in sorted(adir.glob("*.md")):
-            real_fp = os.path.realpath(fp)
-            if real_fp in seen_agent_files:
-                continue
-            seen_agent_files.add(real_fp)
-            fm = _extract_yaml_frontmatter(fp)
-            if fm is None:
-                continue
-            checked_agent_count += 1
-            tools_list = _parse_frontmatter_tools(fm)
-            if "call_mcp_tool" in tools_list:
-                subagent_errors.append(f"{fp}: invalid builtin tool 'call_mcp_tool' in tools")
-            if fp.name in AUDITOR_BASENAMES:
-                if not re.search(r"^\s*inheritMcp:\s*true(?:\s+#.*)?\s*$", fm, re.MULTILINE):
-                    subagent_errors.append(f"{fp}: missing 'inheritMcp: true' for MCP inheritance")
-
-    if subagent_errors:
-        add_check(
-            "subagent_frontmatter",
-            "plugins",
-            "FAIL",
-            "Invalid subagent frontmatter: " + "; ".join(subagent_errors),
-            "Fix: Set inheritMcp: true and remove call_mcp_tool from tools: in agents/*.md frontmatter",
-        )
-    else:
-        add_check(
-            "subagent_frontmatter",
-            "plugins",
-            "OK",
-            f"Validated {checked_agent_count} subagent definition(s) (inheritMcp: true, zero invalid call_mcp_tool)",
-        )
+            add_check(
+                name,
+                "plugins",
+                "FAIL" if dep.get("required") else "WARN",
+                f"Plugin {plugin_id} is missing",
+                f"Fix: {shlex.join(_plugin_install_command(plugin_id))}",
+            )
     return (None, None, {})
 
 
-def _run_doctor_checks_section3(add_check, cfg_dir, has_env_key, key_file):
-    # 3. 8 Mandatory Global MCP Servers
-    mcp_file = cfg_dir / "mcp_config.json"
-    mcp_servers: dict[str, Any] = {}
-    if mcp_file.is_file():
-        try:
-            mcp_data = json.loads(mcp_file.read_text(errors="replace"))
-            if isinstance(mcp_data, dict) and isinstance(mcp_data.get("mcpServers"), dict):
-                mcp_servers = mcp_data["mcpServers"]
-        except Exception:
-            pass
+def _run_doctor_checks_section3(add_check, h_root, has_env_key, key_file):
+    # 3. Harness MCP servers (plugin .mcp.json): jev, graphify required; XcodeBuildMCP optional
+    mcp_data = read_json_file(h_root / ".mcp.json")
+    mcp_servers: dict[str, Any] = (
+        mcp_data["mcpServers"] if isinstance(mcp_data, dict) and isinstance(mcp_data.get("mcpServers"), dict) else {}
+    )
 
-    mandatory_mcps = [
-        ("jev", "Add jev to ~/.gemini/config/mcp_config.json with jev-mcp binary or command"),
-        ("context7", "Add context7 to ~/.gemini/config/mcp_config.json: npx -y @upstash/context7-mcp"),
-        ("csharp-lsp", "Add csharp-lsp to ~/.gemini/config/mcp_config.json"),
-        ("typescript-lsp", "Add typescript-lsp to ~/.gemini/config/mcp_config.json"),
-        ("playwright", "Add playwright to ~/.gemini/config/mcp_config.json: npx -y @playwright/mcp"),
-        ("graphify", "Add graphify to ~/.gemini/config/mcp_config.json"),
-        ("revenuecat", "Add revenuecat to ~/.gemini/config/mcp_config.json"),
-        ("filesystem", "Add filesystem to ~/.gemini/config/mcp_config.json: npx -y @modelcontextprotocol/server-filesystem"),
-    ]
-    for mcp_name, mcp_fix in mandatory_mcps:
+    for mcp_name, required in (("jev", True), ("graphify", True), ("XcodeBuildMCP", False)):
         if mcp_name in mcp_servers:
-            add_check(mcp_name, "mcp", "OK", f"MCP server {mcp_name} configured")
+            add_check(mcp_name, "mcp", "OK", f"MCP server {mcp_name} configured in plugin .mcp.json")
         else:
-            add_check(mcp_name, "mcp", "FAIL", f"Mandatory MCP server {mcp_name} missing from mcp_config.json", f"Fix: {mcp_fix}")
+            add_check(
+                mcp_name,
+                "mcp",
+                "FAIL" if required else "WARN",
+                f"{'Required' if required else 'Optional'} MCP server {mcp_name} missing from plugin .mcp.json",
+                f"Fix: restore {mcp_name} in {h_root / '.mcp.json'}",
+            )
 
     # 4. Zero-Secret-Leakage TYPESAFE_API_KEY Readiness
     has_file_key = False
@@ -294,25 +147,15 @@ def _run_doctor_checks_section3(add_check, cfg_dir, has_env_key, key_file):
         except Exception:
             pass
 
-    has_mcp_key = False
+    has_wrapper = False
     jev_cfg = mcp_servers.get("jev", {})
-    if isinstance(jev_cfg, dict):
-        jev_env = jev_cfg.get("env", {})
-        if isinstance(jev_env, dict):
-            raw_key_val = str(jev_env.get("TYPESAFE_API_KEY", "")).strip()
-            if raw_key_val and not (raw_key_val.startswith("<") and raw_key_val.endswith(">")):
-                has_mcp_key = True
-            del raw_key_val
-        cmd = str(jev_cfg.get("command", "")).strip()
-        args_list = jev_cfg.get("args", [])
-        all_cmd_str = f"{cmd} {' '.join(str(a) for a in args_list)}" if isinstance(args_list, list) else cmd
-        is_custom_script = cmd.endswith(".sh") and os.path.isfile(os.path.expanduser(cmd))
-        is_keychain = ("keychain" in all_cmd_str.lower()) or ("security find-generic-password" in all_cmd_str.lower())
-        if is_custom_script or is_keychain:
-            has_mcp_key = True
+    if isinstance(jev_cfg, dict) and isinstance(jev_cfg.get("args"), list):
+        for arg in jev_cfg["args"]:
+            candidate = os.path.expandvars(os.path.expanduser(str(arg)))
+            if candidate.endswith(".sh") and os.path.isfile(candidate):
+                has_wrapper = True
 
-    key_present = has_env_key or has_file_key or has_mcp_key
-    if key_present:
+    if has_env_key or has_file_key or has_wrapper:
         add_check("typesafe_api_key", "security", "OK", "TYPESAFE_API_KEY is present", extra={"key_status": "present"})
     else:
         add_check(
@@ -324,16 +167,11 @@ def _run_doctor_checks_section3(add_check, cfg_dir, has_env_key, key_file):
             extra={"key_status": "missing"},
         )
 
-    # 5. LSP, Graphify & Platform-Sensitive Mobile Tools
+    # 5. LSP & Graphify
     if shutil.which("csharp-ls"):
         add_check("csharp-ls", "lsp", "OK", "csharp-ls is installed")
     else:
         add_check("csharp-ls", "lsp", "WARN", "csharp-ls not found in PATH", "Fix: dotnet tool install -g csharp-ls")
-
-    if shutil.which("csharp-lsp-mcp"):
-        add_check("csharp-lsp-mcp", "lsp", "OK", "csharp-lsp-mcp is installed")
-    else:
-        add_check("csharp-lsp-mcp", "lsp", "WARN", "csharp-lsp-mcp not found in PATH", "Fix: npm install -g @alps/csharp-lsp-mcp")
 
     if shutil.which("graphify") or ("graphify" in mcp_servers):
         add_check("graphify", "lsp", "OK", "graphify is available")
@@ -368,38 +206,91 @@ def _run_doctor_checks_section4(adb_cmd, add_check, workspace, xcrun_cmd):
             add_check("adb", "mobile", "OK", "adb available")
         else:
             add_check("adb", "mobile", "WARN", "adb missing (not an Android workspace)")
+
+    if shutil.which("android"):
+        add_check("android_cli", "mobile", "OK", "Android CLI (android) available")
+    else:
+        add_check("android_cli", "mobile", "WARN", "Android CLI (android) not found in PATH (recommended)", "Fix: install the Android CLI and add `android` to PATH")
     return (None, None, {})
 
 
-def _run_doctor_checks_section5(add_check, cfg_dir, workspace):
-    # 6. Active Workspace Health & Harness Daemon
-    if is_harness_ignored(workspace):
-        add_check("install_mode", "workspace", "INFO", "Plugin not enabled in project .claude/settings.json (harness disabled for this workspace)")
-    elif (workspace / ".agents" / "plugins").is_dir() or (workspace / ".agents" / "plugins.json").is_file():
-        add_check("install_mode", "workspace", "OK", "Project-level plugin installed")
-    elif (cfg_dir / "plugins" / "alps-cc-harness").is_dir():
-        add_check("install_mode", "workspace", "OK", "Global plugin active")
+def _run_doctor_checks_project(add_check, workspace, h_root):
+    """Project-scope, OpenRouter, harness-output gitignore and rules checks."""
+    project = harness_project_root(workspace)
+    if harness_scope_state(workspace) == "project":
+        add_check("project_scope", "project", "OK", f"{HARNESS_PLUGIN_KEY} is enabled in the project .claude/settings.json")
     else:
-        add_check("install_mode", "workspace", "INFO", "Standalone workspace")
+        add_check(
+            "project_scope",
+            "project",
+            "FAIL",
+            f"{HARNESS_PLUGIN_KEY} is not enabled at project scope (user scope or disabled)",
+            f"Fix: claude plugin install {HARNESS_PLUGIN_KEY} --scope project",
+        )
 
+    if _doctor_env_value(project, "OPENROUTER_API_KEY"):
+        add_check("openrouter_key", "openrouter", "OK", "OPENROUTER_API_KEY is present", extra={"key_status": "present"})
+    else:
+        add_check(
+            "openrouter_key",
+            "openrouter",
+            "FAIL",
+            "OPENROUTER_API_KEY is missing",
+            'Fix: export OPENROUTER_API_KEY="<key>"',
+            extra={"key_status": "missing"},
+        )
+    missing_models = [v for v in OPENROUTER_MODEL_VARS if not _doctor_env_value(project, v)]
+    if missing_models:
+        add_check(
+            "openrouter_models",
+            "openrouter",
+            "FAIL",
+            f"OpenRouter model variable(s) missing: {', '.join(missing_models)}",
+            "Fix: set the variable(s) in the environment or the project .claude/settings.json env block",
+        )
+    else:
+        add_check("openrouter_models", "openrouter", "OK", "All three HARNESS_OPENROUTER_MODEL_* variables are set")
+
+    missing_ignores = _missing_gitignore_paths(project)
+    if missing_ignores is None:
+        add_check("harness_outputs_gitignored", "gitignore", "INFO", "Not a git repository")
+    elif missing_ignores:
+        add_check(
+            "harness_outputs_gitignored",
+            "gitignore",
+            "FAIL",
+            f"Harness output path(s) not git-ignored: {', '.join(missing_ignores)}",
+            "Fix: harness-doctor.sh --fix --only gitignore (appends the missing lines to .gitignore)",
+        )
+    else:
+        add_check("harness_outputs_gitignored", "gitignore", "OK", "Harness output paths are git-ignored")
+
+    missing_rules, differing_rules = _rules_status(project, h_root)
+    if missing_rules:
+        add_check(
+            "rules_installed",
+            "rules",
+            "FAIL",
+            f"Rules missing from project .claude/rules/: {', '.join(missing_rules)}",
+            "Fix: harness-doctor.sh --fix --only rules (copies the plugin rules verbatim)",
+        )
+    elif differing_rules:
+        add_check(
+            "rules_installed",
+            "rules",
+            "WARN",
+            f"Project .claude/rules/ copies differ from the plugin: {', '.join(differing_rules)}",
+            "Fix: review the differences, then copy the plugin file over the project copy to refresh it",
+        )
+    else:
+        add_check("rules_installed", "rules", "OK", "Plugin rules are installed in project .claude/rules/")
+    return (None, None, {})
+
+
+def _run_doctor_checks_section5(add_check, workspace):
+    # 6. Active Workspace Health & Harness Daemon (git hooks)
     git_dir = workspace / ".git"
     if git_dir.exists():
-        res = _run_git(workspace, ["check-ignore", "-q", ".harness/"])
-        is_git_ignored = res.returncode == 0
-        if not is_git_ignored:
-            for ef in (git_dir / "info" / "exclude", workspace / ".gitignore"):
-                if ef.is_file():
-                    try:
-                        if ".harness/" in ef.read_text(errors="replace"):
-                            is_git_ignored = True
-                            break
-                    except Exception:
-                        pass
-        if is_git_ignored:
-            add_check("git_exclude", "workspace", "OK", ".harness/ is git-ignored")
-        else:
-            add_check("git_exclude", "workspace", "WARN", ".harness/ not ignored in git", "Fix: add .harness/ to .git/info/exclude")
-
         common_res = _run_git(workspace, ["rev-parse", "--git-common-dir"])
         if common_res.returncode == 0 and common_res.stdout.strip():
             raw_common = common_res.stdout.strip()
@@ -540,6 +431,5 @@ def _run_doctor_checks_section5(add_check, cfg_dir, workspace):
                 "Fix: run scripts/hooks/session-start.sh inside a valid git repository",
             )
     else:
-        add_check("git_exclude", "workspace", "INFO", "Not a git repository")
         add_check("git_hooks", "workspace", "INFO", "Not a git repository")
     return (None, None, {})
