@@ -75,10 +75,10 @@ Ana oturum modeli `SessionStart` sırasında `.harness/state/` altındaki oturum
 | `trivial_lookup` (`LOW`) | `haiku` | `haiku` | `haiku` | `haiku` |
 | `bounded_execution` (`MEDIUM`) | `opus` | `inherit` | `inherit` | `sonnet` |
 | `multi_module_integration` (`HIGH`, on-demand `canon-auditor` tabanı) | `inherit` | `opus` | `opus` | `opus` |
-| `critical_architecture_or_audit` (`MAX`, `pr-auditor` ve on-demand `security-reviewer`) | `inherit` | `opus` | `opus` | `opus` |
+| `critical_architecture_or_audit` (`MAX`, on-demand `security-reviewer`; `pr-auditor` modelini bu katmandan alır, eforu varsayılan `HIGH`'tır) | `inherit` | `opus` | `opus` | `opus` |
 
 - Düşük eforlu (`low`) `opus` oturumu `sonnet` sütununu kullanır.
-- Ana oturum eforu `xhigh` ise `pr-auditor` varsayılan eforu `XHIGH` olur.
+- `pr-auditor` varsayılan eforu `HIGH`'tır; ana oturum eforu `xhigh` veya `max` ise (ya da dispatch kaydı `XHIGH`/`MAX` ise) efor buna yükselir.
 
 `pre-subagent-guard.sh` (`Agent|Workflow`), `Agent` çağrılarında ana oturum modelini ve dispatch kaydını okuyup (`consumed: true`) `updatedInput` ile `model` (`inherit` ise `model` alanı kaldırılır), `effort` ve `[EFFORT_PROFILE: ...]` başlığını kilitler.
 

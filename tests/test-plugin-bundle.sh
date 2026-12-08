@@ -218,10 +218,10 @@ test_templates_and_readme_glossary_and_mermaid_contracts() {
   assert_not_contains "$wt_content" "canon-pass.json" "Walkthrough template must not require legacy canon-pass.json"
   assert_not_contains "$wt_content" "security-pass.json" "Walkthrough template must not require legacy security-pass.json"
 
-  # 5. README.md contracts: all 8 mandatory MCPs + optional XcodeBuildMCP + zero secrets
+  # 5. README.md contracts: plugin dependencies + harness MCP servers, project-only install, zero secrets
   local readme_content
   readme_content=$(cat "$readme")
-  local mandatory_mcps=(
+  local required_deps=(
     "jev"
     "context7"
     "csharp-lsp"
@@ -229,32 +229,34 @@ test_templates_and_readme_glossary_and_mermaid_contracts() {
     "playwright"
     "graphify"
     "revenuecat"
-    "filesystem"
   )
-  for mcp in "${mandatory_mcps[@]}"; do
-    assert_contains "$readme_content" "$mcp" "README.md must document mandatory MCP '$mcp'"
+  for dep in "${required_deps[@]}"; do
+    assert_contains "$readme_content" "$dep" "README.md must document dependency '$dep'"
   done
   assert_contains "$readme_content" "XcodeBuildMCP" "README.md must document optional XcodeBuildMCP"
-  assert_contains "$readme_content" '~''/.gemini/config/plugins' "README.md must document Global installation path"
-  assert_contains "$readme_content" ".agents/plugins" "README.md must document Project-based installation path"
+  assert_contains "$readme_content" "--scope project" "README.md must document project-scope plugin install"
+  assert_contains "$readme_content" 'enabledPlugins' "README.md must document project enablement via enabledPlugins"
   assert_contains "$readme_content" "superpowers" "README.md must document superpowers prerequisite"
   assert_contains "$readme_content" "run-jev-mcp.sh" "README.md must document TYPESAFE wrapper script"
-  assert_contains "$readme_content" "Bu harness'ın kurulu olduğu projelerde swarm kullanımı desteklenmiyor." "README.md must document exact Swarm hard-deny message"
+  assert_contains "$readme_content" "OPENROUTER_API_KEY" "README.md must document the OpenRouter fallback key"
+  assert_contains "$readme_content" "HARNESS_OPENROUTER_MODEL_PRE_PR" "README.md must document user-supplied OpenRouter models"
+  assert_contains "$readme_content" "exit 42" "README.md must document agy-unavailable exit 42"
   assert_contains "$readme_content" "pr-review-pass.json" "README.md must document unified pr-review-pass.json gate"
   assert_contains "$readme_content" "exit 43" "README.md must document 2-round exit 43 circuit breaker"
   assert_contains "$readme_content" "track.json" "README.md must document track.json quick_fix exemption"
   assert_contains "$readme_content" "quick_fix" "README.md must document quick_fix track exemption"
-  assert_contains "$readme_content" "invoke_subagent|swarm" "README.md must document invoke_subagent|swarm hook matcher"
-  assert_contains "$readme_content" "detached-wt-*" "README.md must document detached-wt-* stable worktree slug"
-  assert_contains "$readme_content" "Swarm Hard Deny" "README.md glossary must include Swarm Hard Deny"
-  assert_not_contains "$readme_content" "Antigravity Swarm ile Kullanım" "README.md must remove legacy Swarm usage section"
-  assert_not_contains "$readme_content" "Coordinator-Only" "README.md must remove legacy Coordinator-Only docs"
-  assert_not_contains "$readme_content" "swarm-quota-wait.json" "README.md must remove legacy swarm-quota-wait.json docs"
+  assert_contains "$readme_content" 'detached-wt-*' "README.md must document detached-wt-* stable worktree slug"
+  assert_contains "$readme_content" "| **Workflow" "README.md glossary must include Workflow"
+  assert_contains "$readme_content" "| **opusplan" "README.md glossary must include opusplan"
+  assert_contains "$readme_content" "| **OpenRouter" "README.md glossary must include OpenRouter"
+  assert_not_contains "$readme_content" "filesystem" "README.md must not document the removed filesystem MCP"
+  assert_not_contains "$readme_content" "harness-ignore" "README.md must not document the removed .harness-ignore"
+  assert_not_contains "$(printf '%s' "$readme_content" | tr '[:upper:]' '[:lower:]')" "swarm" "README.md must not reference swarm"
 
   local pre_subagent_row
-  pre_subagent_row=$(grep 'pre-subagent-guard.sh' "$readme" || true)
-  assert_contains "$pre_subagent_row" "invoke_subagent" "README.md components table row for pre-subagent-guard.sh must reference invoke_subagent"
-  assert_contains "$pre_subagent_row" "swarm" "README.md components table row for pre-subagent-guard.sh must reference swarm"
+  pre_subagent_row=$(grep 'pre-subagent-guard.sh' "$readme" | grep 'Workflow' || true)
+  assert_contains "$pre_subagent_row" "Agent" "README.md components table row for pre-subagent-guard.sh must reference the Agent matcher"
+  assert_contains "$pre_subagent_row" "Workflow" "README.md components table row for pre-subagent-guard.sh must reference the Workflow matcher"
 
   # Zero real secret patterns in README.md
   if grep -Eq 'ts_live_[a-zA-Z0-9]{16,}|sk-[a-zA-Z0-9]{16,}|ghp_[a-zA-Z0-9]{20,}|AIza[0-9A-Za-z-_]{35}' "$readme"; then
