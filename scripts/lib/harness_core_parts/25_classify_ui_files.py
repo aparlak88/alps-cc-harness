@@ -99,7 +99,7 @@ def detect_impeccable(
     )
 
     explicit_cfg = (config_dir is not None) or bool(os.environ.get("HARNESS_CONFIG_DIR", "").strip())
-    cfg_dir = config_dir or Path(os.environ.get("HARNESS_CONFIG_DIR") or (Path.home() / ".gemini" / "config"))
+    cfg_dir = config_dir or Path(os.environ.get("HARNESS_CONFIG_DIR") or (Path.home() / ".claude"))
     raw_home_env = os.environ.get("HARNESS_HOME_DIR", "").strip()
     if raw_home_env:
         eff_home: Optional[Path] = Path(os.path.expanduser(raw_home_env))
@@ -116,13 +116,10 @@ def detect_impeccable(
         skill_candidates.append(Path(os.path.expanduser(explicit_skill)))
     skill_candidates.extend(
         [
-            workspace / ".agent" / "skills" / "impeccable",
-            workspace / ".agents" / "skills" / "impeccable",
+            workspace / ".claude" / "skills" / "impeccable",
             cfg_dir / "skills" / "impeccable",
         ]
     )
-    if eff_home is not None:
-        skill_candidates.append(eff_home / ".agents" / "skills" / "impeccable")
 
     skill_path = ""
     matched_skill_dir: Optional[Path] = None
@@ -140,11 +137,10 @@ def detect_impeccable(
     if explicit_bin:
         detector_cmd = _resolve_executable_detect_cmd(explicit_bin)
 
-    # Prefer trusted global/user launchers before workspace-local .agent/.agents scripts so a PR
+    # Prefer trusted global/user launchers before the workspace-local .claude/skills script so a PR
     # branch cannot shadow the machine's Impeccable detector with an in-repo stub.
     trusted_launchers: list[Path] = [cfg_dir / "skills" / "impeccable" / "scripts" / "impeccable"]
     if eff_home is not None:
-        trusted_launchers.append(eff_home / ".agents" / "skills" / "impeccable" / "scripts" / "impeccable")
         trusted_launchers.append(eff_home / ".impeccable" / "bin" / "impeccable")
     if not detector_cmd:
         for tlauncher in trusted_launchers:

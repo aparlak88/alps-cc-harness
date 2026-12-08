@@ -1214,7 +1214,7 @@ EOF
   assert_json_field "$out_live_npx" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "npx impeccable live without IMPECCABLE_LIVE_COPY_AGENT must be denied"
   assert_contains "$(printf '%s' "$out_live_npx" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "IMPECCABLE_LIVE_COPY_AGENT"
 
-  out_live_bin=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: ".agent/skills/impeccable/scripts/impeccable live"}}' | "$PRE_COMMAND_GUARD")
+  out_live_bin=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: ".claude/skills/impeccable/scripts/impeccable live"}}' | "$PRE_COMMAND_GUARD")
   assert_json_field "$out_live_bin" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Direct impeccable live without IMPECCABLE_LIVE_COPY_AGENT must be denied"
 
   out_live_chat=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "DO_NOT_TRACK=1 IMPECCABLE_LIVE_COPY_AGENT=chat npx impeccable live"}}' | "$PRE_COMMAND_GUARD")

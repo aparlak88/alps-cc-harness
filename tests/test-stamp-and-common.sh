@@ -994,20 +994,20 @@ EOF
     echo "stamp-gate ui --verdict PASS --target README.md must still scan changed Hero.html and require valid detector" >&2
     return 1
   fi
-  mkdir -p "$repo/.agent/skills/impeccable/scripts"
-  cat << 'EOF' > "$repo/.agent/skills/impeccable/scripts/impeccable"
+  mkdir -p "$repo/.claude/skills/impeccable/scripts"
+  cat << 'EOF' > "$repo/.claude/skills/impeccable/scripts/impeccable"
 #!/usr/bin/env bash
 echo '[]'
 exit 0
 EOF
   # Deliberately NOT chmod +x: must NOT run via /bin/sh fallback
-  echo "# Skill" > "$repo/.agent/skills/impeccable/SKILL.md"
+  echo "# Skill" > "$repo/.claude/skills/impeccable/SKILL.md"
   if _should_skip_nonexec_mode_for_root; then
     :
   else
     if HARNESS_CONFIG_DIR="$mock_cfg" env -u HARNESS_IMPECCABLE_BIN -u HARNESS_IMPECCABLE_SKILL_DIR \
         "$STAMP_GATE" ui --workspace "$repo" --verdict PASS --p0 0 --p1 0 --target README.md >/dev/null 2>&1; then
-      echo "Non-executable .agent/skills/impeccable/scripts/impeccable must not be executed via /bin/sh" >&2
+      echo "Non-executable .claude/skills/impeccable/scripts/impeccable must not be executed via /bin/sh" >&2
       return 1
     fi
   fi

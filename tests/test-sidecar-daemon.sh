@@ -394,7 +394,7 @@ expectations = [
     (
         Path(sys.argv[2]),
         [
-            (".agent/skills/impeccable/scripts/impeccable", "$STAMP_GATE", "--verdict PASS", "return 1"),
+            (".claude/skills/impeccable/scripts/impeccable", "$STAMP_GATE", "--verdict PASS", "return 1"),
         ],
     ),
 ]
