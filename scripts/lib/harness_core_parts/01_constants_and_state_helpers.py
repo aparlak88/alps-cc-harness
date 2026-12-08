@@ -521,15 +521,26 @@ def read_parent_model(hook_input: dict[str, Any], workspace: Path) -> str:
 PARENT_SESSION_CAP = 20
 
 
+def _session_ts(entry: dict[str, Any]) -> float:
+    """Return an entry's numeric ``ts``; hand-edited or corrupt values sort as 0."""
+    try:
+        ts = float(entry.get("ts") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return ts if math.isfinite(ts) else 0.0
+
+
 def write_parent_session(workspace: Path, session_id: str, model: str) -> None:
     """Record ``session_id``'s parent model in the project root's ``parent-session.json`` (newest 20 sessions kept)."""
+    if not session_id:
+        return
     state_dir = harness_project_root(workspace) / ".harness" / "state"
     with locked_state_file(state_dir, "parent-session"):
         data = read_json_file(state_dir / "parent-session.json")
         raw = data.get("sessions") if isinstance(data, dict) else None
         sessions = {k: v for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
         sessions[session_id] = {"model": model, "ts": time.time()}
-        newest = sorted(sessions.items(), key=lambda kv: float(kv[1].get("ts") or 0), reverse=True)[:PARENT_SESSION_CAP]
+        newest = sorted(sessions.items(), key=lambda kv: _session_ts(kv[1]), reverse=True)[:PARENT_SESSION_CAP]
         atomic_write_json(state_dir, "parent-session.json", {"sessions": dict(newest)})
 
 

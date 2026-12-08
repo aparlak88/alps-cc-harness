@@ -1011,6 +1011,13 @@ test_session_start_records_parent_model_without_deprecation_warning() {
   assert_json_field "$repo/.harness/state/parent-session.json" '.sessions["sess-two"].model' "claude-sonnet-5-5" "Second session must be recorded"
   assert_json_field "$repo/.harness/state/parent-session.json" '.sessions["sess-model"].model' "claude-opus-5-5" "Second session must not overwrite the first"
 
+  # A hand-edited non-numeric ts must not crash recording; an empty session id is never recorded
+  jq '.sessions["sess-two"].ts = "garbage"' "$repo/.harness/state/parent-session.json" > "$repo/ps.tmp" && mv "$repo/ps.tmp" "$repo/.harness/state/parent-session.json"
+  jq -nc --arg ws "$repo" '{cwd: $ws, session_id: "sess-three", model: "claude-haiku-5"}' | "$SESSION_START" >/dev/null
+  assert_json_field "$repo/.harness/state/parent-session.json" '.sessions["sess-three"].model' "claude-haiku-5" "Non-numeric ts must not block recording"
+  PYTHONPATH="$REPO_ROOT/scripts/lib" python3 -B -c 'import sys; from pathlib import Path; import harness_core; harness_core.write_parent_session(Path(sys.argv[1]), "", "claude-opus-5-5")' "$repo"
+  assert_json_field "$repo/.harness/state/parent-session.json" '.sessions | has("")' "false" "Empty session id must not be recorded"
+
   # /swarm in the prompt no longer produces any notice
   local msg_slash
   msg_slash=$(jq -nc --arg ws "$repo" '{cwd: $ws, session_id: "sess-model", lastUserInput: "/swarm refactor"}' | "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext')
