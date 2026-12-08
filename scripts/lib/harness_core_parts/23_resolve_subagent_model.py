@@ -305,7 +305,7 @@ def _consume_dispatch_entry(
                     if require_valid_model_effort:
                         model = str(entry.get("model") or "")
                         effort = str(entry.get("effortProfile") or "")
-                        if not model or not is_valid_effort_profile(effort):
+                        if model not in VALID_SUBAGENT_MODELS or not is_valid_effort_profile(effort):
                             diagnostics["invalid_entry"] = True
                             continue
                     entry["consumed"] = True

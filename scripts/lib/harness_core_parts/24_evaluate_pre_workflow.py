@@ -67,7 +67,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
         return _build_subagent_updated_input(args, sec_model, "MAX", orig_prompt)
 
     if type_name == "pr-auditor":
-        pr_effort = "XHIGH" if parent_effort == "XHIGH" else "HIGH"
+        pr_effort = parent_effort if parent_effort in ("XHIGH", "MAX") else "HIGH"
         matched_ws: Optional[Path] = None
         if role:
             candidates = _ordered_candidate_worktrees(workspace, orig_prompt)

@@ -28,9 +28,9 @@ agent_payload() {
   } + (if $effort == "" then {} else {effort: {level: $effort}} end)'
 }
 
-# Record the SessionStart parent model for <session_id>: seed_parent_session <repo> <session_id> <model> [branch-slug]
+# Record the SessionStart parent model for <session_id> at the project root: seed_parent_session <repo> <session_id> <model>
 seed_parent_session() {
-  local sd="$1/.harness/state/${4:-main}"
+  local sd="$1/.harness/state"
   mkdir -p "$sd"
   jq -nc --arg sid "$2" --arg m "$3" '{sessionId: $sid, model: $m}' > "$sd/parent-session.json"
 }
@@ -261,9 +261,39 @@ test_parent_model_routing_table() {
   assert_json_field "$out" ".hookSpecificOutput.updatedInput.effort" "xhigh" "Parent xhigh effort lifts pr-auditor to xhigh"
   assert_json_field "$out" ".hookSpecificOutput.updatedInput.prompt" "${EXPECTED_XHIGH}"$'\n\n'"Audit PR." "Parent xhigh effort injects XHIGH header"
 
+  out=$(agent_payload "$repo" "pr-auditor" "Opus PR Max" "Audit PR." "" "sess-opus" "max" | "$PRE_SUBAGENT_GUARD")
+  assert_json_field "$out" ".hookSpecificOutput.updatedInput.effort" "max" "Parent max effort lifts pr-auditor to max"
+  assert_json_field "$out" ".hookSpecificOutput.updatedInput.prompt" "${EXPECTED_MAX}"$'\n\n'"Audit PR." "Parent max effort injects MAX header"
+
   seed_parent_session "$repo" "sess-plan" "opusplan"
   out=$(agent_payload "$repo" "pr-auditor" "Plan PR" "Audit PR." "" "sess-plan" | "$PRE_SUBAGENT_GUARD")
   assert_json_field "$out" ".hookSpecificOutput.updatedInput.model" "opus" "opusplan parent locks pr-auditor to opus"
+}
+
+test_parent_model_survives_branch_and_worktree_switch() {
+  [ -x "$PRE_SUBAGENT_GUARD" ] || { echo "pre-subagent-guard.sh missing or not executable: $PRE_SUBAGENT_GUARD" >&2; return 1; }
+  export HARNESS_DISABLE_DAEMON=1
+
+  local repo out wt_parent wt
+  repo=$(make_temp_repo)
+  echo "init" > "$repo/README.md"
+  git -C "$repo" add README.md
+  git -C "$repo" commit -m "chore: init" --quiet
+  PYTHONPATH="$REPO_ROOT/scripts/lib" python3 -c 'import sys; from pathlib import Path; import harness_core; harness_core.write_parent_session(Path(sys.argv[1]), "sess-switch", "claude-opus-5-5")' "$repo"
+  [ -f "$repo/.harness/state/parent-session.json" ] || { echo "parent-session.json must live at the project root state dir" >&2; return 1; }
+
+  git -C "$repo" checkout -b "feat/x" --quiet
+  "$STAMP_GATE" dispatch --role "Branch Worker" --type "self" --tier "bounded_execution" --workspace "$repo"
+  out=$(agent_payload "$repo" "self" "Branch Worker" "Do work." "" "sess-switch" | "$PRE_SUBAGENT_GUARD")
+  assert_json_field "$out" ".hookSpecificOutput.updatedInput.model" "opus" "Opus parent survives a branch switch (bounded -> opus)"
+
+  wt_parent=$(mktemp -d "${TMPDIR:-/tmp}/harness-wt-parent.XXXXXX")
+  echo "$wt_parent" >> "$_HARNESS_TEMP_TRACKER"
+  wt="$wt_parent/wt-y"
+  git -C "$repo" worktree add "$wt" -b "feat/y" --quiet
+  "$STAMP_GATE" dispatch --role "Worktree Worker" --type "self" --tier "bounded_execution" --workspace "$wt"
+  out=$(agent_payload "$wt" "self" "Worktree Worker" "Do work." "" "sess-switch" | "$PRE_SUBAGENT_GUARD")
+  assert_json_field "$out" ".hookSpecificOutput.updatedInput.model" "opus" "Opus parent is found from a linked worktree (bounded -> opus)"
 }
 
 test_fable_parent_never_routes_fable() {
@@ -298,6 +328,16 @@ test_agent_explicit_fable_denied() {
   assert_eq "deny" "$(hook_decision "$out")" "Agent call with model fable must be denied"
   assert_json_field "$out" ".hookSpecificOutput.permissionDecisionReason" "Fable modeli bu harness'ta kullanılmaz." "Fable deny reason"
   assert_json_field "$repo/.harness/state/main/subagent-dispatch.json" '.entries["Fable Caller"].consumed' "false" "Fable deny must not consume the dispatch entry"
+
+  # Registered entries whose model is outside inherit|haiku|sonnet|opus are invalid and never routed
+  local dispatch_file="$repo/.harness/state/main/subagent-dispatch.json" bad_model bad_json
+  for bad_model in fable flash; do
+    bad_json=$(jq --arg m "$bad_model" '.entries["Bad Model"] = {typeName: "self", tier: "bounded_execution", model: $m, effortProfile: "MEDIUM", consumed: false} | del(.pendingQueues["Bad Model"])' "$dispatch_file")
+    printf '%s\n' "$bad_json" > "$dispatch_file"
+    out=$(agent_payload "$repo" "self" "Bad Model" "Do work." | "$PRE_SUBAGENT_GUARD")
+    assert_eq "deny" "$(hook_decision "$out")" "Dispatch entry with model '$bad_model' must be denied"
+    assert_contains "$(printf '%s\n' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "geçersiz model veya effortProfile" "Model '$bad_model' entry reported as invalid"
+  done
 }
 
 test_workflow_fable_model_denied() {
