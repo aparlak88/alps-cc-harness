@@ -2,6 +2,98 @@
 # by scripts/lib/harness_core.py (see _load_parts). Not importable on its own.
 from __future__ import annotations
 
+HARNESS_OUTPUT_PREFIXES = (
+    "docs/superpowers/specs/",
+    "docs/superpowers/plans/",
+    "docs/walkthroughs/",
+    "docs/canon/",
+    "docs/parking-lot.md",
+    ".harness/",
+)
+HARNESS_OUTPUTS_STAGED_REASON = (
+    "Harness çıktıları (docs/superpowers, docs/walkthroughs, docs/canon, docs/parking-lot.md, .harness/) git'e eklenemez."
+)
+_GIT_COMMIT_VALUE_OPTS = (
+    "-m", "--message", "-F", "--file", "-C", "--reuse-message", "-c", "--reedit-message", "-t", "--template",
+    "--author", "--date", "--cleanup", "--fixup", "--squash", "--trailer", "--pathspec-from-file",
+)
+
+
+def _git_stages_harness_output(seg: list[str], git_subcmd: str, subcmd_idx: int, git_target_dir: Path, seg_ws: Path) -> bool:
+    """Return True when a ``git add|stage|commit`` segment would stage a harness output path (spec §4.12)."""
+    if git_subcmd not in ("add", "stage", "commit") or subcmd_idx < 0:
+        return False
+    is_add = git_subcmd != "commit"
+    force = add_all = tracked_all = ancestor = False
+    paths: list[str] = []
+    i, n, after_dd = subcmd_idx + 1, len(seg), False
+    while i < n:
+        tok = seg[i]
+        i += 1
+        if after_dd or not tok.startswith("-") or tok == "-":
+            paths.append(tok)
+        elif tok == "--":
+            after_dd = True
+        elif tok.startswith("--pathspec-from-file"):
+            ancestor = True
+            i += 0 if "=" in tok else 1
+        elif is_add:
+            short = "" if tok.startswith("--") else tok[1:]
+            force = force or tok == "--force" or "f" in short
+            add_all = add_all or tok == "--all" or "A" in short
+            tracked_all = tracked_all or tok == "--update" or "u" in short
+        elif tok in _GIT_COMMIT_VALUE_OPTS:
+            i += 1
+        elif tok == "--all":
+            tracked_all = True
+        elif not tok.startswith("--"):
+            for j, ch in enumerate(tok[1:], 1):
+                if ch == "a":
+                    tracked_all = True
+                if ch in "mFCct":
+                    i += 1 if j == len(tok) - 1 else 0
+                    break
+    if (add_all or tracked_all) and not paths:
+        ancestor = True  # whole-tree flags ignore the subdirectory cwd
+    try:
+        root = Path(os.path.realpath(str(seg_ws)))
+        base = os.path.realpath(str(git_target_dir))
+    except OSError:
+        root, base = seg_ws, str(git_target_dir)
+    for raw in paths:
+        if raw.startswith(":"):
+            rel = "."
+        else:
+            literal = re.split(r"[*?\[]", raw, maxsplit=1)
+            lit = literal[0] if len(literal) == 1 else posixpath.dirname(literal[0])
+            cand = os.path.normpath(os.path.join(base, lit or "."))
+            cand = os.path.join(os.path.realpath(os.path.dirname(cand)), os.path.basename(cand))
+            rel = os.path.relpath(cand, str(root))
+        rel = rel.replace(os.sep, "/")
+        if rel.startswith(".."):
+            continue
+        if any(rel == p or (p.endswith("/") and (rel + "/").startswith(p)) for p in HARNESS_OUTPUT_PREFIXES):
+            return True
+        if rel == "." or any(p.startswith(rel + "/") for p in HARNESS_OUTPUT_PREFIXES):
+            ancestor = True
+    if not ancestor:
+        return False
+    # Tracked harness outputs (e.g. committed under agy) are staged by add ./-A/-u and commit -a/<broad pathspec>.
+    tracked = _run_git(seg_ws, ["ls-files", "-m", "-d", "--", *HARNESS_OUTPUT_PREFIXES])
+    if tracked.returncode != 0 or tracked.stdout.strip():
+        return True
+    if not is_add or (tracked_all and not add_all):
+        return False
+    if force:
+        return True
+    probes = [p if not p.endswith("/") else p + ".harness-probe" for p in HARNESS_OUTPUT_PREFIXES]
+    res = _run_git(seg_ws, ["check-ignore", "--", *probes])
+    if res.returncode not in (0, 1):
+        return True
+    ignored = {line.strip() for line in res.stdout.splitlines()}
+    return any(p not in ignored for p in probes)
+
+
 def _evaluate_pre_command_step2(base_common_dir, branch_pipeline_entry, branch_pipeline_uncertain, cwds, exe_base, from_cond_shell, get_ws_ctx, in_cond_block, prev_delim, seg, seg_cwd, seg_delim, virtual_branches, workspace, ws_resolve_memo):
     # Gate 2: PR-only main/master guard
     if exe_base == "git":
@@ -10,6 +102,8 @@ def _evaluate_pre_command_step2(base_common_dir, branch_pipeline_entry, branch_p
         ctx = get_ws_ctx(seg_ws)
         if ctx["ignored"]:
             return ("C", None, {})
+        if _git_stages_harness_output(seg, git_subcmd, subcmd_idx, git_target_dir, seg_ws):
+            return ("R", {"decision": "deny", "reason": HARNESS_OUTPUTS_STAGED_REASON}, None)
         ws_key = str(seg_ws)
         effective_branches = virtual_branches.get(ws_key, {ctx["branch"]})
         is_protected_branch = any(b in ("main", "master") for b in effective_branches)

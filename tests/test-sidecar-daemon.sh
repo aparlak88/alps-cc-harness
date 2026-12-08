@@ -1999,6 +1999,8 @@ test_faz2_bypass_and_virtual_branch_daemon_parity() {
   data_dir=$(mktemp -d "${TMPDIR:-/tmp}/hd-f2d.XXXXXX")
   _TD_DIRS+=("$parent_dir" "$bare_remote" "$sock_dir" "$data_dir")
   sock_path="$sock_dir/d.sock"
+  enable_harness_plugin "$parent_dir"
+  export CLAUDE_PROJECT_DIR="$parent_dir"
 
   git init --bare --quiet -b main "$bare_remote"
   repo="$parent_dir/repo"
@@ -2093,6 +2095,9 @@ test_faz2_bypass_and_virtual_branch_daemon_parity() {
     assert_eq "$off_out" "$on_out" "Daemon and cold fallback JSON must match for allow command: $cmd"
   done
 
+  # Session-start runs with the repo itself as the project root
+  unset CLAUDE_PROJECT_DIR
+  enable_harness_plugin "$repo"
   # Session-start through daemon installs reference-transaction hook & swallows OSError gracefully on read-only hooks dir
   local ss_script="$REPO_ROOT/scripts/hooks/session-start.sh"
   jq -nc --arg ws "$repo" '{cwd: $ws}' | HARNESS_DAEMON_SOCK="$sock_path" "$ss_script" >/dev/null

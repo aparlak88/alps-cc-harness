@@ -237,18 +237,18 @@ test_pre_edit_guard_protects_mutation_state_files() {
   local fn out
   for fn in mutation.json mutation-rounds.json; do
     out=$(jq -nc --arg ws "$r" --arg path ".harness/state/feat/$fn" \
-      '{workspacePaths: [$ws], toolCall: {name: "write_file", args: {Path: $path, Content: "{}"}}}' \
+      '{cwd: $ws, tool_name: "Write", tool_input: {file_path: $path, content: "{}"}}' \
       | "$PRE_EDIT_GUARD")
-    assert_json_field "$out" .decision deny "write to $fn must be denied"
+    assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' deny "write to $fn must be denied"
   done
   out=$(jq -nc --arg ws "$r" \
-    '{workspacePaths: [$ws], toolCall: {name: "write_file", args: {Path: ".harness/mutation.json", Content: "{}"}}}' \
+    '{cwd: $ws, tool_name: "Write", tool_input: {file_path: ".harness/mutation.json", content: "{}"}}' \
     | "$PRE_EDIT_GUARD")
-  assert_json_field "$out" .decision deny "write to .harness/mutation.json must be denied"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' deny "write to .harness/mutation.json must be denied"
   out=$(jq -nc --arg ws "$r" \
-    '{workspacePaths: [$ws], toolCall: {name: "edit_file", args: {Path: ".harness/mutation.json", Target: "a", Replacement: "b"}}}' \
+    '{cwd: $ws, tool_name: "Edit", tool_input: {file_path: ".harness/mutation.json", old_string: "a", new_string: "b"}}' \
     | "$PRE_EDIT_GUARD")
-  assert_json_field "$out" .decision deny "edit of .harness/mutation.json must be denied"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' deny "edit of .harness/mutation.json must be denied"
 }
 
 test_metrics_line_appended_and_ignored() {
@@ -338,25 +338,25 @@ test_invalid_threshold_and_tampered_stamp_rejected() {
   [ "$rc" -ne 0 ] || { echo "score < threshold in stamp must be rejected" >&2; return 1; }
 }
 
-test_pre_command_guard_force_asks_low_threshold_and_llm_report() {
+test_pre_command_guard_asks_low_threshold_and_llm_report() {
   local r; r="$(make_gate_repo)"
   local out
   out=$(jq -nc --arg ws "$r" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "./scripts/stamp-gate.sh mutation --auto-stamp --threshold 50"}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: "./scripts/stamp-gate.sh mutation --auto-stamp --threshold 50"}}' \
     | "$PRE_CMD_GUARD")
-  assert_json_field "$out" .decision force_ask "low threshold must force_ask"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' ask "low threshold must ask"
   out=$(jq -nc --arg ws "$r" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "./scripts/stamp-gate.sh mutation --auto-stamp --threshold abc"}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: "./scripts/stamp-gate.sh mutation --auto-stamp --threshold abc"}}' \
     | "$PRE_CMD_GUARD")
-  assert_json_field "$out" .decision force_ask "non-numeric threshold must force_ask"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' ask "non-numeric threshold must ask"
   out=$(jq -nc --arg ws "$r" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "./scripts/stamp-gate.sh mutation --auto-stamp --llm-report report.json"}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: "./scripts/stamp-gate.sh mutation --auto-stamp --llm-report report.json"}}' \
     | "$PRE_CMD_GUARD")
-  assert_json_field "$out" .decision force_ask "--llm-report must force_ask"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' ask "--llm-report must ask"
   out=$(jq -nc --arg ws "$r" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "./scripts/stamp-gate.sh mutation --auto-stamp --threshold 75"}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: "./scripts/stamp-gate.sh mutation --auto-stamp --threshold 75"}}' \
     | "$PRE_CMD_GUARD")
-  assert_json_field "$out" .decision allow "threshold >= 70 without --llm-report must allow"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' allow "threshold >= 70 without --llm-report must allow"
 }
 
 test_corrupt_rounds_file_fails_closed_with_43() {
@@ -486,19 +486,19 @@ MD
   local guard="$REPO_ROOT/scripts/hooks/pre-command-guard.sh"
   local out
   # 1. Missing mutation.json -> deny
-  out=$(jq -nc --arg ws "$r" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "git merge feat/merge-mut"}}}' | HARNESS_DISABLE_DAEMON=1 "$guard")
-  assert_json_field "$out" .decision deny "local merge without mutation.json must be denied"
+  out=$(jq -nc --arg ws "$r" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "git merge feat/merge-mut"}}' | HARNESS_DISABLE_DAEMON=1 "$guard")
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' deny "local merge without mutation.json must be denied"
   assert_contains "$out" "mutation"
 
   # 2. Stale mutation.json -> deny
   jq -n '{status:"pass",codeTreeSha:"deadbeef",score:90,threshold:70,mode:"tool",tool:"ts-stryker"}' > "$state_dir/mutation.json"
-  out=$(jq -nc --arg ws "$r" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "git merge feat/merge-mut"}}}' | HARNESS_DISABLE_DAEMON=1 "$guard")
-  assert_json_field "$out" .decision deny "local merge with stale mutation.json must be denied"
+  out=$(jq -nc --arg ws "$r" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "git merge feat/merge-mut"}}' | HARNESS_DISABLE_DAEMON=1 "$guard")
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' deny "local merge with stale mutation.json must be denied"
 
   # 3. Valid mutation.json matching target tree SHA -> allow
   jq -n --arg sha "$sha" '{status:"pass",codeTreeSha:$sha,score:90,threshold:70,mode:"tool",tool:"ts-stryker"}' > "$state_dir/mutation.json"
-  out=$(jq -nc --arg ws "$r" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "git merge feat/merge-mut"}}}' | HARNESS_DISABLE_DAEMON=1 "$guard")
-  assert_json_field "$out" .decision allow "local merge with valid mutation.json must be allowed"
+  out=$(jq -nc --arg ws "$r" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "git merge feat/merge-mut"}}' | HARNESS_DISABLE_DAEMON=1 "$guard")
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' allow "local merge with valid mutation.json must be allowed"
 }
 
 run_tests

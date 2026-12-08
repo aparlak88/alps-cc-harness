@@ -18,64 +18,64 @@ test_infinite_mobile_log_streams_blocked_but_snapshot_allowed() {
   # 1. adb logcat without -d -> deny
   local p_adb_deny
   p_adb_deny=$(jq -nc --arg ws "$repo" --arg cmd "adb logcat" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_adb_deny
   out_adb_deny=$(printf '%s' "$p_adb_deny" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_adb_deny" ".decision" "deny" "adb logcat must be denied"
+  assert_json_field "$out_adb_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "adb logcat must be denied"
   local reason_adb
-  reason_adb=$(printf '%s' "$out_adb_deny" | jq -r '.reason // empty')
+  reason_adb=$(printf '%s' "$out_adb_deny" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   assert_contains "$reason_adb" "scripts/mobile-logs.sh" "Reason must suggest scripts/mobile-logs.sh"
 
   # 2. adb with target device flag without -d -> deny
   local p_adb_dev
   p_adb_dev=$(jq -nc --arg ws "$repo" --arg cmd "adb -s emulator-5554 logcat" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_adb_dev
   out_adb_dev=$(printf '%s' "$p_adb_dev" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_adb_dev" ".decision" "deny" "adb -s emulator-5554 logcat must be denied"
+  assert_json_field "$out_adb_dev" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "adb -s emulator-5554 logcat must be denied"
 
   # 3. xcrun simctl spawn booted log stream without --timeout / --last -> deny
   local p_simctl_deny
   p_simctl_deny=$(jq -nc --arg ws "$repo" --arg cmd "xcrun simctl spawn booted log stream" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_simctl_deny
   out_simctl_deny=$(printf '%s' "$p_simctl_deny" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_simctl_deny" ".decision" "deny" "xcrun simctl log stream must be denied"
+  assert_json_field "$out_simctl_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "xcrun simctl log stream must be denied"
   local reason_simctl
-  reason_simctl=$(printf '%s' "$out_simctl_deny" | jq -r '.reason // empty')
+  reason_simctl=$(printf '%s' "$out_simctl_deny" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   assert_contains "$reason_simctl" "scripts/mobile-logs.sh" "Reason must suggest scripts/mobile-logs.sh"
 
   # 4. simctl log stream without xcrun -> deny
   local p_bare_simctl
   p_bare_simctl=$(jq -nc --arg ws "$repo" --arg cmd "simctl log stream" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_bare_simctl
   out_bare_simctl=$(printf '%s' "$p_bare_simctl" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_bare_simctl" ".decision" "deny" "simctl log stream must be denied"
+  assert_json_field "$out_bare_simctl" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "simctl log stream must be denied"
 
   # 5. adb logcat with -d and --pid -> allow
   local p_adb_allow
   p_adb_allow=$(jq -nc --arg ws "$repo" --arg cmd "adb logcat -d --pid=123" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_adb_allow
   out_adb_allow=$(printf '%s' "$p_adb_allow" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_adb_allow" ".decision" "allow" "adb logcat -d must be allowed"
+  assert_json_field "$out_adb_allow" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "adb logcat -d must be allowed"
 
   # 6. xcrun simctl with --timeout -> allow
   local p_simctl_allow
   p_simctl_allow=$(jq -nc --arg ws "$repo" --arg cmd "xcrun simctl spawn booted log stream --timeout 5" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_simctl_allow
   out_simctl_allow=$(printf '%s' "$p_simctl_allow" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_simctl_allow" ".decision" "allow" "simctl log stream with --timeout must be allowed"
+  assert_json_field "$out_simctl_allow" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "simctl log stream with --timeout must be allowed"
 
   # 7. simctl with --last -> allow
   local p_simctl_last
   p_simctl_last=$(jq -nc --arg ws "$repo" --arg cmd "simctl log stream --last 2m" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_simctl_last
   out_simctl_last=$(printf '%s' "$p_simctl_last" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_simctl_last" ".decision" "allow" "simctl log stream with --last must be allowed"
+  assert_json_field "$out_simctl_last" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "simctl log stream with --last must be allowed"
 }
 
 test_quoted_commit_message_does_not_trigger_gates() {
@@ -87,26 +87,26 @@ test_quoted_commit_message_does_not_trigger_gates() {
   # 1. Commit message mentioning dangerous commands in quotes
   local p_commit
   p_commit=$(jq -nc --arg ws "$repo" --arg cmd 'git commit -m "chore: ready for gh pr create and adb logcat"' \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_commit
   out_commit=$(printf '%s' "$p_commit" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_commit" ".decision" "allow" "Quoted commit message mentioning gates must be allowed"
+  assert_json_field "$out_commit" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Quoted commit message mentioning gates must be allowed"
 
   # 2. Echo with npm install
   local p_echo
   p_echo=$(jq -nc --arg ws "$repo" --arg cmd 'echo "npm install foo"' \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_echo
   out_echo=$(printf '%s' "$p_echo" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_echo" ".decision" "allow" "Echoing package install command must be allowed"
+  assert_json_field "$out_echo" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Echoing package install command must be allowed"
 
   # 3. Commit message mentioning push to main
   local p_commit2
   p_commit2=$(jq -nc --arg ws "$repo" --arg cmd 'git commit -m "git push origin main fixed"' \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_commit2
   out_commit2=$(printf '%s' "$p_commit2" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_commit2" ".decision" "allow" "Quoted commit message mentioning push to main must be allowed"
+  assert_json_field "$out_commit2" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Quoted commit message mentioning push to main must be allowed"
 }
 
 test_chained_package_install_requires_context7_stamp() {
@@ -123,27 +123,27 @@ test_chained_package_install_requires_context7_stamp() {
   # 1. Bare npm ci and npm install are always allowed
   local p_bare_ci
   p_bare_ci=$(jq -nc --arg ws "$repo" --arg cmd "npm ci" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_bare_ci
   out_bare_ci=$(printf '%s' "$p_bare_ci" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_bare_ci" ".decision" "allow" "Bare npm ci must be allowed"
+  assert_json_field "$out_bare_ci" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Bare npm ci must be allowed"
 
   local p_bare_install
   p_bare_install=$(jq -nc --arg ws "$repo" --arg cmd "npm install" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_bare_install
   out_bare_install=$(printf '%s' "$p_bare_install" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_bare_install" ".decision" "allow" "Bare npm install must be allowed"
+  assert_json_field "$out_bare_install" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Bare npm install must be allowed"
 
   # 2. Chained npm install with version and flags without stamp -> deny
   local p_pkg_deny
   p_pkg_deny=$(jq -nc --arg ws "$repo" --arg cmd "cd app && npm install zod@^3.23.0 --save-dev" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_pkg_deny
   out_pkg_deny=$(printf '%s' "$p_pkg_deny" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pkg_deny" ".decision" "deny" "Unverified package install must be denied"
+  assert_json_field "$out_pkg_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Unverified package install must be denied"
   local reason_pkg
-  reason_pkg=$(printf '%s' "$out_pkg_deny" | jq -r '.reason // empty')
+  reason_pkg=$(printf '%s' "$out_pkg_deny" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   assert_contains "$reason_pkg" "zod" "Reason must name unverified package 'zod'"
   assert_contains "$reason_pkg" "context7" "Reason must mention context7"
 
@@ -153,17 +153,17 @@ test_chained_package_install_requires_context7_stamp() {
   # 4. Same chained npm install now allowed
   local out_pkg_allow
   out_pkg_allow=$(printf '%s' "$p_pkg_deny" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pkg_allow" ".decision" "allow" "Verified package install must be allowed"
+  assert_json_field "$out_pkg_allow" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Verified package install must be allowed"
 
   # 5. Scoped package @angular/core@19.0.0
   local p_scoped_deny
   p_scoped_deny=$(jq -nc --arg ws "$repo" --arg cmd "pnpm add @angular/core@19.0.0" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_scoped_deny
   out_scoped_deny=$(printf '%s' "$p_scoped_deny" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_scoped_deny" ".decision" "deny" "Unverified scoped package must be denied"
+  assert_json_field "$out_scoped_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Unverified scoped package must be denied"
   local reason_scoped
-  reason_scoped=$(printf '%s' "$out_scoped_deny" | jq -r '.reason // empty')
+  reason_scoped=$(printf '%s' "$out_scoped_deny" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
   assert_contains "$reason_scoped" "@angular/core" "Reason must name unverified scoped package"
 
   # 6. Verify package via ## Global Constraints in docs/superpowers/specs/*.md
@@ -181,40 +181,40 @@ EOF
 
   local out_scoped_allow
   out_scoped_allow=$(printf '%s' "$p_scoped_deny" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_scoped_allow" ".decision" "allow" "Package declared in Global Constraints must be allowed"
+  assert_json_field "$out_scoped_allow" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Package declared in Global Constraints must be allowed"
 
   # 6b. Short package name 'ws' must NOT false-match 'rows' in Global Constraints
   local p_ws_deny
   p_ws_deny=$(jq -nc --arg ws "$repo" --arg cmd "npm install ws" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_ws_deny
   out_ws_deny=$(printf '%s' "$p_ws_deny" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_ws_deny" ".decision" "deny" "Short package 'ws' must not substring-match 'rows' in Global Constraints"
-  assert_contains "$(printf '%s' "$out_ws_deny" | jq -r '.reason')" "ws"
+  assert_json_field "$out_ws_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Short package 'ws' must not substring-match 'rows' in Global Constraints"
+  assert_contains "$(printf '%s' "$out_ws_deny" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "ws"
 
   # 7. dotnet add package Foo -> deny, dotnet package add Foo -> deny, dotnet package search Foo -> allow
   local p_dotnet_search
   p_dotnet_search=$(jq -nc --arg ws "$repo" --arg cmd "dotnet package search Serilog" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_dotnet_search
   out_dotnet_search=$(printf '%s' "$p_dotnet_search" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_dotnet_search" ".decision" "allow" "dotnet package search Serilog must be allowed without context7 stamp"
+  assert_json_field "$out_dotnet_search" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "dotnet package search Serilog must be allowed without context7 stamp"
 
   local p_dotnet_pkg_add
   p_dotnet_pkg_add=$(jq -nc --arg ws "$repo" --arg cmd "dotnet package add Serilog" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_dotnet_pkg_add
   out_dotnet_pkg_add=$(printf '%s' "$p_dotnet_pkg_add" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_dotnet_pkg_add" ".decision" "deny" "dotnet package add Serilog must be denied before Context7 stamp"
-  assert_contains "$(printf '%s' "$out_dotnet_pkg_add" | jq -r '.reason')" "Serilog"
+  assert_json_field "$out_dotnet_pkg_add" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "dotnet package add Serilog must be denied before Context7 stamp"
+  assert_contains "$(printf '%s' "$out_dotnet_pkg_add" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "Serilog"
 
   local p_dotnet_deny
   p_dotnet_deny=$(jq -nc --arg ws "$repo" --arg cmd "dotnet add app.csproj package Serilog.AspNetCore --version 8.0.0" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_dotnet_deny
   out_dotnet_deny=$(printf '%s' "$p_dotnet_deny" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_dotnet_deny" ".decision" "deny" "Unverified dotnet package must be denied"
-  assert_contains "$(printf '%s' "$out_dotnet_deny" | jq -r '.reason')" "Serilog.AspNetCore"
+  assert_json_field "$out_dotnet_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Unverified dotnet package must be denied"
+  assert_contains "$(printf '%s' "$out_dotnet_deny" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "Serilog.AspNetCore"
 
   # 8. I1 & I2: Wrapper commands + yarn/uv/cargo + leading/directory package-manager flags must require Context7
   local pkg_case pkg_cmd pkg_expected out_pkg_cmd
@@ -237,10 +237,10 @@ EOF
     pkg_cmd="${pkg_case%%|*}"
     pkg_expected="${pkg_case#*|}"
     out_pkg_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$pkg_cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
       | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out_pkg_cmd" ".decision" "deny" "Unverified package install must be denied: $pkg_cmd"
-    assert_contains "$(printf '%s' "$out_pkg_cmd" | jq -r '.reason')" "$pkg_expected"
+    assert_json_field "$out_pkg_cmd" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Unverified package install must be denied: $pkg_cmd"
+    assert_contains "$(printf '%s' "$out_pkg_cmd" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "$pkg_expected"
   done
 
   PYTHONPATH="$REPO_ROOT/scripts/lib" python3 - << 'PYEOF'
@@ -286,20 +286,20 @@ PYEOF
     "cargo add --manifest-path=\"$wt_pkg/Cargo.toml\" serde"
   do
     out_wt=$(jq -nc --arg ws "$repo" --arg cmd "$wt_cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
       | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out_wt" ".decision" "allow" "Directory-flagged install stamped in linked worktree must be allowed: $wt_cmd"
+    assert_json_field "$out_wt" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Directory-flagged install stamped in linked worktree must be allowed: $wt_cmd"
   done
   out_wt=$(jq -nc --arg ws "$repo" --arg cmd "npm --prefix \"$wt_pkg\" install left-pad" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_wt" ".decision" "deny" "Unstamped package in linked worktree must still be denied"
+  assert_json_field "$out_wt" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Unstamped package in linked worktree must still be denied"
 
   # TDD C2: Conditional cd after true || must not move npm install target to stamped linked worktree
   out_wt=$(jq -nc --arg ws "$repo" --arg cmd "cd \"$repo\"; true || cd \"$wt_pkg\"; npm install axios" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_wt" ".decision" "deny" "Short-circuited cd into stamped worktree must not bypass Context7 on base repo"
+  assert_json_field "$out_wt" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Short-circuited cd into stamped worktree must not bypass Context7 on base repo"
 }
 
 test_pr_only_main_blocks_direct_push_and_local_merge_when_remote_exists() {
@@ -318,42 +318,42 @@ test_pr_only_main_blocks_direct_push_and_local_merge_when_remote_exists() {
   # 1. git push origin main -> deny
   local p_push_main
   p_push_main=$(jq -nc --arg ws "$repo" --arg cmd "git push origin main" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_push_main
   out_push_main=$(printf '%s' "$p_push_main" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_push_main" ".decision" "deny" "git push origin main must be denied"
+  assert_json_field "$out_push_main" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "git push origin main must be denied"
 
   # 2. git push origin HEAD:main -> deny
   local p_push_refspec
   p_push_refspec=$(jq -nc --arg ws "$repo" --arg cmd "git push origin HEAD:main" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_push_refspec
   out_push_refspec=$(printf '%s' "$p_push_refspec" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_push_refspec" ".decision" "deny" "git push origin HEAD:main must be denied"
+  assert_json_field "$out_push_refspec" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "git push origin HEAD:main must be denied"
 
   # 3. Active branch is main, bare git push -> deny
   local p_push_bare
   p_push_bare=$(jq -nc --arg ws "$repo" --arg cmd "git push" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_push_bare
   out_push_bare=$(printf '%s' "$p_push_bare" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_push_bare" ".decision" "deny" "Bare git push while on main must be denied"
+  assert_json_field "$out_push_bare" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Bare git push while on main must be denied"
 
   # 4. Active branch is main, git merge feat-x -> deny
   local p_merge_feat
   p_merge_feat=$(jq -nc --arg ws "$repo" --arg cmd "git merge feat-x" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_merge_feat
   out_merge_feat=$(printf '%s' "$p_merge_feat" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_merge_feat" ".decision" "deny" "git merge into main must be denied when remote exists"
+  assert_json_field "$out_merge_feat" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "git merge into main must be denied when remote exists"
 
   # 5. Active branch is main, git merge --ff-only origin/main -> allow
   local p_merge_ff
   p_merge_ff=$(jq -nc --arg ws "$repo" --arg cmd "git merge --ff-only origin/main" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_merge_ff
   out_merge_ff=$(printf '%s' "$p_merge_ff" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_merge_ff" ".decision" "allow" "git merge --ff-only must be allowed"
+  assert_json_field "$out_merge_ff" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "git merge --ff-only must be allowed"
 
   # 5b. C1 & C2: Non-coordinator ANSI-C quote + command wrapper bypasses before git push origin main -> deny
   local bypass_push_cmd out_bypass_push
@@ -415,11 +415,11 @@ test_pr_only_main_blocks_direct_push_and_local_merge_when_remote_exists() {
     "if false; then echo x; else git push origin main; fi"
   do
     out_bypass_push=$(jq -nc --arg ws "$repo" --arg cmd "$bypass_push_cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
       | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out_bypass_push" ".decision" "deny" "Wrapper/ANSI-C push to main must be denied: $bypass_push_cmd"
+    assert_json_field "$out_bypass_push" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Wrapper/ANSI-C push to main must be denied: $bypass_push_cmd"
     local bypass_reason
-    bypass_reason=$(printf '%s' "$out_bypass_push" | jq -r '.reason // ""')
+    bypass_reason=$(printf '%s' "$out_bypass_push" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')
     [ -n "$bypass_reason" ] || { echo "Expected non-empty deny reason for '$bypass_push_cmd'" >&2; return 1; }
   done
 
@@ -430,15 +430,15 @@ test_pr_only_main_blocks_direct_push_and_local_merge_when_remote_exists() {
   wt_cd="$wt_cd_root/wt-cd"
   git -C "$repo" worktree add "$wt_cd" -b "feat/cd-bg" --quiet
   out_cd_bg=$(jq -nc --arg ws "$repo" --arg cmd "cd \"$wt_cd\" & git push" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_cd_bg" ".decision" "deny" "cd before '&' must not move git push off main"
-  assert_contains "$(printf '%s' "$out_cd_bg" | jq -r '.reason // ""')" "Direct push to main/master" "cd before '&' must trigger main push gate"
+  assert_json_field "$out_cd_bg" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "cd before '&' must not move git push off main"
+  assert_contains "$(printf '%s' "$out_cd_bg" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" "Direct push to main/master" "cd before '&' must trigger main push gate"
   out_cd_pipe=$(jq -nc --arg ws "$repo" --arg cmd "cd \"$wt_cd\" | git push" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_cd_pipe" ".decision" "deny" "cd before '|' must not move git push off main"
-  assert_contains "$(printf '%s' "$out_cd_pipe" | jq -r '.reason // ""')" "Direct push to main/master" "cd before '|' must trigger main push gate"
+  assert_json_field "$out_cd_pipe" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "cd before '|' must not move git push off main"
+  assert_contains "$(printf '%s' "$out_cd_pipe" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" "Direct push to main/master" "cd before '|' must trigger main push gate"
 
   local cond_cd_cmd out_cond_cd
   mkdir -p "$wt_cd/sub" "$repo/sub"
@@ -485,11 +485,11 @@ test_pr_only_main_blocks_direct_push_and_local_merge_when_remote_exists() {
     "cd \"$wt_cd\"; cd \"$repo\" bogus; git push"
   do
     out_cond_cd=$(jq -nc --arg ws "$repo" --arg cmd "$cond_cd_cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
       | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out_cond_cd" ".decision" "deny" "Conditional/invalid cd must not bypass main push gate: $cond_cd_cmd"
+    assert_json_field "$out_cond_cd" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Conditional/invalid cd must not bypass main push gate: $cond_cd_cmd"
     local cond_cd_reason
-    cond_cd_reason=$(printf '%s' "$out_cond_cd" | jq -r '.reason // ""')
+    cond_cd_reason=$(printf '%s' "$out_cond_cd" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')
     if [[ "$cond_cd_reason" != *"Direct push to main/master"* && "$cond_cd_reason" != *"Blocked malformed"* ]]; then
       echo "Conditional/invalid cd unexpected reason for '$cond_cd_cmd': $cond_cd_reason" >&2
       return 1
@@ -498,17 +498,17 @@ test_pr_only_main_blocks_direct_push_and_local_merge_when_remote_exists() {
 
   local out_valid_cd_push out_phys_lp_push out_phys_p_push
   out_valid_cd_push=$(jq -nc --arg ws "$repo" --arg cmd "cd \"$wt_cd\" && git push origin feat/cd-bg" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_valid_cd_push" ".decision" "allow" "Valid unconditional cd <wt> && git push feature-branch must stay allowed"
+  assert_json_field "$out_valid_cd_push" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Valid unconditional cd <wt> && git push feature-branch must stay allowed"
   out_phys_lp_push=$(jq -nc --arg ws "$repo" --arg cmd "cd -LP \"$repo/link_to_wt/..\" && git push" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_phys_lp_push" ".decision" "allow" "cd -LP through symlink/.. resolves physically to feature worktree"
+  assert_json_field "$out_phys_lp_push" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "cd -LP through symlink/.. resolves physically to feature worktree"
   out_phys_p_push=$(jq -nc --arg ws "$repo" --arg cmd "cd \"$repo/link_to_wt\" && cd -P .. && git push" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_phys_p_push" ".decision" "allow" "cd -P .. inside symlinked dir resolves physically to symlink target parent"
+  assert_json_field "$out_phys_p_push" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "cd -P .. inside symlinked dir resolves physically to symlink target parent"
 
   CD_BASE="$wt_cd_root" PYTHONPATH="$REPO_ROOT/scripts/lib" python3 - << 'PYEOF'
 import os
@@ -536,10 +536,10 @@ PYEOF
   git -C "$repo" checkout -b "feature-x" --quiet
   local p_push_feat
   p_push_feat=$(jq -nc --arg ws "$repo" --arg cmd "git push origin feature-x" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_push_feat
   out_push_feat=$(printf '%s' "$p_push_feat" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_push_feat" ".decision" "allow" "git push feature branch must be allowed"
+  assert_json_field "$out_push_feat" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "git push feature branch must be allowed"
 }
 
 test_hard_pr_gate_all_five_checks() {
@@ -555,14 +555,14 @@ test_hard_pr_gate_all_five_checks() {
 
   local p_pr_create
   p_pr_create=$(jq -nc --arg ws "$repo" --arg cmd "gh pr create --fill" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
 
   # Check 1: Dirty working tree -> deny
   echo "uncommitted change" > "$repo/dirty.txt"
   local out_dirty
   out_dirty=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_dirty" ".decision" "deny" "Dirty tree must deny gh pr create"
-  assert_contains "$(printf '%s' "$out_dirty" | jq -r '.reason')" "dirty" "Reason must mention dirty tree"
+  assert_json_field "$out_dirty" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Dirty tree must deny gh pr create"
+  assert_contains "$(printf '%s' "$out_dirty" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "dirty" "Reason must mention dirty tree"
   rm -f "$repo/dirty.txt"
 
   # Check 2: Missing walkthrough or < 2 Mermaid diagrams -> deny
@@ -572,8 +572,8 @@ test_hard_pr_gate_all_five_checks() {
 
   local out_no_walkthrough
   out_no_walkthrough=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_no_walkthrough" ".decision" "deny" "Missing walkthrough must deny gh pr create"
-  assert_contains "$(printf '%s' "$out_no_walkthrough" | jq -r '.reason')" "walkthrough"
+  assert_json_field "$out_no_walkthrough" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Missing walkthrough must deny gh pr create"
+  assert_contains "$(printf '%s' "$out_no_walkthrough" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "walkthrough"
 
   # Add walkthrough with only 1 mermaid block -> deny
   mkdir -p "$repo/docs/walkthroughs"
@@ -590,8 +590,8 @@ EOF
 
   local out_1_mermaid
   out_1_mermaid=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_1_mermaid" ".decision" "deny" "Walkthrough with < 2 Mermaid blocks must deny"
-  assert_contains "$(printf '%s' "$out_1_mermaid" | jq -r '.reason')" "Mermaid"
+  assert_json_field "$out_1_mermaid" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Walkthrough with < 2 Mermaid blocks must deny"
+  assert_contains "$(printf '%s' "$out_1_mermaid" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "Mermaid"
 
   # Fix walkthrough with 2 mermaid blocks, deep per-file analysis, and glossary
   cat << 'EOF' > "$repo/docs/walkthroughs/01-feature.md"
@@ -652,8 +652,8 @@ EOF
 
   local out_no_glossary
   out_no_glossary=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_no_glossary" ".decision" "deny" "Doc without glossary must deny gh pr create"
-  assert_contains "$(printf '%s' "$out_no_glossary" | jq -r '.reason')" "Glossary"
+  assert_json_field "$out_no_glossary" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Doc without glossary must deny gh pr create"
+  assert_contains "$(printf '%s' "$out_no_glossary" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "Glossary"
 
   # Fix doc with Technical Glossary
   cat << 'EOF' >> "$repo/docs/canon/arch.md"
@@ -670,7 +670,7 @@ EOF
   # Check 4: Missing or stale stamps -> deny
   local out_no_stamps
   out_no_stamps=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_no_stamps" ".decision" "deny" "Missing stamps must deny gh pr create"
+  assert_json_field "$out_no_stamps" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Missing stamps must deny gh pr create"
 
   # Create valid pr-review-pass.json for current codeTreeSha
   "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --workspace "$repo"
@@ -697,8 +697,8 @@ open(p, "w", encoding="utf-8").write(s.replace("## 4. Kritik İş Mantığı", e
 
   local out_driveby
   out_driveby=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_driveby" ".decision" "deny" "Drive-by file outside allowedFiles must deny"
-  assert_contains "$(printf '%s' "$out_driveby" | jq -r '.reason')" "allowedFiles"
+  assert_json_field "$out_driveby" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Drive-by file outside allowedFiles must deny"
+  assert_contains "$(printf '%s' "$out_driveby" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "allowedFiles"
 
   # Now fix: revert drive-by commit, update pr-review-pass.json to match HEAD
   git -C "$repo" reset --hard HEAD~1 --quiet
@@ -709,7 +709,7 @@ open(p, "w", encoding="utf-8").write(s.replace("## 4. Kritik İş Mantığı", e
   # All 5 checks satisfied -> allow!
   local out_all_pass
   out_all_pass=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_all_pass" ".decision" "allow" "When all 5 checks pass, gh pr create must be allowed"
+  assert_json_field "$out_all_pass" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "When all 5 checks pass, gh pr create must be allowed"
 }
 
 test_walkthrough_deep_file_coverage_and_local_merge_gate() {
@@ -744,7 +744,7 @@ EOF
 
   local p_pr_create
   p_pr_create=$(jq -nc --arg ws "$repo" --arg cmd "gh pr create --fill" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
 
   # Stamp pr-review-pass.json upfront so walkthrough gate is isolated
   "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high \
@@ -782,8 +782,8 @@ EOF
 
   local out_no_heading
   out_no_heading=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_no_heading" ".decision" "deny" "Walkthrough missing Dosya Bazlı Değişiklik Analizi heading must be denied"
-  assert_contains "$(printf '%s' "$out_no_heading" | jq -r '.reason')" "Dosya Bazlı Değişiklik Analizi"
+  assert_json_field "$out_no_heading" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Walkthrough missing Dosya Bazlı Değişiklik Analizi heading must be denied"
+  assert_contains "$(printf '%s' "$out_no_heading" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "Dosya Bazlı Değişiklik Analizi"
 
   # Case 2: Walkthrough omits src/OrderRepository.ts and deleted src/LegacyHelper.ts -> deny naming missing files
   cat << 'EOF' > "$repo/docs/walkthroughs/2026-11-12-orders.md"
@@ -817,9 +817,9 @@ EOF
 
   local out_missing_files
   out_missing_files=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_missing_files" ".decision" "deny" "Walkthrough omitting changed/deleted files must be denied"
+  assert_json_field "$out_missing_files" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Walkthrough omitting changed/deleted files must be denied"
   local reason_missing
-  reason_missing=$(printf '%s' "$out_missing_files" | jq -r '.reason')
+  reason_missing=$(printf '%s' "$out_missing_files" | jq -r '.hookSpecificOutput.permissionDecisionReason')
   assert_contains "$reason_missing" "src/OrderRepository.ts" "Deny reason must explicitly name missing src/OrderRepository.ts"
   assert_contains "$reason_missing" "src/LegacyHelper.ts" "Deny reason must explicitly name missing deleted file src/LegacyHelper.ts"
 
@@ -854,7 +854,7 @@ EOF
 
   local out_shallow
   out_shallow=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_shallow" ".decision" "deny" "Shallow 1-line summary walkthrough without Ne/Neden explanations must be denied"
+  assert_json_field "$out_shallow" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Shallow 1-line summary walkthrough without Ne/Neden explanations must be denied"
 
   # Case 3b: Partial laziness — 2 files have full H3 Ne/Neden, 3rd file has H3 heading with 1-word stub -> deny naming 3rd file
   cat << 'EOF' > "$repo/docs/walkthroughs/2026-11-12-orders.md"
@@ -895,8 +895,8 @@ EOF
 
   local out_partial_stub
   out_partial_stub=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_partial_stub" ".decision" "deny" "Per-file block with 1-word stub must be denied"
-  assert_contains "$(printf '%s' "$out_partial_stub" | jq -r '.reason')" "src/LegacyHelper.ts" "Deny reason must identify shallow file src/LegacyHelper.ts"
+  assert_json_field "$out_partial_stub" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Per-file block with 1-word stub must be denied"
+  assert_contains "$(printf '%s' "$out_partial_stub" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "src/LegacyHelper.ts" "Deny reason must identify shallow file src/LegacyHelper.ts"
 
   # Case 4: Walkthrough contains unedited template placeholder -> deny
   cat << 'EOF' > "$repo/docs/walkthroughs/2026-11-12-orders.md"
@@ -937,16 +937,16 @@ EOF
 
   local out_placeholder
   out_placeholder=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_placeholder" ".decision" "deny" "Walkthrough with leftover template placeholders must be denied"
+  assert_json_field "$out_placeholder" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Walkthrough with leftover template placeholders must be denied"
 
   # Also verify local git merge into main (no remote) denies before fixing walkthrough
   git -C "$repo" checkout main --quiet
   local p_local_merge
   p_local_merge=$(jq -nc --arg ws "$repo" --arg cmd "git merge feat/order-processing" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   local out_merge_deny
   out_merge_deny=$(printf '%s' "$p_local_merge" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_merge_deny" ".decision" "deny" "Local merge into main must also deny invalid/placeholder walkthrough"
+  assert_json_field "$out_merge_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Local merge into main must also deny invalid/placeholder walkthrough"
   git -C "$repo" checkout feat/order-processing --quiet
 
   # Case 5: Complete, deep engineering walkthrough covering 100% of non-exempt files -> allow!
@@ -1005,13 +1005,13 @@ EOF
   # Check gh pr create -> allow!
   local out_pr_allow
   out_pr_allow=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pr_allow" ".decision" "allow" "Comprehensive walkthrough covering all diff files must allow gh pr create"
+  assert_json_field "$out_pr_allow" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Comprehensive walkthrough covering all diff files must allow gh pr create"
 
   # Check local merge into main (no remote) -> allow!
   git -C "$repo" checkout main --quiet
   local out_merge_allow
   out_merge_allow=$(printf '%s' "$p_local_merge" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_merge_allow" ".decision" "allow" "Comprehensive walkthrough covering all diff files must allow local merge when no remote exists"
+  assert_json_field "$out_merge_allow" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Comprehensive walkthrough covering all diff files must allow local merge when no remote exists"
 }
 
 test_post_command_sets_pr_audit_flag_and_triggers_graphify_on_merge() {
@@ -1027,7 +1027,7 @@ test_post_command_sets_pr_audit_flag_and_triggers_graphify_on_merge() {
   # 1. Successful gh pr create triggers pr-audit-pending.json
   local p_pr_create
   p_pr_create=$(jq -nc --arg ws "$repo" --arg cmd "gh pr create --fill" --arg url "https://github.com/example/repo/pull/42" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}, toolOutput: {output: $url}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}, tool_response: {stdout: $url}}')
   local out_pr_create
   out_pr_create=$(printf '%s' "$p_pr_create" | "$POST_COMMAND_HOOKS")
   assert_eq "{}" "$out_pr_create" "PostToolUse must output {} on stdout"
@@ -1039,26 +1039,17 @@ test_post_command_sets_pr_audit_flag_and_triggers_graphify_on_merge() {
   assert_json_field "$state_dir/pr-audit-pending.json" ".auditDispatched" "false"
   assert_json_field "$state_dir/pr-audit-pending.json" ".prUrl" "https://github.com/example/repo/pull/42"
 
-  # 2. Failed gh pr create (error present) does NOT write flag
+  # 2. Quoted command string does NOT trigger pr-audit-pending.json
   rm -f "$state_dir/pr-audit-pending.json"
-  local p_pr_err
-  p_pr_err=$(jq -nc --arg ws "$repo" --arg cmd "gh pr create --fill" --arg err "GraphQL error: pull request already exists" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}, error: $err}')
-  local out_pr_err
-  out_pr_err=$(printf '%s' "$p_pr_err" | "$POST_COMMAND_HOOKS")
-  assert_eq "{}" "$out_pr_err" "PostToolUse must output {} on error"
-  [ ! -f "$state_dir/pr-audit-pending.json" ] || { echo "pr-audit-pending.json should not exist on command error" >&2; return 1; }
-
-  # 3. Quoted command string does NOT trigger pr-audit-pending.json
   local p_commit
   p_commit=$(jq -nc --arg ws "$repo" --arg cmd 'git commit -m "gh pr create"' \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}, toolOutput: {output: "commit created"}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}, tool_response: {stdout: "commit created"}}')
   local out_commit
   out_commit=$(printf '%s' "$p_commit" | "$POST_COMMAND_HOOKS")
   assert_eq "{}" "$out_commit" "PostToolUse must output {}"
   [ ! -f "$state_dir/pr-audit-pending.json" ] || { echo "Quoted command must not trigger pr-audit-pending.json" >&2; return 1; }
 
-  # 4. Trigger graphify on gh pr merge
+  # 3. Trigger graphify on gh pr merge
   local mock_log="$repo/.mock_graphify.log"
   local mock_graphify="$repo/mock-graphify.sh"
   cat << EOF > "$mock_graphify"
@@ -1070,7 +1061,7 @@ EOF
   mkdir -p "$repo/graphify-out"
   local p_merge
   p_merge=$(jq -nc --arg ws "$repo" --arg cmd "gh pr merge --auto --squash" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}, toolOutput: {output: "Merged"}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}, tool_response: {stdout: "Merged"}}')
 
   local out_merge
   out_merge=$(printf '%s' "$p_merge" | HARNESS_GRAPHIFY_BIN="$mock_graphify" "$POST_COMMAND_HOOKS")
@@ -1090,15 +1081,15 @@ EOF
     rm -f "$state_dir/pr-audit-pending.json"
     local p_post_parity out_post_parity
     p_post_parity=$(jq -nc --arg ws "$repo" --arg cmd "$post_cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}, toolOutput: {output: "https://github.com/o/r/pull/99\n"}}')
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}, tool_response: {stdout: "https://github.com/o/r/pull/99\n"}}')
     out_post_parity=$(printf '%s' "$p_post_parity" | HARNESS_GRAPHIFY_BIN="$mock_graphify" "$POST_COMMAND_HOOKS")
     assert_eq "{}" "$out_post_parity"
     [ -f "$state_dir/pr-audit-pending.json" ] || { echo "Expected pr-audit-pending.json for '$post_cmd'" >&2; return 1; }
     assert_json_field "$(cat "$state_dir/pr-audit-pending.json")" ".prUrl" "https://github.com/o/r/pull/99"
   done
 
-  # 5. Respect .harness-ignore
-  touch "$repo/.harness-ignore"
+  # 4. Respect plugin not enabled at project scope
+  rm -rf "$repo/.claude"
   rm -f "$mock_log"
   local out_ignored
   out_ignored=$(printf '%s' "$p_merge" | HARNESS_GRAPHIFY_BIN="$mock_graphify" "$POST_COMMAND_HOOKS")
@@ -1175,22 +1166,22 @@ EOF
   stamp_mutation_pass "$repo"
 
   local p_pr p_merge out_pr_no_imp out_pr_deny out_merge_deny out_pr_allow out_merge_allow
-  p_pr=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "gh pr create --fill"}}}')
-  p_merge=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "git merge feat/ui-card"}}}')
+  p_pr=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "gh pr create --fill"}}')
+  p_merge=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "git merge feat/ui-card"}}')
 
   # 1. Without Impeccable installed -> gh pr create is allowed even without ui-pass.json
   out_pr_no_imp=$(printf '%s' "$p_pr" | HARNESS_CONFIG_DIR="$mock_cfg" env -u HARNESS_IMPECCABLE_BIN -u HARNESS_IMPECCABLE_SKILL_DIR "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pr_no_imp" ".decision" "allow" "gh pr create must allow without ui-pass.json when Impeccable is not installed"
+  assert_json_field "$out_pr_no_imp" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "gh pr create must allow without ui-pass.json when Impeccable is not installed"
 
   # 2. With Impeccable installed & missing ui-pass.json -> both gh pr create and local git merge are denied
   out_pr_deny=$(printf '%s' "$p_pr" | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pr_deny" ".decision" "deny" "gh pr create must deny without ui-pass.json when Impeccable is installed"
-  assert_contains "$(printf '%s' "$out_pr_deny" | jq -r '.reason')" "ui stamp"
+  assert_json_field "$out_pr_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "gh pr create must deny without ui-pass.json when Impeccable is installed"
+  assert_contains "$(printf '%s' "$out_pr_deny" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "ui stamp"
 
   git -C "$repo" checkout main --quiet
   out_merge_deny=$(printf '%s' "$p_merge" | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_merge_deny" ".decision" "deny" "Local merge into main must deny without ui-pass.json when Impeccable is installed"
-  assert_contains "$(printf '%s' "$out_merge_deny" | jq -r '.reason')" "ui-pass.json"
+  assert_json_field "$out_merge_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Local merge into main must deny without ui-pass.json when Impeccable is installed"
+  assert_contains "$(printf '%s' "$out_merge_deny" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "ui-pass.json"
 
   # 3. Stamp ui-pass.json on feat/ui-card -> both gh pr create and local git merge allow
   git -C "$repo" checkout feat/ui-card --quiet
@@ -1198,7 +1189,7 @@ EOF
     "$STAMP_GATE" ui --workspace "$repo" --verdict PASS --p0 0 --p1 0
 
   out_pr_allow=$(printf '%s' "$p_pr" | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pr_allow" ".decision" "allow" "gh pr create must allow after ui-pass.json stamp"
+  assert_json_field "$out_pr_allow" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "gh pr create must allow after ui-pass.json stamp"
 
   git -C "$repo" checkout main --quiet
   # Incomplete scannedWebFiles must be caught even on main checkout where Card.tsx only exists on target branch
@@ -1207,30 +1198,30 @@ EOF
   ui_stamp_tmp=$(jq -c '.scannedWebFiles = []' "$ui_stamp_file")
   printf '%s\n' "$ui_stamp_tmp" > "$ui_stamp_file"
   out_merge_incomplete=$(printf '%s' "$p_merge" | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_merge_incomplete" ".decision" "deny" "Local merge into main must deny incomplete scannedWebFiles on newly added target-branch UI file"
-  assert_contains "$(printf '%s' "$out_merge_incomplete" | jq -r '.reason')" "scannedWebFiles"
+  assert_json_field "$out_merge_incomplete" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Local merge into main must deny incomplete scannedWebFiles on newly added target-branch UI file"
+  assert_contains "$(printf '%s' "$out_merge_incomplete" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "scannedWebFiles"
 
   git -C "$repo" checkout feat/ui-card --quiet
   HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" \
     "$STAMP_GATE" ui --workspace "$repo" --verdict PASS --p0 0 --p1 0
   git -C "$repo" checkout main --quiet
   out_merge_allow=$(printf '%s' "$p_merge" | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_merge_allow" ".decision" "allow" "Local merge into main must allow after ui-pass.json stamp"
+  assert_json_field "$out_merge_allow" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Local merge into main must allow after ui-pass.json stamp"
 
   # 4. Gate 5: impeccable live unsandboxed fallback guard
   local out_live_npx out_live_bin out_live_chat out_live_off
-  out_live_npx=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "npx impeccable live"}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_live_npx" ".decision" "deny" "npx impeccable live without IMPECCABLE_LIVE_COPY_AGENT must be denied"
-  assert_contains "$(printf '%s' "$out_live_npx" | jq -r '.reason')" "IMPECCABLE_LIVE_COPY_AGENT"
+  out_live_npx=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "npx impeccable live"}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_live_npx" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "npx impeccable live without IMPECCABLE_LIVE_COPY_AGENT must be denied"
+  assert_contains "$(printf '%s' "$out_live_npx" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "IMPECCABLE_LIVE_COPY_AGENT"
 
-  out_live_bin=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: ".agent/skills/impeccable/scripts/impeccable live"}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_live_bin" ".decision" "deny" "Direct impeccable live without IMPECCABLE_LIVE_COPY_AGENT must be denied"
+  out_live_bin=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: ".agent/skills/impeccable/scripts/impeccable live"}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_live_bin" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Direct impeccable live without IMPECCABLE_LIVE_COPY_AGENT must be denied"
 
-  out_live_chat=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "DO_NOT_TRACK=1 IMPECCABLE_LIVE_COPY_AGENT=chat npx impeccable live"}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_live_chat" ".decision" "allow" "impeccable live with IMPECCABLE_LIVE_COPY_AGENT=chat must be allowed"
+  out_live_chat=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "DO_NOT_TRACK=1 IMPECCABLE_LIVE_COPY_AGENT=chat npx impeccable live"}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_live_chat" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "impeccable live with IMPECCABLE_LIVE_COPY_AGENT=chat must be allowed"
 
-  out_live_off=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "export IMPECCABLE_LIVE_COPY_AGENT=off && impeccable live"}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_live_off" ".decision" "allow" "impeccable live after export IMPECCABLE_LIVE_COPY_AGENT=off must be allowed"
+  out_live_off=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "export IMPECCABLE_LIVE_COPY_AGENT=off && impeccable live"}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_live_off" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "impeccable live after export IMPECCABLE_LIVE_COPY_AGENT=off must be allowed"
 
   # 5. Live guard bypass hardening (npx -p, npm exec, pnpm dlx, unset, env -u, env -i)
   local bypass_cmd
@@ -1243,8 +1234,8 @@ EOF
     "IMPECCABLE_LIVE_COPY_AGENT=chat env -i npx impeccable live"
   do
     local out_byp_cmd
-    out_byp_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$bypass_cmd" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out_byp_cmd" ".decision" "deny" "Live guard must deny bypass: $bypass_cmd"
+    out_byp_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$bypass_cmd" '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+    assert_json_field "$out_byp_cmd" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Live guard must deny bypass: $bypass_cmd"
   done
 }
 
@@ -1299,17 +1290,17 @@ EOF
   "$STAMP_GATE" tdd --workspace "$repo" --verdict PASS --critical-gaps 0 --important-gaps 0 --provider agy-cli --model sonnet --effort high
 
   local p_pr p_merge out_pr_deny out_merge_deny out_pr_allow out_merge_allow
-  p_pr=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "gh pr create --fill"}}}')
-  p_merge=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "git merge feat/calc"}}}')
+  p_pr=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "gh pr create --fill"}}')
+  p_merge=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "git merge feat/calc"}}')
 
   out_pr_deny=$(printf '%s' "$p_pr" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pr_deny" ".decision" "deny" "gh pr create must deny without pr-review-pass.json even when legacy canon/security/tdd exist"
-  assert_contains "$(printf '%s' "$out_pr_deny" | jq -r '.reason')" "pr-review stamp"
+  assert_json_field "$out_pr_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "gh pr create must deny without pr-review-pass.json even when legacy canon/security/tdd exist"
+  assert_contains "$(printf '%s' "$out_pr_deny" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "pr-review stamp"
 
   git -C "$repo" checkout main --quiet
   out_merge_deny=$(printf '%s' "$p_merge" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_merge_deny" ".decision" "deny" "Local merge must deny without pr-review-pass.json"
-  assert_contains "$(printf '%s' "$out_merge_deny" | jq -r '.reason')" "pr-review-pass.json"
+  assert_json_field "$out_merge_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Local merge must deny without pr-review-pass.json"
+  assert_contains "$(printf '%s' "$out_merge_deny" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "pr-review-pass.json"
 
   # 2. Remove legacy stamps and stamp ONLY pr-review-pass.json -> both gh pr create and local git merge allow
   rm -f "$repo/.harness/state/feat-calc/canon-pass.json" \
@@ -1320,11 +1311,11 @@ EOF
   stamp_mutation_pass "$repo"
 
   out_pr_allow=$(printf '%s' "$p_pr" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pr_allow" ".decision" "allow" "gh pr create must allow with pr-review-pass.json alone (no legacy canon/security/tdd)"
+  assert_json_field "$out_pr_allow" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "gh pr create must allow with pr-review-pass.json alone (no legacy canon/security/tdd)"
 
   git -C "$repo" checkout main --quiet
   out_merge_allow=$(printf '%s' "$p_merge" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_merge_allow" ".decision" "allow" "Local merge must allow with pr-review-pass.json alone"
+  assert_json_field "$out_merge_allow" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Local merge must allow with pr-review-pass.json alone"
 
   # 3. Local merge must deny pr-review-pass.json tamper/non-zero/stale/allowedFiles states
   local pr_file="$repo/.harness/state/feat-calc/pr-review-pass.json"
@@ -1333,34 +1324,34 @@ EOF
 
   jq -c '.verdict = "FAIL" | .criticalCount = 0 | .importantCount = 0' <<<"$valid_pr_json" > "$pr_file"
   out_fail=$(printf '%s' "$p_merge" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_fail" ".decision" "deny" "Local merge must deny FAIL pr-review-pass.json"
-  assert_contains "$(printf '%s' "$out_fail" | jq -r '.reason')" "pr-review-pass.json"
+  assert_json_field "$out_fail" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Local merge must deny FAIL pr-review-pass.json"
+  assert_contains "$(printf '%s' "$out_fail" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "pr-review-pass.json"
 
   jq -c '.verdict = "PASS" | .criticalCount = 0 | .importantCount = 1' <<<"$valid_pr_json" > "$pr_file"
   out_imp=$(printf '%s' "$p_merge" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_imp" ".decision" "deny" "Local merge must deny importantCount=1 pr-review-pass.json"
+  assert_json_field "$out_imp" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Local merge must deny importantCount=1 pr-review-pass.json"
 
   jq -c '.verdict = "PASS" | .criticalCount = true | .importantCount = 0' <<<"$valid_pr_json" > "$pr_file"
   out_bool=$(printf '%s' "$p_merge" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_bool" ".decision" "deny" "Local merge must deny boolean criticalCount in pr-review-pass.json"
+  assert_json_field "$out_bool" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Local merge must deny boolean criticalCount in pr-review-pass.json"
 
   jq -c '.verdict = "PASS" | .criticalCount = 0 | .importantCount = "0"' <<<"$valid_pr_json" > "$pr_file"
   out_str=$(printf '%s' "$p_merge" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_str" ".decision" "deny" "Local merge must deny string importantCount in pr-review-pass.json"
+  assert_json_field "$out_str" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Local merge must deny string importantCount in pr-review-pass.json"
 
   jq -c '.verdict = "PASS" | .criticalCount = 0 | .importantCount = 0 | .codeTreeSha = "0000000000000000000000000000000000000000"' <<<"$valid_pr_json" > "$pr_file"
   out_stale=$(printf '%s' "$p_merge" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_stale" ".decision" "deny" "Local merge must deny stale codeTreeSha pr-review-pass.json"
+  assert_json_field "$out_stale" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Local merge must deny stale codeTreeSha pr-review-pass.json"
 
   jq -c '.allowedFiles = ["src/OtherOnly.ts"]' <<<"$valid_pr_json" > "$pr_file"
   local out_merge_scope
   out_merge_scope=$(printf '%s' "$p_merge" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_merge_scope" ".decision" "deny" "Local merge must deny file outside pr-review-pass.json allowedFiles"
-  assert_contains "$(printf '%s' "$out_merge_scope" | jq -r '.reason')" "allowedFiles"
+  assert_json_field "$out_merge_scope" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Local merge must deny file outside pr-review-pass.json allowedFiles"
+  assert_contains "$(printf '%s' "$out_merge_scope" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "allowedFiles"
 
   rm -f "$pr_file"
   out_missing=$(printf '%s' "$p_merge" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_missing" ".decision" "deny" "Local merge must deny missing pr-review-pass.json"
+  assert_json_field "$out_missing" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Local merge must deny missing pr-review-pass.json"
 
   # 4. Doc-only branch with pr-review-pass.json -> gh pr create allows
   git -C "$repo" checkout -b "docs/notes-only" --quiet
@@ -1406,7 +1397,7 @@ EOF
 
   local out_doc_pr
   out_doc_pr=$(printf '%s' "$p_pr" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_doc_pr" ".decision" "allow" "Doc-only PR with pr-review-pass.json must allow"
+  assert_json_field "$out_doc_pr" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Doc-only PR with pr-review-pass.json must allow"
 }
 
 test_quick_fix_track_exempts_pr_stamps_and_walkthrough_on_pr_and_local_merge() {
@@ -1448,12 +1439,12 @@ EOF
   git -C "$repo" commit -m "fix: update button labels across 3 UI files" --quiet
 
   local p_pr p_merge
-  p_pr=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "gh pr create --fill"}}}')
-  p_merge=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "git merge fix/ui-label"}}}')
+  p_pr=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "gh pr create --fill"}}')
+  p_merge=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "git merge fix/ui-label"}}')
 
   local out_before
   out_before=$(printf '%s' "$p_pr" | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_before" ".decision" "deny" "Unregistered branch must deny gh pr create without walkthrough/stamps"
+  assert_json_field "$out_before" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Unregistered branch must deny gh pr create without walkthrough/stamps"
 
   # 2. Register quick_fix track -> gh pr create & local git merge allow even on UI repo without ui-pass.json or walkthrough
   "$STAMP_GATE" quick-fix --confidence 0.94 --workspace "$repo"
@@ -1461,13 +1452,13 @@ EOF
 
   local out_qf_pr
   out_qf_pr=$(printf '%s' "$p_pr" | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_qf_pr" ".decision" "allow" "quick_fix branch must exempt walkthrough, pr-review-pass.json, and ui-pass.json on gh pr create"
+  assert_json_field "$out_qf_pr" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "quick_fix branch must exempt walkthrough, pr-review-pass.json, and ui-pass.json on gh pr create"
 
   # 3. Dirty working tree must STILL deny gh pr create under quick_fix
   echo "dirty" > "$repo/dirty.txt"
   local out_qf_dirty
   out_qf_dirty=$(printf '%s' "$p_pr" | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_qf_dirty" ".decision" "deny" "Dirty working tree must still deny gh pr create on quick_fix branch"
+  assert_json_field "$out_qf_dirty" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Dirty working tree must still deny gh pr create on quick_fix branch"
   rm -f "$repo/dirty.txt"
 
   # 4. Edited .md doc without Technical Glossary must STILL deny both gh pr create and local merge under quick_fix
@@ -1477,18 +1468,18 @@ EOF
 
   local out_qf_bad_doc out_qf_merge_bad_doc
   out_qf_bad_doc=$(printf '%s' "$p_pr" | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_qf_bad_doc" ".decision" "deny" "quick_fix branch must still enforce Technical Glossary on edited .md docs (PR)"
-  assert_contains "$(printf '%s' "$out_qf_bad_doc" | jq -r '.reason')" "Glossary"
+  assert_json_field "$out_qf_bad_doc" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "quick_fix branch must still enforce Technical Glossary on edited .md docs (PR)"
+  assert_contains "$(printf '%s' "$out_qf_bad_doc" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "Glossary"
 
   git -C "$repo" checkout main --quiet
   out_qf_merge_bad_doc=$(printf '%s' "$p_merge" | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_qf_merge_bad_doc" ".decision" "deny" "quick_fix branch must still enforce Technical Glossary on edited .md docs (local merge)"
-  assert_contains "$(printf '%s' "$out_qf_merge_bad_doc" | jq -r '.reason')" "Glossary"
+  assert_json_field "$out_qf_merge_bad_doc" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "quick_fix branch must still enforce Technical Glossary on edited .md docs (local merge)"
+  assert_contains "$(printf '%s' "$out_qf_merge_bad_doc" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "Glossary"
 
   # 5. Opening PR directly from main must STILL deny even if main had track.json=quick_fix
   local out_qf_main_pr
   out_qf_main_pr=$(printf '%s' "$p_pr" | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_qf_main_pr" ".decision" "deny" "gh pr create from main must still deny"
+  assert_json_field "$out_qf_main_pr" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "gh pr create from main must still deny"
 
   # Fix doc glossary -> both gh pr create and local git merge allow
   git -C "$repo" checkout fix/ui-label --quiet
@@ -1505,11 +1496,11 @@ EOF
 
   local out_qf_pr_ok out_qf_merge_ok
   out_qf_pr_ok=$(printf '%s' "$p_pr" | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_qf_pr_ok" ".decision" "allow" "quick_fix branch with valid doc glossary must allow gh pr create"
+  assert_json_field "$out_qf_pr_ok" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "quick_fix branch with valid doc glossary must allow gh pr create"
 
   git -C "$repo" checkout main --quiet
   out_qf_merge_ok=$(printf '%s' "$p_merge" | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_qf_merge_ok" ".decision" "allow" "quick_fix branch must allow remote-less local git merge without walkthrough or stamps"
+  assert_json_field "$out_qf_merge_ok" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "quick_fix branch must allow remote-less local git merge without walkthrough or stamps"
 
   # 6. Linked worktree strict precedence & non-ancestor branch reuse safety on local git merge
   local wt_parent wt_qf wt_norm
@@ -1530,9 +1521,9 @@ EOF
   "$STAMP_GATE" quick-fix --workspace "$wt_qf"
 
   local out_wt_qf_merge
-  out_wt_qf_merge=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "git merge feat/wt-qf"}}}' \
+  out_wt_qf_merge=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "git merge feat/wt-qf"}}' \
     | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_wt_qf_merge" ".decision" "allow" "Active linked worktree track.json=quick_fix must take strict precedence over main repo state"
+  assert_json_field "$out_wt_qf_merge" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Active linked worktree track.json=quick_fix must take strict precedence over main repo state"
 
   # Reverse strict precedence: main repo has quick_fix, wt_norm has small_change without stamps -> MUST deny!
   git -C "$repo" worktree add "$wt_norm" -b "feat/wt-norm" --quiet
@@ -1546,9 +1537,9 @@ EOF
   "$STAMP_GATE" track --class small_change --workspace "$wt_norm"
 
   local out_wt_norm_merge
-  out_wt_norm_merge=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "git merge feat/wt-norm"}}}' \
+  out_wt_norm_merge=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "git merge feat/wt-norm"}}' \
     | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_BIN="$mock_bin" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_wt_norm_merge" ".decision" "deny" "Active linked worktree non-quick_fix track.json must override stale main repo quick_fix"
+  assert_json_field "$out_wt_norm_merge" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Active linked worktree non-quick_fix track.json must override stale main repo quick_fix"
 
   # Non-ancestor recordedHeadOid on reused branch slug must NOT grant quick_fix exemption
   git -C "$repo" checkout -b "feat/reused-slug" --quiet
@@ -1567,12 +1558,12 @@ EOF
   git -C "$repo" checkout main --quiet
 
   local out_reused_merge
-  out_reused_merge=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "git merge feat/reused-slug"}}}' \
+  out_reused_merge=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "git merge feat/reused-slug"}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_reused_merge" ".decision" "deny" "Stale quick_fix track.json with non-ancestor recordedHeadOid must be ignored on local merge"
+  assert_json_field "$out_reused_merge" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Stale quick_fix track.json with non-ancestor recordedHeadOid must be ignored on local merge"
 }
 
-test_circuit_breaker_and_late_quick_fix_force_ask_guards() {
+test_circuit_breaker_and_late_quick_fix_ask_guards() {
   export HARNESS_DISABLE_DAEMON=1
   local repo
   repo=$(make_temp_repo)
@@ -1606,7 +1597,7 @@ EOF
   git -C "$repo" commit -m "feat: add App.ts" --quiet
 
   local cmd out_cmd
-  # 1. Manual pr-review PASS / --reset-rounds / --circuit-breaker-override / pr-review-reset -> force_ask
+  # 1. Manual pr-review PASS / --reset-rounds / --circuit-breaker-override / pr-review-reset -> ask
   for cmd in \
     "./scripts/stamp-gate.sh pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus" \
     "./scripts/stamp-gate.sh pr-review --verdict=PASS --critical=0 --important=0 --provider=agy-cli --model=opus" \
@@ -1629,8 +1620,8 @@ EOF
     "python3 scripts/lib/harness_core.py external-review --kind pre-pr --reset-r" \
     "python3 -Bm scripts.lib.harness_core external-review --kind pre-pr --reset-r"
   do
-    out_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out_cmd" ".decision" "force_ask" "Tamper-proof guard must return force_ask for: $cmd"
+    out_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+    assert_json_field "$out_cmd" '.hookSpecificOutput.permissionDecision // "allow"' "ask" "Tamper-proof guard must return ask for: $cmd"
   done
 
   # Non-tampering Python module/script commands must remain allowed
@@ -1639,11 +1630,11 @@ EOF
     "python3 -Bm scripts.lib.harness_core external-review --kind pre-pr --plan docs/p.md" \
     "python3 -Bc 'print(\"ok\")'"
   do
-    out_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out_cmd" ".decision" "allow" "Non-tampering Python command must remain allowed: $cmd"
+    out_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+    assert_json_field "$out_cmd" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Non-tampering Python command must remain allowed: $cmd"
   done
 
-  # 2. Shell deletion/move/redirection/cp targeting .harness/state / wildcards / protected files -> force_ask, while .harness/logs/* & read-only cp -> allow
+  # 2. Shell deletion/move/redirection/cp targeting .harness/state / wildcards / protected files -> ask, while .harness/logs/* & read-only cp -> allow
   for cmd in \
     "rm .harness/state/feat-breaker-guards/pre-pr-review.json" \
     "rm -rf .harness/state/feat-breaker-guards" \
@@ -1675,8 +1666,8 @@ EOF
     "echo '{}' > .Harness/State/feat-breaker-guards/Track.json" \
     "bash -c 'echo {} > .harness/state/feat-breaker-guards/track.json'"
   do
-    out_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out_cmd" ".decision" "force_ask" "Protected state file shell tamper must return force_ask for: $cmd"
+    out_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+    assert_json_field "$out_cmd" '.hookSpecificOutput.permissionDecision // "allow"' "ask" "Protected state file shell tamper must return ask for: $cmd"
   done
 
   for cmd in \
@@ -1689,8 +1680,8 @@ EOF
     "cp -b -S.txt .harness/state/feat-breaker-guards/pr-review-pass.json /tmp/backup.json" \
     "echo ok > .harness/logs/last.log"
   do
-    out_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out_cmd" ".decision" "allow" "Harness logs / read-only cp must remain allowed: $cmd"
+    out_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+    assert_json_field "$out_cmd" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Harness logs / read-only cp must remain allowed: $cmd"
   done
 
   # 3. Clean quick_fix branch -> allow (even though base branch had base-only.md spec!)
@@ -1700,16 +1691,16 @@ EOF
     "python3 scripts/lib/harness_core.py track-register --class quick_fix" \
     "./scripts/stamp-gate.sh track --class small_change"
   do
-    out_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out_cmd" ".decision" "allow" "Clean track/quick-fix registration must allow: $cmd"
+    out_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+    assert_json_field "$out_cmd" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Clean track/quick-fix registration must allow: $cmd"
   done
 
   # Re-registering quick_fix when track.json is already quick_fix -> allow
   "$STAMP_GATE" quick-fix --workspace "$repo"
-  out_cmd=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "./scripts/stamp-gate.sh quick-fix"}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_cmd" ".decision" "allow" "Re-running quick-fix on existing quick_fix track must allow"
+  out_cmd=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "./scripts/stamp-gate.sh quick-fix"}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_cmd" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Re-running quick-fix on existing quick_fix track must allow"
 
-  # 4. Existing non-quick_fix track.json -> late quick_fix returns force_ask
+  # 4. Existing non-quick_fix track.json -> late quick_fix returns ask
   "$STAMP_GATE" track --class small_change --workspace "$repo"
   for cmd in \
     "./scripts/stamp-gate.sh quick-fix" \
@@ -1719,37 +1710,37 @@ EOF
     "python3 scripts/lib/harness_core.py track-register --cl=quick_fix" \
     "python3 -Bm scripts.lib.harness_core track-register --cl quick_fix"
   do
-    out_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out_cmd" ".decision" "force_ask" "Late quick_fix after non-quick_fix track.json must return force_ask: $cmd"
+    out_cmd=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+    assert_json_field "$out_cmd" '.hookSpecificOutput.permissionDecision // "allow"' "ask" "Late quick_fix after non-quick_fix track.json must return ask: $cmd"
   done
 
-  # 5. Existing pre-pr-review.json -> late quick_fix returns force_ask
+  # 5. Existing pre-pr-review.json -> late quick_fix returns ask
   local state_dir
   state_dir="$repo/.harness/state/feat-breaker-guards"
   rm -f "$state_dir/track.json"
   printf '{"status":"ok","kind":"pre-pr","completedRounds":1,"circuitBreakerTripped":false}\n' > "$state_dir/pre-pr-review.json"
-  out_cmd=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "./scripts/stamp-gate.sh quick-fix"}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_cmd" ".decision" "force_ask" "Late quick_fix when pre-pr-review.json exists must return force_ask"
+  out_cmd=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "./scripts/stamp-gate.sh quick-fix"}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_cmd" '.hookSpecificOutput.permissionDecision // "allow"' "ask" "Late quick_fix when pre-pr-review.json exists must return ask"
   rm -f "$state_dir/pre-pr-review.json"
 
-  # 6. Spec/Plan file in untracked git status OR committed branch diff -> late quick_fix returns force_ask
+  # 6. Spec/Plan file in untracked git status OR committed branch diff -> late quick_fix returns ask
   mkdir -p "$repo/docs/superpowers/plans"
   printf '# New Plan\n\n## Teknik Terimler Sözlüğü\n\n| T | A |\n| :--- | :--- |\n| P | Plan |\n' > "$repo/docs/superpowers/plans/2026-12-08-new.md"
-  out_cmd=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "./scripts/stamp-gate.sh quick-fix"}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_cmd" ".decision" "force_ask" "quick-fix with untracked plan file in git status must return force_ask"
+  out_cmd=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "./scripts/stamp-gate.sh quick-fix"}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_cmd" '.hookSpecificOutput.permissionDecision // "allow"' "ask" "quick-fix with untracked plan file in git status must return ask"
 
   git -C "$repo" add docs/superpowers/plans/2026-12-08-new.md
   git -C "$repo" commit -m "docs: add branch plan" --quiet
-  out_cmd=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "./scripts/stamp-gate.sh quick-fix"}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_cmd" ".decision" "force_ask" "quick-fix with committed plan file in branch diff must return force_ask"
+  out_cmd=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "./scripts/stamp-gate.sh quick-fix"}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_cmd" '.hookSpecificOutput.permissionDecision // "allow"' "ask" "quick-fix with committed plan file in branch diff must return ask"
 
-  # 7. Accumulation precedence: later deny segment must beat earlier force_ask segment!
+  # 7. Accumulation precedence: later deny segment must beat earlier ask segment!
   local out_prec1 out_prec2
-  out_prec1=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "./scripts/stamp-gate.sh pr-review --reset-rounds && git push origin main"}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_prec1" ".decision" "deny" "Later deny segment (git push origin main) must win over earlier force_ask segment"
+  out_prec1=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "./scripts/stamp-gate.sh pr-review --reset-rounds && git push origin main"}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_prec1" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Later deny segment (git push origin main) must win over earlier ask segment"
 
-  out_prec2=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "rm -f .harness/state/feat-breaker-guards/pre-pr-review.json && gh pr create --fill"}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_prec2" ".decision" "deny" "Later deny segment (gh pr create) must win over earlier state-rm force_ask segment"
+  out_prec2=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "rm -f .harness/state/feat-breaker-guards/pre-pr-review.json && gh pr create --fill"}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_prec2" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Later deny segment (gh pr create) must win over earlier state-rm ask segment"
 
   # 8. Direct harness_core.py CLI execution must reject abbreviated flags (allow_abbrev=False -> exit 2)
   local rc_abbr=0
@@ -1789,6 +1780,74 @@ EOF
   set -e
   assert_eq "2" "$rc_abbr" "harness_core -Bm pr-review-stamp --verd PASS must exit 2 under allow_abbrev=False"
   [ ! -f "$state_dir/pr-review-pass.json" ] || { echo "Rejected -Bm --verd PASS must not write pr-review-pass.json" >&2; return 1; }
+}
+
+test_harness_outputs_never_staged() {
+  [ -x "$PRE_COMMAND_GUARD" ] || { echo "pre-command-guard.sh missing or not executable: $PRE_COMMAND_GUARD" >&2; return 1; }
+  export HARNESS_DISABLE_DAEMON=1
+
+  local repo
+  repo=$(make_temp_repo)
+  echo "init" > "$repo/README.md"
+  git -C "$repo" add README.md
+  git -C "$repo" commit -m "chore: init" --quiet
+  git -C "$repo" checkout -b "feat/outputs" --quiet
+
+  local link="$repo.link"
+  ln -s "$repo" "$link"
+  echo "$link" >> "$_HARNESS_TEMP_TRACKER"
+
+  _check_staging() {
+    local cwd="$1" entry cmd expected out
+    shift
+    for entry in "$@"; do
+      cmd="${entry%%:::*}"
+      expected="${entry##*:::}"
+      out=$(jq -nc --arg ws "$cwd" --arg cmd "$cmd" '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+      assert_eq "$expected" "$(hook_decision "$out")" "Harness output staging guard (cwd $cwd): $cmd"
+      if [ "$expected" = "deny" ]; then
+        assert_json_field "$out" ".hookSpecificOutput.permissionDecisionReason" "Harness çıktıları (docs/superpowers, docs/walkthroughs, docs/canon, docs/parking-lot.md, .harness/) git'e eklenemez." "Harness output staging deny reason: $cmd"
+      fi
+    done
+  }
+
+  # 1. Explicit output paths, forced paths, and broad adds while docs/ is not gitignored
+  _check_staging "$repo" \
+    "git add docs/walkthroughs/a.md:::deny" \
+    "git add -f .harness/x:::deny" \
+    "git add -f docs/walkthroughs/x.md:::deny" \
+    "git commit docs/canon/glossary.md -m wip:::deny" \
+    "git add .:::deny" \
+    "git add src/a.ts:::allow"
+
+  # 2. Symlinked cwd or symlinked absolute path must still resolve to the outputs
+  _check_staging "$link" "git add -f docs/walkthroughs/a.md:::deny"
+  _check_staging "$repo" "git add -f $link/docs/walkthroughs/a.md:::deny"
+
+  # 3. All six prefixes gitignored and no tracked outputs -> broad adds allowed
+  printf '%s\n' docs/superpowers/specs/ docs/superpowers/plans/ docs/walkthroughs/ docs/canon/ docs/parking-lot.md .harness/ > "$repo/.gitignore"
+  _check_staging "$repo" "git add .:::allow" "git commit -am wip:::allow"
+
+  # 4. Already-tracked output (e.g. committed under agy) modified -> commit -a / add -u / commit . denied
+  mkdir -p "$repo/docs/walkthroughs"
+  echo "old" > "$repo/docs/walkthroughs/w.md"
+  git -C "$repo" add -f docs/walkthroughs/w.md
+  git -C "$repo" commit -m "chore: legacy walkthrough" --quiet
+  echo "new" > "$repo/docs/walkthroughs/w.md"
+  _check_staging "$repo" \
+    "git commit -am wip:::deny" \
+    "git commit --all -m wip:::deny" \
+    "git add -u:::deny" \
+    "git commit . -m wip:::deny" \
+    "git add src/a.ts:::allow"
+
+  # 5. Whole-tree flags from a subdirectory still see the tracked-modified output
+  mkdir -p "$repo/src"
+  _check_staging "$repo/src" \
+    "git commit -am wip:::deny" \
+    "git add -u:::deny" \
+    "git add -A:::deny"
+  _check_staging "$repo" "git -C src commit -am wip:::deny"
 }
 
 run_tests "$@"
