@@ -1798,16 +1798,23 @@ test_harness_outputs_never_staged() {
   echo "$link" >> "$_HARNESS_TEMP_TRACKER"
 
   _check_staging() {
-    local cwd="$1" entry cmd expected out
+    local cwd="$1" entry cmd expected out reason
     shift
     for entry in "$@"; do
       cmd="${entry%%:::*}"
       expected="${entry##*:::}"
       out=$(jq -nc --arg ws "$cwd" --arg cmd "$cmd" '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
-      assert_eq "$expected" "$(hook_decision "$out")" "Harness output staging guard (cwd $cwd): $cmd"
-      if [ "$expected" = "deny" ]; then
-        assert_json_field "$out" ".hookSpecificOutput.permissionDecisionReason" "Harness çıktıları (docs/superpowers, docs/walkthroughs, docs/canon, docs/parking-lot.md, .harness/) git'e eklenemez." "Harness output staging deny reason: $cmd"
-      fi
+      assert_eq "${expected%%-*}" "$(hook_decision "$out")" "Harness output staging guard (cwd $cwd): $cmd"
+      reason=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // empty')
+      case "$expected" in
+        deny)
+          assert_eq "Harness çıktıları (docs/superpowers, docs/walkthroughs, docs/canon, docs/parking-lot.md, .harness/) git'e eklenemez." "$reason" "Explicit/forced output staging deny reason: $cmd" ;;
+        deny-ignore)
+          assert_contains "$reason" "$REPO_ROOT/scripts/harness-doctor.sh --fix --only gitignore" "Not-ignored broad add must point at the gitignore fix: $cmd" ;;
+        deny-tracked)
+          assert_contains "$reason" "git rm --cached" "Tracked output staging must point at git rm --cached: $cmd"
+          assert_contains "$reason" "docs/walkthroughs/w.md" "Tracked output staging must name the tracked path: $cmd" ;;
+      esac
     done
   }
 
@@ -1817,7 +1824,7 @@ test_harness_outputs_never_staged() {
     "git add -f .harness/x:::deny" \
     "git add -f docs/walkthroughs/x.md:::deny" \
     "git commit docs/canon/glossary.md -m wip:::deny" \
-    "git add .:::deny" \
+    "git add .:::deny-ignore" \
     "git add src/a.ts:::allow"
 
   # 2. Symlinked cwd or symlinked absolute path must still resolve to the outputs
@@ -1828,26 +1835,26 @@ test_harness_outputs_never_staged() {
   printf '%s\n' docs/superpowers/specs/ docs/superpowers/plans/ docs/walkthroughs/ docs/canon/ docs/parking-lot.md .harness/ > "$repo/.gitignore"
   _check_staging "$repo" "git add .:::allow" "git commit -am wip:::allow"
 
-  # 4. Already-tracked output (e.g. committed under agy) modified -> commit -a / add -u / commit . denied
+  # 4. Already-tracked output (committed before it was ignored) modified -> commit -a / add -u / commit . denied
   mkdir -p "$repo/docs/walkthroughs"
   echo "old" > "$repo/docs/walkthroughs/w.md"
   git -C "$repo" add -f docs/walkthroughs/w.md
   git -C "$repo" commit -m "chore: legacy walkthrough" --quiet
   echo "new" > "$repo/docs/walkthroughs/w.md"
   _check_staging "$repo" \
-    "git commit -am wip:::deny" \
-    "git commit --all -m wip:::deny" \
-    "git add -u:::deny" \
-    "git commit . -m wip:::deny" \
+    "git commit -am wip:::deny-tracked" \
+    "git commit --all -m wip:::deny-tracked" \
+    "git add -u:::deny-tracked" \
+    "git commit . -m wip:::deny-tracked" \
     "git add src/a.ts:::allow"
 
   # 5. Whole-tree flags from a subdirectory still see the tracked-modified output
   mkdir -p "$repo/src"
   _check_staging "$repo/src" \
-    "git commit -am wip:::deny" \
-    "git add -u:::deny" \
-    "git add -A:::deny"
-  _check_staging "$repo" "git -C src commit -am wip:::deny"
+    "git commit -am wip:::deny-tracked" \
+    "git add -u:::deny-tracked" \
+    "git add -A:::deny-tracked"
+  _check_staging "$repo" "git -C src commit -am wip:::deny-tracked"
 }
 
 run_tests "$@"
