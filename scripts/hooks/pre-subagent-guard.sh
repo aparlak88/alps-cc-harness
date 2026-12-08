@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Alps CC Harness - PreToolUse Hybrid jev & Gemini 4 Parent-Aware Subagent Lock (pre-subagent-guard.sh)
+# Alps CC Harness - PreToolUse Parent-Aware Agent / Workflow Model & Effort Lock (pre-subagent-guard.sh)
 # Queries warm harness-daemon over Unix socket and fails closed to harness_core.py fallback.
 set -euo pipefail
 

@@ -151,7 +151,7 @@ cmd_dispatch() {
     effort="$explicit_effort"
   fi
 
-  model="$(harness_resolve_subagent_model "$parent_model" "$tier" "" "false")"
+  model="$(harness_resolve_subagent_model "$parent_model" "$tier" "$(harness_detect_parent_effort_hint "${CLAUDE_EFFORT:-}")")"
 
   python3 -B "$(harness_core_python)" dispatch-register \
     --workspace "$WORKSPACE" \
@@ -166,7 +166,6 @@ cmd_dispatch() {
 cmd_select_model() {
   local tier=""
   local parent_model="${HARNESS_PARENT_MODEL:-}"
-  local caller_model=""
   local explicit_effort=""
 
   while [ $# -gt 0 ]; do
@@ -187,15 +186,6 @@ cmd_select_model() {
         ;;
       --parent-model=*)
         parent_model="${1#--parent-model=}"
-        shift
-        ;;
-      --caller-model)
-        [ $# -ge 2 ] || { echo "Error: --caller-model requires a model tier" >&2; exit 1; }
-        caller_model="$2"
-        shift 2
-        ;;
-      --caller-model=*)
-        caller_model="${1#--caller-model=}"
         shift
         ;;
       --effort)
@@ -228,21 +218,17 @@ cmd_select_model() {
     effort="$explicit_effort"
   fi
 
-  local family model effort_hint deprecated_flag="false"
+  local family model effort_hint
   family="$(harness_classify_parent_model "$parent_model")"
-  model="$(harness_resolve_subagent_model "$parent_model" "$tier" "$caller_model" "false")"
-  effort_hint="$(harness_detect_parent_effort_hint "$parent_model")"
-  if harness_is_deprecated_model "$parent_model"; then
-    deprecated_flag="true"
-  fi
+  effort_hint="$(harness_detect_parent_effort_hint "${CLAUDE_EFFORT:-}")"
+  model="$(harness_resolve_subagent_model "$parent_model" "$tier" "$effort_hint")"
 
   jq -nc \
     --arg tier "$tier" \
     --arg parentModel "$parent_model" \
     --arg parentFamily "$family" \
     --arg parentEffortHint "$effort_hint" \
-    --argjson deprecated "$deprecated_flag" \
     --arg model "$model" \
     --arg effort "$effort" \
-    '{tier: $tier, parentModel: $parentModel, parentFamily: $parentFamily, parentEffortHint: $parentEffortHint, deprecated: $deprecated, model: $model, effortProfile: $effort}'
+    '{tier: $tier, parentModel: $parentModel, parentFamily: $parentFamily, parentEffortHint: $parentEffortHint, model: $model, effortProfile: $effort}'
 }

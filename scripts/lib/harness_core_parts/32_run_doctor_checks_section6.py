@@ -720,12 +720,6 @@ def build_session_start_payload(
         "  - All documentation must conclude with a ## Teknik Terimler Sözlüğü or ## Technical Glossary section.",
     ]
 
-    if is_deprecated_parent_model(parent_model):
-        lines.append(
-            f"[MODEL DEPRECATION WARNING] Active model '{parent_model_display}' retires on 2026-11-30. "
-            "Migrate to Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, Claude 5.5, or Orchestrator (Neon/Carbon)."
-        )
-
     live_head = get_head_oid(workspace)
     if branch in ("main", "master") and live_head != "UNBORN":
         lines.append(
@@ -818,11 +812,6 @@ def build_session_start_payload(
                 lines.append(f"[DAEMON MOBILE CRASH] Recent iOS crash detected ({report_name}): {summary_preview}")
         except Exception:
             pass
-
-    if _has_explicit_swarm_slash_command(str(hook_input.get("lastUserInput") or "")):
-        lines.append(
-            f"[SWARM UNSUPPORTED] {SWARM_UNSUPPORTED_REASON} Standart Faz 2 (jev_classify) iş akışı üzerinden ilerleyin."
-        )
 
     return {"additionalContext": "\n".join(lines)}
 

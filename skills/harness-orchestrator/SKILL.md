@@ -54,11 +54,11 @@ Kodlama aşamasına geçmeden önce `main` dalında doğrudan kod yazımı `pre-
 
 ---
 
-## 4. Hibrit `jev` ve Gemini 4 / `Orchestrator` Duyarlı Alt Ajan Yönlendirme
+## 4. Hibrit `jev` ve Ana Oturum Duyarlı Alt Ajan Yönlendirme
 
-Antigravity'nin `invoke_subagent` ve `run_workflow` (`agent(model=...)`) araçları yalnızca `inherit | flash_lite | flash | pro` katmanlarını kabul eder (`pro` = frontier Gemini 4 katmanı, `flash` = hızlı yürütme katmanı, `inherit` = ana oturumun aktif modeli). **Not:** `Gemini 4 Argon`, `Gemini 3.8 Flash`, `GPT-OSS-120b` ve `Claude 4.6` modelleri **30 Kasım 2026**'da emekliye ayrılır (`SessionStart` uyarısı verilir).
+Claude Code `Agent` aracı ve `Workflow` betiklerindeki `agent({model: ...})` çağrıları yalnızca `inherit | haiku | sonnet | opus` modellerini kabul eder (`inherit` = ana oturumun aktif modeli). Harness'ın yasakladığı bir modeli `model` alanında taşıyan `Agent` çağrısı ve bu dört değer dışında bir `model:` değeri içeren `Workflow` betiği reddedilir (`deny`).
 
-Her dinamik `invoke_subagent` çağrısından önce, işin karmaşıklığına göre `stamp-gate.sh dispatch` çalıştırarak yönlendirme kararını kaydedin:
+Her dinamik `Agent` çağrısından önce, işin karmaşıklığına göre `stamp-gate.sh dispatch` çalıştırarak yönlendirme kararını kaydedin (`--role`, `Agent` çağrısının `description` alanıyla; `--type`, `subagent_type` alanıyla aynı olmalıdır):
 
 ```bash
 ./scripts/stamp-gate.sh dispatch \
@@ -68,13 +68,19 @@ Her dinamik `invoke_subagent` çağrısından önce, işin karmaşıklığına g
   [--effort "LOW|MEDIUM|HIGH|XHIGH|MAX"]
 ```
 
-Ana Oturum (`HOOK_INPUT.modelName`) Duyarlı Katman Eşlemesi:
-- **`trivial_lookup` (`LOW`):** Tüm ana oturumlarda `flash_lite`.
-- **`bounded_execution` (`MEDIUM` / `XHIGH`):** `Orchestrator` (`Neon`/`Carbon`), **Gemini 4 Hydrogen**, `Claude Sonnet 5.5` ve `frontier_low` (`Neon/Carbon/Opus Low`) oturumlarında `inherit`; **Gemini 4 Neon**, **Gemini 4 Carbon**, `Claude Opus 5.5` ve `custom` oturumlarında `pro`; eski `3.8 Flash` ve `unset` oturumlarında `flash`.
-- **`multi_module_integration` (`HIGH`, on-demand `canon-auditor` tabanı):** `Orchestrator`, **Gemini 4 Hydrogen**, `Claude Sonnet 5.5`, `frontier_low` ve `Flash` oturumlarında `pro` (yürütme turundaki Executor'ın miras alınmasını önler); `Neon` ve `Carbon` oturumlarında varsayılan `pro` (açık `Model: "inherit"` verilirse korunur); `Claude Opus 5.5` ve `custom` oturumlarında `inherit`.
-- **`critical_architecture_or_audit` (`MAX`, `pr-auditor` ve on-demand `security-reviewer`):** `Neon`, `Carbon`, `Claude Opus 5.5` ve `custom` oturumlarında `inherit` (tekil frontier oturumlarda düşürülmez; `Neon/Hydrogen (Extra)` için `pr-auditor` varsayılan eforu `XHIGH` olur); **`Orchestrator`**, `Hydrogen`, `Claude Sonnet 5.5`, `frontier_low` ve `Flash` oturumlarında `pro` (Executor turundaki denetimler frontier `pro` katmanına kilitlenir).
+Ana oturum modeli `SessionStart` sırasında `.harness/state/` altındaki oturum durum dosyasına yazılır; ana oturum eforu canlı `PreToolUse` girdisinden okunur. Ana Oturum Duyarlı Model Eşlemesi:
 
-`pre-subagent-guard.sh` (`invoke_subagent|swarm|run_workflow`) tüm `swarm` araç çağrılarını koşulsuz reddeder; `invoke_subagent` çağrılarında canlı `HOOK_INPUT.modelName` alanını ve dispatch kaydını okuyup (`consumed: true`) Antigravity `overwrite` ile model ve `[EFFORT_PROFILE: ...]` başlığını kilitler.
+| Katman (varsayılan efor) | `opus` / `custom` | `sonnet` | `opusplan` | `haiku` / `unset` |
+|---|---|---|---|---|
+| `trivial_lookup` (`LOW`) | `haiku` | `haiku` | `haiku` | `haiku` |
+| `bounded_execution` (`MEDIUM`) | `opus` | `inherit` | `inherit` | `sonnet` |
+| `multi_module_integration` (`HIGH`, on-demand `canon-auditor` tabanı) | `inherit` | `opus` | `opus` | `opus` |
+| `critical_architecture_or_audit` (`MAX`, `pr-auditor` ve on-demand `security-reviewer`) | `inherit` | `opus` | `opus` | `opus` |
+
+- Düşük eforlu (`low`) `opus` oturumu `sonnet` sütununu kullanır.
+- Ana oturum eforu `xhigh` ise `pr-auditor` varsayılan eforu `XHIGH` olur.
+
+`pre-subagent-guard.sh` (`Agent|Workflow`), `Agent` çağrılarında ana oturum modelini ve dispatch kaydını okuyup (`consumed: true`) `updatedInput` ile `model` (`inherit` ise `model` alanı kaldırılır), `effort` ve `[EFFORT_PROFILE: ...]` başlığını kilitler.
 
 ---
 

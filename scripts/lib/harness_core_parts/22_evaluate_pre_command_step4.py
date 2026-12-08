@@ -432,8 +432,6 @@ EFFORT_PROFILE_HEADERS = {
     "XHIGH": "[EFFORT_PROFILE: XHIGH — Derin çok adımlı muhakeme uygula; katman sözleşmelerini, tip güvenliğini ve tüm hata/kenar yollarını uçtan uca doğrula.]",
     "MAX": "[EFFORT_PROFILE: MAX — Sıfır varsayım; tüm bağımlılık zincirini, karşı-örnekleri ve güvenlik/kanon değişmezlerini satır satır kanıtla.]",
 }
-SWARM_UNSUPPORTED_REASON = "Bu harness'ın kurulu olduğu projelerde swarm kullanımı desteklenmiyor."
-SWARM_SLASH_CMD_RE = re.compile(r"(?:^|\s)/swarm(?:\s|$)", re.IGNORECASE)
 TIER_DEFAULT_EFFORT = {
     "trivial_lookup": "LOW",
     "bounded_execution": "MEDIUM",
@@ -456,14 +454,5 @@ def default_effort_for_tier(tier: str) -> Optional[str]:
     return TIER_DEFAULT_EFFORT.get(tier)
 
 
-ORCHESTRATOR_FAMILIES = frozenset(
-    ("orchestrator", "orchestrator_neon", "orchestrator_carbon", "orchestrator_argon")
-)
-VALID_SUBAGENT_MODEL_TIERS = frozenset(("inherit", "flash_lite", "flash", "pro"))
-FORBIDDEN_WORKFLOW_MODULES = frozenset(
-    ("subprocess", "pty", "shutil", "commands", "ctypes", "importlib", "popen2", "builtins", "posix", "nt", "_posixsubprocess")
-)
-FORBIDDEN_WORKFLOW_OS_ATTRS = frozenset(("system", "popen", "fork", "forkpty"))
-FORBIDDEN_WORKFLOW_OS_PREFIXES = ("exec", "spawn", "posix_spawn")
-FORBIDDEN_WORKFLOW_BUILTINS = frozenset(("eval", "exec", "compile", "__import__", "getattr"))
-MAX_WORKFLOW_SCRIPT_BYTES = 1_048_576
+VALID_SUBAGENT_MODELS = frozenset(("inherit", "haiku", "sonnet", "opus"))
+WORKFLOW_MODEL_RE = re.compile(r"""\bmodel\s*:\s*['"]([^'"]+)['"]""")

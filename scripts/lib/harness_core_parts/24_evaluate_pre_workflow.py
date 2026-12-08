@@ -3,240 +3,71 @@
 from __future__ import annotations
 
 def evaluate_pre_workflow(workspace: Path, hook_input: dict[str, Any]) -> dict[str, Any]:
-    """Evaluate ``run_workflow`` PreToolUse guard for secrets, shell bypasses, and invalid model tiers."""
-    if is_harness_ignored(workspace):
-        return {"decision": "allow"}
-    if not isinstance(hook_input, dict):
-        return {"decision": "allow"}
-    tool_call = hook_input.get("toolCall")
-    if not isinstance(tool_call, dict):
-        return {"decision": "allow"}
-    if str(tool_call.get("name") or "") != "run_workflow":
-        return {"decision": "allow"}
-    args = tool_call.get("args")
-    if not isinstance(args, dict):
-        return {"decision": "allow"}
-
-    initial_cwd = _resolve_initial_cwd(workspace, hook_input)
-    raw_cwd = args.get("Cwd")
-    wf_cwd = _resolve_dir_arg(initial_cwd, raw_cwd.strip(), physical=True) if isinstance(raw_cwd, str) and raw_cwd.strip() else initial_cwd
-    linked_wt = resolve_linked_worktree(workspace, wf_cwd)
-    if linked_wt is not None and is_harness_ignored(linked_wt):
-        return {"decision": "allow"}
-
-    script_parts: list[str] = []
-    inline_script = args.get("Script")
-    if isinstance(inline_script, str) and inline_script:
-        script_parts.append(inline_script)
-
-    script_path_raw = str(args.get("ScriptPath") or "").strip()
-    if script_path_raw:
-        sp = _resolve_dir_arg(wf_cwd, script_path_raw, physical=True)
-        _, is_ext = _resolve_rel_path(workspace, str(sp))
-        if is_ext:
-            wt_root = resolve_linked_worktree(workspace, sp)
-            if wt_root is None or _resolve_rel_path(wt_root, str(sp))[1]:
-                return {
-                    "decision": "deny",
-                    "reason": f"Workflow ScriptPath '{script_path_raw}' must reside inside the active workspace or linked worktree.",
-                }
-        if not sp.is_file():
-            return {
-                "decision": "deny",
-                "reason": f"Workflow ScriptPath '{script_path_raw}' does not exist or is not a file.",
-            }
+    """Evaluate ``Workflow`` PreToolUse model lock by scanning ``model:`` literals in the script text."""
+    args = hook_tool_input(hook_input)
+    script = str(args.get("script") or "")
+    script_path = str(args.get("scriptPath") or "").strip()
+    if script_path:
+        sp = Path(script_path)
+        if not sp.is_absolute():
+            sp = Path(str(hook_input.get("cwd") or workspace)) / sp
         try:
-            if sp.stat().st_size > MAX_WORKFLOW_SCRIPT_BYTES:
-                return {
-                    "decision": "deny",
-                    "reason": f"Workflow ScriptPath '{script_path_raw}' exceeds {MAX_WORKFLOW_SCRIPT_BYTES} bytes limit.",
-                }
-            script_parts.append(sp.read_text(encoding="utf-8", errors="replace"))
-        except OSError as exc:
+            script += "\n" + sp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+    for m_val in WORKFLOW_MODEL_RE.findall(script):
+        if m_val.strip() not in VALID_SUBAGENT_MODELS:
             return {
                 "decision": "deny",
-                "reason": f"Unable to read workflow ScriptPath '{script_path_raw}': {exc}",
+                "reason": (
+                    f"Invalid workflow agent model '{m_val}'. "
+                    "Workflow agent model: only accepts 'inherit', 'haiku', 'sonnet', or 'opus'."
+                ),
             }
-
-    full_script = "\n".join(script_parts)
-    if PRIVATE_KEY_RE.search(full_script):
-        return {
-            "decision": "deny",
-            "reason": "Plain private key detected in workflow script; secrets must never be embedded.",
-        }
-
-    try:
-        tree = ast.parse(full_script)
-    except SyntaxError as exc:
-        return {
-            "decision": "deny",
-            "reason": f"Invalid Python syntax in workflow script (fail-closed): {exc.msg}.",
-        }
-
-    os_aliases: set[str] = {"os"}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                root = alias.name.split(".", 1)[0]
-                if root in FORBIDDEN_WORKFLOW_MODULES:
-                    return {
-                        "decision": "deny",
-                        "reason": (
-                            f"Importing forbidden module '{alias.name}' inside run_workflow scripts is blocked "
-                            "because direct shell/process execution bypasses pre-command-guard.sh."
-                        ),
-                    }
-                if root == "os":
-                    os_aliases.add(alias.asname or root)
-        elif isinstance(node, ast.ImportFrom):
-            mod = node.module or ""
-            root = mod.split(".", 1)[0]
-            if root in FORBIDDEN_WORKFLOW_MODULES:
-                return {
-                    "decision": "deny",
-                    "reason": (
-                        f"Importing from forbidden module '{mod}' inside run_workflow scripts is blocked "
-                        "because direct shell/process execution bypasses pre-command-guard.sh."
-                    ),
-                }
-            if root == "os":
-                for alias in node.names:
-                    nm = alias.name
-                    if nm == "*" or nm in FORBIDDEN_WORKFLOW_OS_ATTRS or nm.startswith(FORBIDDEN_WORKFLOW_OS_PREFIXES):
-                        return {
-                            "decision": "deny",
-                            "reason": (
-                                f"Direct os process execution ('from {mod} import {nm}') inside run_workflow "
-                                "bypasses pre-command-guard.sh and is denied."
-                            ),
-                        }
-            elif root == "asyncio":
-                for alias in node.names:
-                    nm = alias.name
-                    if nm == "*" or nm.startswith("create_subprocess"):
-                        return {
-                            "decision": "deny",
-                            "reason": (
-                                f"Direct asyncio subprocess execution ('from {mod} import {nm}') inside run_workflow "
-                                "bypasses pre-command-guard.sh and is denied."
-                            ),
-                        }
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Name):
-            if node.id in FORBIDDEN_WORKFLOW_BUILTINS:
-                return {
-                    "decision": "deny",
-                    "reason": (
-                        f"Dynamic execution primitive '{node.id}' is blocked inside run_workflow scripts "
-                        "to prevent pre-command-guard.sh evasion."
-                    ),
-                }
-        elif isinstance(node, ast.Attribute):
-            attr = node.attr
-            if attr in FORBIDDEN_WORKFLOW_BUILTINS or attr == "__dict__" or (attr == "modules" and isinstance(node.value, ast.Name) and node.value.id == "sys"):
-                return {
-                    "decision": "deny",
-                    "reason": (
-                        f"Dynamic lookup/execution attribute '.{attr}' is blocked inside run_workflow scripts "
-                        "to prevent pre-command-guard.sh evasion."
-                    ),
-                }
-            if attr.startswith("create_subprocess"):
-                return {
-                    "decision": "deny",
-                    "reason": "Direct asyncio.create_subprocess_* calls inside run_workflow scripts are blocked.",
-                }
-            if isinstance(node.value, ast.Name) and node.value.id in os_aliases:
-                if attr in FORBIDDEN_WORKFLOW_OS_ATTRS or attr.startswith(FORBIDDEN_WORKFLOW_OS_PREFIXES):
-                    return {
-                        "decision": "deny",
-                        "reason": (
-                            f"Direct process execution ('{node.value.id}.{attr}') inside run_workflow scripts "
-                            "is blocked because it bypasses pre-command-guard.sh."
-                        ),
-                    }
-        elif isinstance(node, ast.Call):
-            is_agent_call = (
-                (isinstance(node.func, ast.Name) and node.func.id == "agent")
-                or (isinstance(node.func, ast.Attribute) and node.func.attr == "agent")
-            )
-            if is_agent_call:
-                for kw in node.keywords:
-                    if kw.arg is None:
-                        return {
-                            "decision": "deny",
-                            "reason": (
-                                "run_workflow agent(**kwargs) unpacking is blocked; "
-                                "pass explicit static string literals for agent(model=...)."
-                            ),
-                        }
-                    if kw.arg == "model":
-                        if not isinstance(kw.value, ast.Constant) or not isinstance(kw.value.value, str):
-                            return {
-                                "decision": "deny",
-                                "reason": (
-                                    "run_workflow agent(model=...) must be a static string literal in "
-                                    "{'inherit', 'flash_lite', 'flash', 'pro'}."
-                                ),
-                            }
-                        m_val = kw.value.value.strip()
-                        if not m_val or m_val not in VALID_SUBAGENT_MODEL_TIERS:
-                            return {
-                                "decision": "deny",
-                                "reason": (
-                                    f"Invalid workflow agent model tier '{m_val}'. "
-                                    "run_workflow agent(model=...) only accepts 'inherit', 'flash_lite', 'flash', or 'pro'."
-                                ),
-                            }
-
     return {"decision": "allow"}
 
 
 def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[str, Any]:
-    """Evaluate ``invoke_subagent``, ``swarm``, and ``run_workflow`` PreToolUse guards."""
+    """Evaluate ``Agent`` and ``Workflow`` PreToolUse model/effort guards."""
     if is_harness_ignored(workspace):
         return {"decision": "allow"}
     if not isinstance(hook_input, dict):
         return {"decision": "allow"}
 
-    tool_call = hook_input.get("toolCall")
-    if not isinstance(tool_call, dict):
-        return {"decision": "allow"}
-    tool_name = str(tool_call.get("name") or "")
-    if tool_name == "swarm":
-        return {"decision": "deny", "reason": SWARM_UNSUPPORTED_REASON}
-    if tool_name == "run_workflow":
+    tool_name = hook_tool_name(hook_input)
+    if tool_name == "Workflow":
         return evaluate_pre_workflow(workspace, hook_input)
-    if tool_name and tool_name != "invoke_subagent":
+    if tool_name != "Agent":
         return {"decision": "allow"}
-    args = tool_call.get("args")
-    if not isinstance(args, dict):
-        return {"decision": "allow"}
+    args = hook_tool_input(hook_input)
 
-    parent_model = str(hook_input.get("modelName") or "")
-    type_name = str(args.get("TypeName") or "")
-    role = str(args.get("Role") or "")
-    caller_model = str(args.get("Model") or "")
-    orig_prompt = str(args.get("Prompt") or "")
-    cur_conv = str(hook_input.get("conversationId") or "").strip()
+    cur_conv = hook_session_id(hook_input)
+    parent_model = read_parent_session(workspace, cur_conv)
+    parent_effort = detect_parent_effort_hint(read_effort_level(hook_input))
+    type_name = str(args.get("subagent_type") or "")
+    role = str(args.get("description") or "")
+    caller_model = str(args.get("model") or "")
+    orig_prompt = str(args.get("prompt") or "")
+
+    if "fable" in caller_model.lower():
+        return {"decision": "deny", "reason": "Fable modeli bu harness'ta kullanılmaz."}
 
     if type_name == "image-generator":
         return {"decision": "allow"}
 
     if type_name == "browser":
         if not caller_model.strip():
-            return {"decision": "allow", "updatedInput": {"Model": "flash"}}
+            return {"decision": "allow", "updatedInput": {**args, "model": "sonnet"}}
         return {"decision": "allow"}
 
     if type_name == "security-reviewer":
         candidates = _ordered_candidate_worktrees(workspace, orig_prompt) if role else []
         _try_consume_optional_dispatch(candidates, role, cur_conv=cur_conv)
-        sec_model = resolve_subagent_model(parent_model, "critical_architecture_or_audit", caller_model, False)
-        return _build_subagent_updated_input(sec_model, "MAX", orig_prompt)
+        sec_model = resolve_subagent_model(parent_model, "critical_architecture_or_audit", parent_effort)
+        return _build_subagent_updated_input(args, sec_model, "MAX", orig_prompt)
 
     if type_name == "pr-auditor":
-        pr_effort = "XHIGH" if detect_parent_effort_hint(parent_model) == "XHIGH" else "HIGH"
+        pr_effort = "XHIGH" if parent_effort == "XHIGH" else "HIGH"
         matched_ws: Optional[Path] = None
         if role:
             candidates = _ordered_candidate_worktrees(workspace, orig_prompt)
@@ -245,15 +76,15 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
                 reg_effort = str(entry.get("effortProfile") or "")
                 if reg_effort in ("MAX", "XHIGH"):
                     pr_effort = reg_effort
-        pr_model = resolve_subagent_model(parent_model, "critical_architecture_or_audit", caller_model, False)
+        pr_model = resolve_subagent_model(parent_model, "critical_architecture_or_audit", parent_effort)
         mark_pr_audit_dispatched(workspace, hook_input, preferred_ws=matched_ws)
-        return _build_subagent_updated_input(pr_model, pr_effort, orig_prompt)
+        return _build_subagent_updated_input(args, pr_model, pr_effort, orig_prompt)
 
     if not role:
         return {
             "decision": "deny",
             "reason": (
-                f"Alt ajan çağrısı reddedildi ('{type_name}'): Role alanı boş olamaz. "
+                f"Alt ajan çağrısı reddedildi ('{type_name}'): description (Role) alanı boş olamaz. "
                 f"Önce görev karmaşıklığını jev_classify / jev_score ile sınıflandırın ve "
                 f"'scripts/stamp-gate.sh dispatch --role <Role> --type \"{type_name}\" --tier <katman>' komutunu çalıştırın."
             ),
@@ -317,21 +148,16 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
     effort = str(matched_entry.get("effortProfile") or "")
 
     effective_tier = entry_tier
-    tier_floor_upgraded = False
     if type_name == "canon-auditor":
         if entry_tier in ("trivial_lookup", "bounded_execution"):
             effective_tier = "multi_module_integration"
-            tier_floor_upgraded = True
         if effort in ("LOW", "MEDIUM"):
             effort = "HIGH"
 
-    parent_family = classify_parent_model(parent_model)
-    if parent_family != "unset" and effective_tier:
-        model = resolve_subagent_model(parent_model, effective_tier, caller_model, tier_floor_upgraded)
-    elif tier_floor_upgraded:
-        model = "pro"
+    if effective_tier and (classify_parent_model(parent_model) != "unset" or effective_tier != entry_tier):
+        model = resolve_subagent_model(parent_model, effective_tier, parent_effort)
 
-    return _build_subagent_updated_input(model, effort, orig_prompt)
+    return _build_subagent_updated_input(args, model, effort, orig_prompt)
 
 
 def evaluate_stop_gate(

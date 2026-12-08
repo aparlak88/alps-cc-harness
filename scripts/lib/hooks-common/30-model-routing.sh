@@ -2,135 +2,32 @@
 # Alps CC Harness - hooks/common.sh: model/effort routing, PreToolUse JSON emitters and command segment parsing.
 # Sourced by scripts/hooks/common.sh; relies on _HARNESS_PLUGIN_ROOT / _COMMON_SH_DIR.
 
-# Return 0 when normalized model name indicates a low-effort tier variant.
-_harness_is_low_model_variant() {
-  local norm="${1:-}"
-  [[ "$norm" == *-low ]] || [[ "$norm" == *"(low)"* ]] || [[ "$norm" == *" low"* ]]
-}
-
-# Return 0 when normalized model name indicates an Extra / XHigh reasoning tier variant.
-_harness_is_extra_effort_model() {
-  local norm="${1:-}"
-  [[ "$norm" == *-xhigh ]] || [[ "$norm" == *-extra ]] || [[ "$norm" == *"(xhigh)"* ]] || [[ "$norm" == *" xhigh"* ]] || [[ "$norm" == *"(extra)"* ]] || [[ "$norm" == *" extra"* ]]
-}
-
-# Extract parent session reasoning effort hint (LOW | MEDIUM | HIGH | XHIGH | "") from modelName.
+# Normalize a parent effort level (low..max) to LOW | MEDIUM | HIGH | XHIGH | MAX, or "".
 harness_detect_parent_effort_hint() {
-  local raw="${1:-}"
   local norm
-  norm="$(printf '%s' "$raw" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
-  if [ -z "$norm" ]; then
-    printf '\n'
-    return 0
-  fi
-  if _harness_is_extra_effort_model "$norm"; then
-    printf 'XHIGH\n'
-  elif [[ "$norm" == *-high ]] || [[ "$norm" == *"(high)"* ]] || [[ "$norm" == *" high"* ]]; then
-    printf 'HIGH\n'
-  elif [[ "$norm" == *-medium ]] || [[ "$norm" == *"(medium)"* ]] || [[ "$norm" == *" medium"* ]]; then
-    printf 'MEDIUM\n'
-  elif _harness_is_low_model_variant "$norm"; then
-    printf 'LOW\n'
+  norm="$(printf '%s' "${1:-}" | LC_ALL=C tr '[:lower:]' '[:upper:]' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+  if harness_is_valid_effort_profile "$norm"; then
+    printf '%s\n' "$norm"
   else
     printf '\n'
   fi
 }
 
-# Return 0 if modelName matches a model retiring on 2026-11-30, 1 otherwise.
-harness_is_deprecated_model() {
-  local raw="${1:-}"
-  local norm
-  norm="$(printf '%s' "$raw" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
-  [ -n "$norm" ] || return 1
-  case "$norm" in
-    *argon*|*3.8-flash*|*"3.8 flash"*|*gpt-oss*)
-      return 0
-      ;;
-    *claude*|*sonnet*|*opus*)
-      case "$norm" in
-        *4-6*|*4.6*) return 0 ;;
-      esac
-      ;;
-  esac
-  return 1
-}
-
-# Classify a parent session modelName (slug or display label) into a canonical routing family:
-#   unset | orchestrator_neon | orchestrator_carbon | orchestrator_argon | orchestrator |
-#   neon | carbon | argon | frontier_low | hydrogen | claude_opus | claude_sonnet | flash | custom
+# Classify the parent session model: opus | sonnet | opusplan | haiku | fable | unset | custom
 harness_classify_parent_model() {
-  local raw="${1:-}"
-  case "$raw" in
-    *[![:space:]]*) ;;
-    *)
-      printf 'unset\n'
-      return 0
-      ;;
-  esac
-
-  local norm trimmed
-  norm="$(printf '%s' "$raw" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
-  trimmed="$(printf '%s' "$norm" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
-
-  if [[ "$norm" == *orchestrator* ]] || [ "$trimmed" = "auto" ]; then
-    case "$norm" in
-      *neon*) printf 'orchestrator_neon\n' ;;
-      *argon*) printf 'orchestrator_argon\n' ;;
-      *carbon*) printf 'orchestrator_carbon\n' ;;
-      *) printf 'orchestrator\n' ;;
-    esac
+  local norm family
+  norm="$(printf '%s' "${1:-}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+  if [ -z "$norm" ]; then
+    printf 'unset\n'
     return 0
   fi
-
-  case "$norm" in
-    *neon*)
-      if _harness_is_low_model_variant "$norm"; then
-        printf 'frontier_low\n'
-      else
-        printf 'neon\n'
-      fi
-      ;;
-    *carbon*)
-      if _harness_is_low_model_variant "$norm"; then
-        printf 'frontier_low\n'
-      else
-        printf 'carbon\n'
-      fi
-      ;;
-    *argon*)
-      if _harness_is_low_model_variant "$norm"; then
-        printf 'frontier_low\n'
-      else
-        printf 'argon\n'
-      fi
-      ;;
-    *hydrogen*)
-      printf 'hydrogen\n'
-      ;;
-    *sonnet*)
-      printf 'claude_sonnet\n'
-      ;;
-    *opus*|*claude*)
-      if _harness_is_low_model_variant "$norm"; then
-        printf 'frontier_low\n'
-      else
-        printf 'claude_opus\n'
-      fi
-      ;;
-    *flash*|*gpt-oss*)
-      printf 'flash\n'
-      ;;
-    *gemini-4*|*"gemini 4"*)
-      if _harness_is_low_model_variant "$norm"; then
-        printf 'frontier_low\n'
-      else
-        printf 'neon\n'
-      fi
-      ;;
-    *)
-      printf 'custom\n'
-      ;;
-  esac
+  for family in fable opusplan opus sonnet haiku; do
+    if [[ "$norm" == *"$family"* ]]; then
+      printf '%s\n' "$family"
+      return 0
+    fi
+  done
+  printf 'custom\n'
 }
 
 # Return 0 when effort profile is one of LOW | MEDIUM | HIGH | XHIGH | MAX.
@@ -152,74 +49,37 @@ harness_default_effort_for_tier() {
   esac
 }
 
-# Resolve parent-aware Antigravity invoke_subagent Model tier (inherit | flash_lite | flash | pro)
-# from ($parent_model, $tier, $caller_model, $floor_upgraded).
+# Resolve the parent-aware Claude Code Agent model (inherit | haiku | sonnet | opus)
+# from ($parent_model, $tier, $parent_effort). Mirrors ROUTING_TABLE in harness_core.
 harness_resolve_subagent_model() {
   local parent_model="${1:-}"
   local tier="${2:-}"
-  local caller_model="${3:-}"
-  local floor_upgraded="${4:-false}"
-  local family
+  local parent_effort="${3:-}"
+  local family column model
   family="$(harness_classify_parent_model "$parent_model")"
-
-  case "$tier" in
-    trivial_lookup)
-      printf 'flash_lite\n'
-      ;;
-    bounded_execution)
-      case "$family" in
-        orchestrator|orchestrator_neon|orchestrator_carbon|orchestrator_argon|hydrogen|frontier_low|claude_sonnet)
-          printf 'inherit\n'
-          ;;
-        neon|carbon|argon|claude_opus|custom)
-          printf 'pro\n'
-          ;;
-        *)
-          printf 'flash\n'
-          ;;
-      esac
-      ;;
-    multi_module_integration)
-      case "$family" in
-        orchestrator|orchestrator_neon|orchestrator_carbon|orchestrator_argon)
-          printf 'pro\n'
-          ;;
-        neon|carbon)
-          if [ "$caller_model" = "inherit" ]; then
-            printf 'inherit\n'
-          else
-            printf 'pro\n'
-          fi
-          ;;
-        argon|claude_opus|custom)
-          printf 'inherit\n'
-          ;;
-        frontier_low|hydrogen|claude_sonnet|flash)
-          printf 'pro\n'
-          ;;
-        unset)
-          if [ "$floor_upgraded" = "true" ]; then
-            printf 'pro\n'
-          else
-            printf 'inherit\n'
-          fi
-          ;;
-      esac
-      ;;
-    critical_architecture_or_audit)
-      case "$family" in
-        neon|carbon|argon|claude_opus|custom)
-          printf 'inherit\n'
-          ;;
-        *)
-          printf 'pro\n'
-          ;;
-      esac
-      ;;
-    *)
-      return 1
-      ;;
+  case "$family" in
+    opus|fable|custom) column=opus ;;
+    sonnet) column=sonnet ;;
+    opusplan) column=opusplan ;;
+    *) column=haiku ;;
   esac
+  if [ "$family" = "opus" ] && [ "$parent_effort" = "LOW" ]; then
+    column=sonnet
+  fi
+
+  case "$tier:$column" in
+    trivial_lookup:*) model=haiku ;;
+    bounded_execution:opus) model=opus ;;
+    bounded_execution:sonnet|bounded_execution:opusplan) model=inherit ;;
+    bounded_execution:haiku) model=sonnet ;;
+    multi_module_integration:opus|critical_architecture_or_audit:opus) model=inherit ;;
+    multi_module_integration:*|critical_architecture_or_audit:*) model=opus ;;
+    *) return 1 ;;
+  esac
+  if [ "$model" = "inherit" ] && [ "$family" = "fable" ]; then
+    model=opus
+  fi
+  printf '%s\n' "$model"
 }
 
 # Claude Code PreToolUse JSON emitters
