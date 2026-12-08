@@ -56,5 +56,5 @@ Tüm mobil log okuma ve teşhis işlemleri `scripts/mobile-logs.sh` sarmalayıc�
 
 - **`XcodeBuildMCP` (macOS / iOS):**
   - iOS projelerinde derleme, şema listeleme ve simülatör yönetimi için `npx -y xcodebuildmcp@latest mcp` MCP sunucusunu kullanın.
-- **Android CLI Eklentisi (`antigravity-plugins-official/plugin/android-cli-plugin`):**
-  - Gradle task'ları, emülatör başlatma ve APK yükleme akışlarında eklentinin sunduğu komutlardan faydalanın.
+- **Android CLI (`harness-doctor` kontrol listesindeki araç):**
+  - Gradle task'ları, emülatör başlatma ve APK yükleme akışlarında aracın sunduğu komutlardan faydalanın.

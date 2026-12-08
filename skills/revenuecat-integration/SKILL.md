@@ -1,13 +1,13 @@
 ---
 name: revenuecat-integration
-description: "RevenueCat MCP ve Clean Architecture ile abonelik, yetki (entitlement) ve webhook entegrasyonu: istemci makbuzuna asla güvenmeme ilkesi, eştkili (idempotent) webhook işleme ve Domain katmanı izolasyonu uygular."
+description: "`revenuecat` plugin'i ve Clean Architecture ile abonelik, yetki (entitlement) ve webhook entegrasyonu: istemci makbuzuna asla güvenmeme ilkesi, eştkili (idempotent) webhook işleme ve Domain katmanı izolasyonu uygular."
 ---
 
 # RevenueCat Integration & In-App Purchase Engineering
 
 Bu skill, iOS, Android, Web ve .NET backend platformlarında RevenueCat entegrasyonunu Clean Architecture ve DDD prensiplerine tam uyumlu olarak tasarlamak ve uygulamak için rehberlik eder.
 
-RevenueCat MCP sunucusu (`https://mcp.revenuecat.ai/mcp`) ve `context7` resmi SDK dokümantasyonu ile birlikte çalışır.
+Bağımlılık: `revenuecat@claude-plugins-official` plugin'i (RevenueCat MCP araçları ve SDK rehberi) ve `context7@claude-plugins-official` (resmi SDK dokümantasyonu). Bu skill yalnızca harness'a özgü mimari kuralları ekler.
 
 ---
 
@@ -26,12 +26,9 @@ RevenueCat MCP sunucusu (`https://mcp.revenuecat.ai/mcp`) ve `context7` resmi SD
 
 ---
 
-## 2. RevenueCat MCP Kullanımı
+## 2. RevenueCat Plugin Kullanımı
 
-Projede ürün yapılandırması, yetki adları ve müşteri durumunu doğrulamak için `revenuecat` MCP araçlarından yararlanın:
-- Ürün ve paket kimliklerini doğrulamak için Offering listesini çekin.
-- Test kullanıcılarının yetki durumunu (`CustomerInfo`) sorgulayın.
-- Webhook olay şemalarını ve imza doğrulamasını test edin.
+Ürün yapılandırması, yetki adları ve müşteri durumu doğrulaması (Offering/ürün kimliği, test kullanıcısı `CustomerInfo`, webhook şeması ve imza testi) için `revenuecat` plugin'inin MCP araçlarını kullanın; yöntem plugin'de tanımlıdır, burada tekrarlanmaz.
 
 ---
 

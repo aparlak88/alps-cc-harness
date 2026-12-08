@@ -69,10 +69,8 @@ test_agents_md_no_frontmatter_and_under_8kb() {
   assert_contains "$content" "bounded_execution" "AGENTS.md must list subagent tier bounded_execution"
   assert_contains "$content" "multi_module_integration" "AGENTS.md must list subagent tier multi_module_integration"
   assert_contains "$content" "critical_architecture_or_audit" "AGENTS.md must list subagent tier critical_architecture_or_audit"
-  assert_contains "$content" "Orchestrator" "AGENTS.md must document Orchestrator subagent routing"
-  assert_contains "$content" "Carbon" "AGENTS.md must document Gemini 4 Carbon subagent routing"
-  assert_contains "$content" "Argon" "AGENTS.md must document Gemini 4 Argon subagent routing"
-  assert_contains "$content" "Hydrogen" "AGENTS.md must document Gemini 4 Hydrogen subagent routing"
+  assert_contains "$content" "opusplan" "AGENTS.md must document opusplan routing"
+  assert_contains "$content" "haiku" "AGENTS.md must document Claude Code model tiers"
   assert_contains "$content" "XHIGH" "AGENTS.md must document XHIGH effort profile"
   assert_contains "$content" "run-quiet.sh" "AGENTS.md must reference run-quiet.sh"
   assert_contains "$content" "mobile-logs.sh" "AGENTS.md must reference mobile-logs.sh"
@@ -84,26 +82,27 @@ test_agents_md_no_frontmatter_and_under_8kb() {
   assert_contains "$content" "security-reviewer" "AGENTS.md must reference on-demand security-reviewer"
   assert_contains "$content" "review-pr" "AGENTS.md must reference review-pr"
   assert_contains "$content" "pr-auditor" "AGENTS.md must reference pr-auditor"
-  assert_contains "$content" "Bu harness'ın kurulu olduğu projelerde swarm kullanımı desteklenmiyor." "AGENTS.md must enforce exact Swarm hard-deny message"
   assert_contains "$content" "impeccable" "AGENTS.md must document conditional Impeccable UI gate"
   assert_contains "$content" "ui-pass.json" "AGENTS.md must document ui-pass.json stamp"
   assert_contains "$content" "stamp-gate.sh ui" "AGENTS.md must document stamp-gate.sh ui command"
-  assert_contains "$content" "exit_plan_mode" "AGENTS.md must document two-phase Orchestrator exit_plan_mode handoff"
-  assert_contains "$content" "run_workflow" "AGENTS.md must document run_workflow guard and model tiers"
-  assert_contains "$content" "2026-11-30" "AGENTS.md must document 2026-11-30 model deprecation window"
+  assert_contains "$content" "ExitPlanMode" "AGENTS.md must document two-phase opusplan ExitPlanMode handoff"
+  assert_contains "$content" "Workflow" "AGENTS.md must document Workflow guard and model tiers"
+  assert_contains "$content" "AskUserQuestion" "AGENTS.md must use AskUserQuestion"
   assert_contains "$content" "stamp-gate.sh review" "AGENTS.md must document stamp-gate.sh review command"
   assert_contains "$content" "--kind spec-plan|pre-pr" "AGENTS.md must document unified --kind spec-plan|pre-pr CLI contract"
   assert_contains "$content" "pr-review-pass.json" "AGENTS.md must document unified pr-review-pass.json stamp"
   assert_contains "$content" "quick-fix" "AGENTS.md must document stamp-gate.sh quick-fix track shortcut"
   assert_contains "$content" "track.json" "AGENTS.md must document track.json quick_fix exemption"
-  assert_contains "$content" "claude -p" "AGENTS.md must document claude -p primary reviewer"
-  assert_contains "$content" "claude-opus-5-5-high" "AGENTS.md must document claude-opus-5-5-high Pre-PR fallback"
-  assert_contains "$content" "gemini-4-carbon-high" "AGENTS.md must document gemini-4-carbon-high timeout fallback"
+  assert_contains "$content" "agy -p" "AGENTS.md must document agy -p primary reviewer"
+  assert_contains "$content" "gemini-4-carbon-high" "AGENTS.md must document gemini-4-carbon-high review model"
+  assert_contains "$content" "--provider openrouter" "AGENTS.md must document OpenRouter fallback on exit 42"
   assert_contains "$content" "exit 42" "AGENTS.md must document exit 42 fallback trigger"
   assert_contains "$content" "exit 43" "AGENTS.md must document exit 43 2-round circuit breaker"
   assert_contains "$content" "verify-pr-stamps" "AGENTS.md must document verify-pr-stamps command"
   assert_contains "$content" "clear-pr-audit" "AGENTS.md must document clear-pr-audit command"
-  assert_contains "$content" "schedule" "AGENTS.md must reference native schedule wait for exit 42 fallback"
+  assert_not_contains "$content" "schedule(" "AGENTS.md must not keep the agy 30 s schedule step"
+  assert_not_contains "$content" "swarm" "AGENTS.md must not mention swarm"
+  assert_not_contains "$content" "harness-ignore" "AGENTS.md must not mention .harness-ignore"
   assert_not_contains "$content" "Coordinator-Only" "AGENTS.md must remove legacy Swarm Coordinator-Only rules"
   assert_not_contains "$content" 'workspace: "share"' "AGENTS.md must remove legacy Swarm workspace: share instructions"
   assert_not_contains "$content" "swarm-quota" "AGENTS.md must remove legacy swarm-quota commands"
@@ -123,9 +122,9 @@ test_agents_md_no_frontmatter_and_under_8kb() {
   assert_contains "$sec10_block" "--kind pre-pr --auto-stamp" "AGENTS.md section 10 must document --kind pre-pr --auto-stamp"
   assert_contains "$sec10_block" "pr-review-pass.json" "AGENTS.md section 10 must document pr-review-pass.json"
   assert_contains "$sec10_block" "ui-pass.json" "AGENTS.md section 10 must document ui-pass.json"
-  assert_contains "$sec10_block" "claude -p" "AGENTS.md section 10 must document claude -p"
-  assert_contains "$sec10_block" "agy -p" "AGENTS.md section 10 must document agy -p fallback"
+  assert_contains "$sec10_block" "agy -p" "AGENTS.md section 10 must document agy -p"
   assert_contains "$sec10_block" "gemini-4-carbon-high" "AGENTS.md section 10 must document gemini-4-carbon-high fallback"
+  assert_contains "$sec10_block" "--provider openrouter" "AGENTS.md section 10 must document OpenRouter fallback"
   assert_contains "$sec10_block" "exit 42" "AGENTS.md section 10 must document exit 42"
   assert_contains "$sec10_block" "exit 43" "AGENTS.md section 10 must document exit 43 circuit breaker"
   assert_contains "$sec10_block" "verify-pr-stamps" "AGENTS.md section 10 must document verify-pr-stamps"
@@ -141,7 +140,7 @@ test_agents_md_no_frontmatter_and_under_8kb() {
   for doc_file in "$REPO_ROOT/skills/harness-orchestrator/SKILL.md" "$REPO_ROOT/skills/pre-pr-readiness/SKILL.md"; do
     doc_body="$(cat "$doc_file")"
     assert_contains "$doc_body" "--llm-report" "$doc_file must document --llm-report"
-    assert_contains "$doc_body" "force_ask" "$doc_file must document --llm-report force_ask confirmation"
+    assert_contains "$doc_body" '`ask`' "$doc_file must document --llm-report ask confirmation"
     assert_contains "$doc_body" "SRC_EXT" "$doc_file must document SRC_EXT exclusion of .html"
     assert_contains "$doc_body" "index.html" "$doc_file must document single-HTML index.html skipped stamp"
     assert_contains "$doc_body" "os.tmpdir()" "$doc_file must recommend os.tmpdir() mutation fitness pattern"
@@ -150,9 +149,8 @@ test_agents_md_no_frontmatter_and_under_8kb() {
 
   local sec11_block
   sec11_block="$(awk '/^## 11\./{f=1} f{print}' "$agents_md")"
-  assert_contains "$sec11_block" "Bu harness'ın kurulu olduğu projelerde swarm kullanımı desteklenmiyor." "AGENTS.md section 11 must contain Swarm hard-deny message"
-  assert_contains "$sec11_block" "/swarm" "AGENTS.md section 11 must mention /swarm hard deny"
-  assert_contains "$sec11_block" "jev_classify" "AGENTS.md section 11 must route tasks to Section 1 jev_classify"
+  assert_contains "$sec11_block" "docs/walkthroughs/" "AGENTS.md section 11 must declare harness outputs local-only"
+  assert_contains "$sec11_block" "docs/parking-lot.md" "AGENTS.md section 11 must declare parking-lot local-only"
 }
 
 assert_platform_rule_contract() {
@@ -168,7 +166,7 @@ assert_platform_rule_contract() {
   local byte_size
   byte_size="$(wc -c < "$filepath" | tr -d ' ')"
   if [ "$byte_size" -le 500 ] || [ "$byte_size" -ge 24000 ]; then
-    echo "$filename byte size must be > 500 and < 24000 (Antigravity 24 KB rule limit), got: $byte_size" >&2
+    echo "$filename byte size must be > 500 and < 24000 (24 KB rule limit), got: $byte_size" >&2
     return 1
   fi
 
@@ -178,15 +176,17 @@ assert_platform_rule_contract() {
     return 1
   fi
 
-  assert_contains "$fm" "trigger: glob" "$filename frontmatter must set 'trigger: glob'"
-  assert_contains "$fm" "description:" "$filename frontmatter must include 'description:'"
+  assert_not_contains "$fm" "globs:" "$filename frontmatter must not use agy 'globs:'"
+  assert_not_contains "$fm" "trigger:" "$filename frontmatter must not use agy 'trigger:'"
+  assert_not_contains "$fm" "description:" "$filename frontmatter must not use agy 'description:'"
 
-  local globs_line
-  globs_line="$(printf '%s\n' "$fm" | grep -E '^globs:' || true)"
-  [ -n "$globs_line" ] || { echo "$filename frontmatter missing 'globs:' line" >&2; return 1; }
-  assert_not_contains "$globs_line" "{" "$filename globs line must NOT contain '{'"
-  assert_not_contains "$globs_line" "}" "$filename globs line must NOT contain '}'"
-  assert_eq "globs: $expected_globs" "$globs_line" "$filename globs must match exact spec pattern"
+  local expected_paths
+  expected_paths="paths:"
+  local glob
+  while IFS= read -r glob; do
+    expected_paths+=$'\n'"  - \"$glob\""
+  done < <(printf '%s\n' "$expected_globs" | sed 's/, /\n/g')
+  assert_eq "$expected_paths" "$fm" "$filename paths must match exact spec patterns"
 
   local content
   content="$(cat "$filepath")"
@@ -232,6 +232,7 @@ test_platform_rules_valid_glob_frontmatter_and_under_24kb() {
 assert_subagent_frontmatter() {
   local filename="$1"
   local expected_name="$2"
+  local expected_model="$3"
   local filepath="$AGENTS_DIR/$filename"
 
   [ -f "$filepath" ] || { echo "Missing subagent file: $filepath" >&2; return 1; }
@@ -239,7 +240,7 @@ assert_subagent_frontmatter() {
   local byte_size
   byte_size="$(wc -c < "$filepath" | tr -d ' ')"
   if [ "$byte_size" -le 500 ] || [ "$byte_size" -ge 24000 ]; then
-    echo "$filename byte size must be > 500 and < 24000 (Antigravity 24 KB limit), got: $byte_size" >&2
+    echo "$filename byte size must be > 500 and < 24000 (24 KB limit), got: $byte_size" >&2
     return 1
   fi
 
@@ -249,19 +250,8 @@ assert_subagent_frontmatter() {
     return 1
   fi
 
-  if printf '%s\n' "$fm" | grep -Eq '^model:'; then
-    echo "$filename frontmatter must NOT contain '^model:'" >&2
-    return 1
-  fi
-
-  if printf '%s\n' "$fm" | grep -Eq '^color:'; then
-    echo "$filename frontmatter must NOT contain '^color:'" >&2
-    return 1
-  fi
-
-  # Strict frontmatter schema: only name, description, subagent, mainAgent, inheritMcp, tools allowed
   local unexpected_lines
-  unexpected_lines="$(printf '%s\n' "$fm" | grep -Ev '^(name|description|subagent|mainAgent|inheritMcp|tools):' || true)"
+  unexpected_lines="$(printf '%s\n' "$fm" | grep -Ev '^(name|description|model):' || true)"
   if [ -n "$unexpected_lines" ]; then
     echo "$filename frontmatter contains unexpected lines/fields: $unexpected_lines" >&2
     return 1
@@ -269,23 +259,16 @@ assert_subagent_frontmatter() {
 
   local line_count
   line_count="$(printf '%s\n' "$fm" | wc -l | tr -d ' ')"
-  assert_eq "6" "$line_count" "$filename frontmatter must have exactly 6 single-line YAML fields"
+  assert_eq "3" "$line_count" "$filename frontmatter must have exactly 3 single-line YAML fields"
 
-  local name_line subagent_line main_line inherit_mcp_line tools_line desc_line
+  local name_line model_line desc_line
   name_line="$(printf '%s\n' "$fm" | grep -E '^name:' || true)"
   desc_line="$(printf '%s\n' "$fm" | grep -E '^description:' || true)"
-  subagent_line="$(printf '%s\n' "$fm" | grep -E '^subagent:' || true)"
-  main_line="$(printf '%s\n' "$fm" | grep -E '^mainAgent:' || true)"
-  inherit_mcp_line="$(printf '%s\n' "$fm" | grep -E '^inheritMcp:' || true)"
-  tools_line="$(printf '%s\n' "$fm" | grep -E '^tools:' || true)"
+  model_line="$(printf '%s\n' "$fm" | grep -E '^model:' || true)"
 
   assert_eq "name: $expected_name" "$name_line" "$filename frontmatter name must equal $expected_name"
   [ -n "$desc_line" ] || { echo "$filename frontmatter missing description:" >&2; return 1; }
-  assert_eq "subagent: true" "$subagent_line" "$filename frontmatter must set subagent: true"
-  assert_eq "mainAgent: false" "$main_line" "$filename frontmatter must set mainAgent: false"
-  assert_eq "inheritMcp: true" "$inherit_mcp_line" "$filename frontmatter must set inheritMcp: true"
-  assert_not_contains "$tools_line" "call_mcp_tool" "$filename frontmatter tools must NOT contain invalid component call_mcp_tool"
-  assert_eq "tools: [read_file, run_command, manage_task, send_message]" "$tools_line" "$filename frontmatter tools must match exact valid list"
+  assert_eq "model: $expected_model" "$model_line" "$filename frontmatter model must equal $expected_model"
 
   local content
   content="$(cat "$filepath")"
@@ -295,9 +278,9 @@ assert_subagent_frontmatter() {
 }
 
 test_subagents_frontmatter_and_audit_contracts() {
-  assert_subagent_frontmatter "canon-auditor.md" "canon-auditor"
-  assert_subagent_frontmatter "security-reviewer.md" "security-reviewer"
-  assert_subagent_frontmatter "pr-auditor.md" "pr-auditor"
+  assert_subagent_frontmatter "canon-auditor.md" "canon-auditor" "opus"
+  assert_subagent_frontmatter "security-reviewer.md" "security-reviewer" "inherit"
+  assert_subagent_frontmatter "pr-auditor.md" "pr-auditor" "inherit"
 
   local canon_content sec_content pr_content
   canon_content="$(cat "$AGENTS_DIR/canon-auditor.md")"

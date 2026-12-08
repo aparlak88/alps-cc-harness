@@ -45,7 +45,8 @@ Eğer hedef projede `docs/canon/` henüz mevcut değilse:
    cp skills/domain-canon/templates/flows-template.md docs/canon/flows.md
    cp skills/domain-canon/templates/lessons-template.md docs/canon/lessons.md
    ```
-3. Dokümanların `flows.md` ve `lessons.md` dosyalarının sonundaki `## Teknik Terimler Sözlüğü` bölümünü koruyun.
+3. `docs/canon/` dosyaları harness çıktısıdır: yalnızca yerelde oluşturulur ve güncellenir, git'e eklenmez veya commit edilmez.
+4. Dokümanların `flows.md` ve `lessons.md` dosyalarının sonundaki `## Teknik Terimler Sözlüğü` bölümünü koruyun.
 
 ---
 

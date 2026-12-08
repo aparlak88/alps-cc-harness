@@ -1,9 +1,11 @@
 ---
 name: dependency-versions
-description: "Paket ve bağımlılık sürümlerini kilit dosyalarından veya Context7 MCP üzerinden doğrular, güncel kararlı sürümleri Spec içine sabitler ve stamp-gate context7 ile paket kurulumuna izin verir."
+description: "Paket ve bağımlılık sürümlerini kilit dosyalarından veya `context7` plugin'i üzerinden doğrular, güncel kararlı sürümleri Spec içine sabitler ve stamp-gate context7 ile paket kurulumuna izin verir."
 ---
 
 # Dependency Versions & Context7 Protocol
+
+Bağımlılık: `context7@claude-plugins-official` plugin'i (`resolve-library-id` / `query-docs` araçları). Bu skill yalnızca harness'a özgü kilit ve damga adımlarını ekler.
 
 Bu skill, modelin kendi eğitim verisinden hayali, eski veya var olmayan paket sürümleri ve API imzaları uydurmasını engellemek için paket yönetişimi uygular.
 
@@ -23,16 +25,14 @@ Projede mevcut bir paket veya altyapı varsa, modelin sürüm yükseltme önerme
 - **Android / Kotlin:** `gradle/libs.versions.toml`, `build.gradle.kts`
 - **Python:** `uv.lock`, `poetry.lock`, `pyproject.toml`
 
-Eğer sürüm zaten projede tanımlıysa, mevcut ana ve alt sürüm **kesin olarak korunur**. `context7` MCP sunucusu bu sabitlenmiş sürümün dokümantasyonu için sorgulanır.
+Eğer sürüm zaten projede tanımlıysa, mevcut ana ve alt sürüm **kesin olarak korunur**. `context7` plugin'i bu sabitlenmiş sürümün dokümantasyonu için sorgulanır.
 
 ---
 
 ### Adım 2: Yeni Paket Doğrulaması (Greenfield ve Context7)
 Eğer paket projede henüz bulunmuyorsa:
-1. Resmi paket kayıt defteri üzerinden (`npm view <pkg> version`, `dotnet package search`, `search_web`) **güncel kararlı (latest stable)** sürümü öğrenin.
-2. `context7` MCP araçlarını çağırarak ilgili sürümün resmi dokümantasyonunu okuyun:
-   - `resolve-library-id`: Kütüphanenin Context7 kimliğini çözer.
-   - `query-docs`: Sürüme özel API imzalarını, breaking change'leri ve doğru kullanım örneklerini çeker.
+1. Resmi paket kayıt defteri üzerinden (`npm view <pkg> version`, `dotnet package search`, `WebSearch`) **güncel kararlı (latest stable)** sürümü öğrenin.
+2. `context7` plugin'i ile ilgili sürümün resmi dokümantasyonunu okuyun (sürüme özel API imzaları ve breaking change'ler).
 
 ---
 

@@ -1,13 +1,13 @@
 ---
 name: architecture-tradeoffs
-description: "Önemli tasarım ve kütüphane kararlarında 2–3 somut seçeneğin artı/eksi matrisini çıkarır, jev_check ile mimari trade-off kalibrasyonu yapar ve kararı Spec içine ADR olarak kaydeder."
+description: "Önemli tasarım ve kütüphane kararlarında jev_check ile mimari trade-off kalibrasyonu yapar, Clean Architecture ve YAGNI boyutlarını uygular ve kararı Spec içine ADR olarak kaydeder. Genel seçenek/ADR yöntemi engineering:architecture skill'ine devredilir."
 ---
 
 # Architecture Trade-offs
 
-Bu skill, `superpowers:brainstorming` aşamasında ajanın seçenekleri arka planda sessizce eleyip tek öneriyle ilerleme eğilimini ortadan kaldırır.
+Bağımlılık: `engineering@knowledge-work-plugins` plugin'i (`engineering:architecture` skill'i) — genel seçenek karşılaştırma ve ADR yöntemi oradan gelir; bu skill yalnızca harness'a özgü kalibrasyonu ve Spec'e yazımı ekler.
 
-Önemli mimari kararlarda (kimlik doğrulama, state yönetimi, veri tabanı erişim modeli, modüller arası iletişim, önbellekleme, hata kurtarma vb.) kullanıcıya yapılandırılmış bir seçim matrisi sunulmasını zorunlu kılar.
+`superpowers:brainstorming` aşamasında ajanın seçenekleri sessizce eleyip tek öneriyle ilerleme eğilimini önlemek için önemli mimari kararlarda (kimlik doğrulama, state yönetimi, veri tabanı erişim modeli, modüller arası iletişim, önbellekleme, hata kurtarma vb.) önce `engineering:architecture` ile **2–3 gerçekçi seçenek** ve artı/eksi matrisi çıkarılır, sonra aşağıdaki harness adımları uygulanır.
 
 ---
 
@@ -19,15 +19,11 @@ Bu skill, `superpowers:brainstorming` aşamasında ajanın seçenekleri arka pla
 
 ---
 
-## 2. 2–3 Somut Seçenek Kuralı
+## 2. Harness Değerlendirme Boyutları
 
-Ajan asla varsayımda bulunarak tek bir çözümü dayatamaz. Karşılaştırma için **en az 2, en fazla 3 gerçekçi ve uygulanabilir yaklaşım** belirlenir.
-
-Her yaklaşım aşağıdaki boyutlarda değerlendirilir:
-1. **Karmaşıklık ve Bakım Maliyeti:** Kaç yeni dosya, sınıf ve kavram ekleniyor?
-2. **Test Edilebilirlik:** Birim ve entegrasyon testleri ne kadar kolay yazılıyor? Dış servislere sahte nesne (*mock*) ihtiyacı ne düzeyde?
-3. **Katman Saflığı (Clean Architecture):** `Domain` katmanı dış bağımlılıklardan tamamen izole kalıyor mu?
-4. **YAGNI & Rule of Three:** Şimdiden tek kullanımlık arayüzler ve geleceğe yönelik gereksiz soyutlamalar üretiliyor mu?
+`engineering:architecture` seçeneklerinin her biri ayrıca şu iki boyutta değerlendirilir:
+1. **Katman Saflığı (Clean Architecture):** `Domain` katmanı dış bağımlılıklardan tamamen izole kalıyor mu?
+2. **YAGNI & Rule of Three:** Şimdiden tek kullanımlık arayüzler ve geleceğe yönelik gereksiz soyutlamalar üretiliyor mu?
 
 ---
 
@@ -44,28 +40,13 @@ Seçenekleri formüle ederken `jev_check` ve `jev_score` araçlarını kullanara
 
 Eğer güven skoru eşiğin altında kalıyorsa veya gizli katman sızıntısı riski yüksekse alternatif yaklaşımı (Yaklaşım B) öneri olarak öne çıkarın.
 
----
-
-## 4. Karar Sunumu ve `ask_question`
-
-Kullanıcıya artı/eksi matrisini sade ve net bir dille sunun:
-
-```markdown
-### Mimari Karar Seçenekleri: [Konu Başlığı]
-
-| Seçenek | Ne Kazanırız? (Artılar) | Ne Kaybederiz? (Eksiler / Maliyet) | Öneri Durumu |
-| :--- | :--- | :--- | :--- |
-| **Seçenek 1: [Yaklaşım A]** | Yalın, hızlı, sıfır yeni katman | İleride çoklu sağlayıcı gerektiğinde refactoring ister | **Önerilen (YAGNI)** |
-| **Seçenek 2: [Yaklaşım B]** | Sağlayıcıdan bağımsız tam soyutlama | +4 yeni arayüz/adaptör, dolaylı test kurgusu | Alternatif |
-```
-
-Kullanıcının tercihini almak için `ask_question` aracını veya doğrudan soru yanıtını kullanın.
+Kullanıcının tercihini `AskUserQuestion` ile alın (önerilen seçenek ilk sırada, YAGNI gerekçesiyle).
 
 ---
 
-## 5. Kararın ADR Olarak Kaydedilmesi
+## 4. Kararın ADR Olarak Spec'e Kaydedilmesi
 
-Kullanıcı onayından sonra seçilen karar, elenen alternatifler ve elenme gerekçeleriyle birlikte Spec dokümanındaki `## Architectural Decisions (ADR)` bölümüne işlenir:
+Kullanıcı onayından sonra seçilen karar, elenen alternatifler ve elenme gerekçeleriyle birlikte Spec dokümanındaki `## Architectural Decisions (ADR)` bölümüne işlenir (Spec yalnızca yerelde tutulur, git'e eklenmez):
 
 ```markdown
 ## Architectural Decisions (ADR)

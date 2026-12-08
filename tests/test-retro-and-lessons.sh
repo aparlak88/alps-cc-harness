@@ -248,7 +248,7 @@ test_retro_skill_and_docs_reflect_feature() {
   local c; c="$(cat "$skill")"
   assert_contains "$c" "name: harness-retro" "frontmatter name"
   assert_contains "$c" "stamp-gate.sh retro" "skill uses retro command"
-  assert_contains "$c" "ask_question" "skill asks user before rule/skill change"
+  assert_contains "$c" "AskUserQuestion" "skill asks user before rule/skill change"
   assert_contains "$c" "PR" "skill routes proposals through PR"
   assert_contains "$c" "hooks.json" "skill forbids auto-edit of hooks.json"
   assert_contains "$c" "Eşik kalibrasyonu" "skill documents threshold calibration review"

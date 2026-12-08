@@ -1,7 +1,11 @@
 ---
-trigger: glob
-description: .NET (C#/XAML) DDD, Clean Architecture, NetArchTest/ArchUnitNET fitness functions, csharp-lsp workflow, and English XMLDoc rules
-globs: **/*.cs, **/*.xaml, **/*.csproj, **/*.sln, **/*.slnx, **/Directory.Packages.props
+paths:
+  - "**/*.cs"
+  - "**/*.xaml"
+  - "**/*.csproj"
+  - "**/*.sln"
+  - "**/*.slnx"
+  - "**/Directory.Packages.props"
 ---
 
 # .NET (C# / XAML) Clean Architecture & Engineering Contract
