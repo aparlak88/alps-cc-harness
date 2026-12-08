@@ -377,11 +377,13 @@ def evaluate_post_command(
                         raw_out = str(tool_response.get("stdout") or "")
                     else:
                         raw_out = str(tool_response or "")
+                    # CC routes failed calls to PostToolUseFailure; still require a PR URL before marking pending.
                     m_url = re.search(r"https?://[^ ]+/pull/[0-9]+", raw_out)
-                    pr_url = m_url.group(0) if m_url else raw_out.replace("\n", "").rstrip()
+                    if not m_url:
+                        continue
                     state_dir = get_state_dir(seg_ws)
                     pending_payload: dict[str, Any] = {
-                        "prUrl": pr_url,
+                        "prUrl": m_url.group(0),
                         "stopRetries": 0,
                         "auditDispatched": False,
                     }

@@ -1793,21 +1793,53 @@ test_harness_outputs_never_staged() {
   git -C "$repo" commit -m "chore: init" --quiet
   git -C "$repo" checkout -b "feat/outputs" --quiet
 
-  local entry cmd expected out
-  for entry in \
+  local link="$repo.link"
+  ln -s "$repo" "$link"
+  echo "$link" >> "$_HARNESS_TEMP_TRACKER"
+
+  _check_staging() {
+    local cwd="$1" entry cmd expected out
+    shift
+    for entry in "$@"; do
+      cmd="${entry%%:::*}"
+      expected="${entry##*:::}"
+      out=$(jq -nc --arg ws "$cwd" --arg cmd "$cmd" '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+      assert_eq "$expected" "$(hook_decision "$out")" "Harness output staging guard (cwd $cwd): $cmd"
+      if [ "$expected" = "deny" ]; then
+        assert_json_field "$out" ".hookSpecificOutput.permissionDecisionReason" "Harness çıktıları (docs/superpowers, docs/walkthroughs, docs/canon, docs/parking-lot.md, .harness/) git'e eklenemez." "Harness output staging deny reason: $cmd"
+      fi
+    done
+  }
+
+  # 1. Explicit output paths, forced paths, and broad adds while docs/ is not gitignored
+  _check_staging "$repo" \
     "git add docs/walkthroughs/a.md:::deny" \
     "git add -f .harness/x:::deny" \
     "git add -f docs/walkthroughs/x.md:::deny" \
+    "git commit docs/canon/glossary.md -m wip:::deny" \
     "git add .:::deny" \
-    "git add src/a.ts:::allow"; do
-    cmd="${entry%%:::*}"
-    expected="${entry##*:::}"
-    out=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
-    assert_eq "$expected" "$(hook_decision "$out")" "Harness output staging guard: $cmd"
-    if [ "$expected" = "deny" ]; then
-      assert_json_field "$out" ".hookSpecificOutput.permissionDecisionReason" "Harness çıktıları (docs/superpowers, docs/walkthroughs, docs/canon, docs/parking-lot.md, .harness/) git'e eklenemez." "Harness output staging deny reason: $cmd"
-    fi
-  done
+    "git add src/a.ts:::allow"
+
+  # 2. Symlinked cwd or symlinked absolute path must still resolve to the outputs
+  _check_staging "$link" "git add -f docs/walkthroughs/a.md:::deny"
+  _check_staging "$repo" "git add -f $link/docs/walkthroughs/a.md:::deny"
+
+  # 3. All six prefixes gitignored and no tracked outputs -> broad adds allowed
+  printf '%s\n' docs/superpowers/specs/ docs/superpowers/plans/ docs/walkthroughs/ docs/canon/ docs/parking-lot.md .harness/ > "$repo/.gitignore"
+  _check_staging "$repo" "git add .:::allow" "git commit -am wip:::allow"
+
+  # 4. Already-tracked output (e.g. committed under agy) modified -> commit -a / add -u / commit . denied
+  mkdir -p "$repo/docs/walkthroughs"
+  echo "old" > "$repo/docs/walkthroughs/w.md"
+  git -C "$repo" add -f docs/walkthroughs/w.md
+  git -C "$repo" commit -m "chore: legacy walkthrough" --quiet
+  echo "new" > "$repo/docs/walkthroughs/w.md"
+  _check_staging "$repo" \
+    "git commit -am wip:::deny" \
+    "git commit --all -m wip:::deny" \
+    "git add -u:::deny" \
+    "git commit . -m wip:::deny" \
+    "git add src/a.ts:::allow"
 }
 
 run_tests "$@"

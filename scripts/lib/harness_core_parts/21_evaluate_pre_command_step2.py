@@ -24,7 +24,7 @@ def _git_stages_harness_output(seg: list[str], git_subcmd: str, subcmd_idx: int,
     if git_subcmd not in ("add", "stage", "commit") or subcmd_idx < 0:
         return False
     is_add = git_subcmd != "commit"
-    force = add_all = False
+    force = add_all = tracked_all = ancestor = False
     paths: list[str] = []
     i, n, after_dd = subcmd_idx + 1, len(seg), False
     while i < n:
@@ -34,40 +34,55 @@ def _git_stages_harness_output(seg: list[str], git_subcmd: str, subcmd_idx: int,
             paths.append(tok)
         elif tok == "--":
             after_dd = True
+        elif tok.startswith("--pathspec-from-file"):
+            ancestor = True
+            i += 0 if "=" in tok else 1
         elif is_add:
-            if tok in ("-f", "--force") or (not tok.startswith("--") and "f" in tok[1:]):
-                force = True
-            if tok in ("-A", "--all") or (not tok.startswith("--") and "A" in tok[1:]):
-                add_all = True
+            short = "" if tok.startswith("--") else tok[1:]
+            force = force or tok == "--force" or "f" in short
+            add_all = add_all or tok == "--all" or "A" in short
+            tracked_all = tracked_all or tok == "--update" or "u" in short
         elif tok in _GIT_COMMIT_VALUE_OPTS:
             i += 1
+        elif tok == "--all":
+            tracked_all = True
         elif not tok.startswith("--"):
             for j, ch in enumerate(tok[1:], 1):
+                if ch == "a":
+                    tracked_all = True
                 if ch in "mFCct":
                     i += 1 if j == len(tok) - 1 else 0
                     break
-    if is_add and add_all and not paths:
+    if (add_all or tracked_all) and not paths:
         paths.append(".")
     try:
         root = Path(os.path.realpath(str(seg_ws)))
+        base = os.path.realpath(str(git_target_dir))
     except OSError:
-        root = seg_ws
-    ancestor = False
+        root, base = seg_ws, str(git_target_dir)
     for raw in paths:
         if raw.startswith(":"):
             rel = "."
         else:
             literal = re.split(r"[*?\[]", raw, maxsplit=1)
             lit = literal[0] if len(literal) == 1 else posixpath.dirname(literal[0])
-            rel = os.path.relpath(os.path.normpath(os.path.join(str(git_target_dir), lit or ".")), str(root))
+            cand = os.path.normpath(os.path.join(base, lit or "."))
+            cand = os.path.join(os.path.realpath(os.path.dirname(cand)), os.path.basename(cand))
+            rel = os.path.relpath(cand, str(root))
         rel = rel.replace(os.sep, "/")
         if rel.startswith(".."):
             continue
-        if any((rel + "/").startswith(p) or rel == p for p in HARNESS_OUTPUT_PREFIXES):
+        if any(rel == p or (p.endswith("/") and (rel + "/").startswith(p)) for p in HARNESS_OUTPUT_PREFIXES):
             return True
         if rel == "." or any(p.startswith(rel + "/") for p in HARNESS_OUTPUT_PREFIXES):
             ancestor = True
-    if not ancestor or not is_add:
+    if not ancestor:
+        return False
+    # Tracked harness outputs (e.g. committed under agy) are staged by add ./-A/-u and commit -a/<broad pathspec>.
+    tracked = _run_git(seg_ws, ["ls-files", "-m", "-d", "--", *HARNESS_OUTPUT_PREFIXES])
+    if tracked.returncode != 0 or tracked.stdout.strip():
+        return True
+    if not is_add or (tracked_all and not add_all):
         return False
     if force:
         return True
