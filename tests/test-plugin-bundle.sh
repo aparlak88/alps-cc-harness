@@ -65,9 +65,8 @@ test_all_eleven_skills_frontmatter_and_folder_match() {
   local pw_file="$REPO_ROOT/skills/playwright-e2e/SKILL.md"
   local pw_content
   pw_content=$(cat "$pw_file")
-  assert_contains "$pw_content" "@playwright/mcp" "playwright-e2e must document @playwright/mcp"
-  assert_contains "$pw_content" "browser_console_messages" "playwright-e2e must document browser_console_messages"
-  assert_contains "$pw_content" "browser_network_requests" "playwright-e2e must document browser_network_requests"
+  assert_contains "$pw_content" '`playwright` ve `chrome-devtools-mcp` plugin' "playwright-e2e must declare the playwright and chrome-devtools-mcp plugin dependencies"
+  assert_contains "$pw_content" "konsol ve ağ okuma" "playwright-e2e must document console and network reading via the playwright plugin"
   assert_contains "$pw_content" "page.on('pageerror')" "playwright-e2e must include page.on('pageerror') fixture"
   assert_contains "$pw_content" "REMEDIATION:" "playwright-e2e must include English REMEDIATION: messages"
 
@@ -105,7 +104,8 @@ test_all_eleven_skills_frontmatter_and_folder_match() {
   assert_contains "$pre_pr_content" "exit 43" "pre-pr-readiness must document 2-round circuit breaker exit 43"
   assert_contains "$pre_pr_content" "verify-pr-stamps" "pre-pr-readiness must verify stamps before gh pr create"
   assert_contains "$pre_pr_content" "dal farkında (\`<base>..HEAD\`) UI dosyası varsa" "pre-pr-readiness Round 2 fix note must scope UI stamp refresh to branch diff"
-  assert_contains "$pre_pr_content" "[ -e docs/parking-lot.md ] && git add docs/parking-lot.md || true" "pre-pr-readiness must guard optional docs/parking-lot.md git add"
+  assert_not_contains "$pre_pr_content" "git add docs/parking-lot.md" "pre-pr-readiness must never git add docs/parking-lot.md (harness output)"
+  assert_contains "$pre_pr_content" "asla \`git add\` veya commit edilmez" "pre-pr-readiness must state harness outputs are never git added or committed"
   assert_not_contains "$pre_pr_content" "Swarm Entegrasyon Dalı Kuralı" "pre-pr-readiness must remove legacy Swarm integration branch rule"
   assert_not_contains "$pre_pr_content" "integrator" "pre-pr-readiness must remove legacy Swarm integrator references"
 
@@ -118,7 +118,7 @@ test_all_eleven_skills_frontmatter_and_folder_match() {
     return 1
   }
 
-  assert_contains "$orch_content" "Bu harness'ın kurulu olduğu projelerde swarm kullanımı desteklenmiyor." "harness-orchestrator must state Swarm hard-deny message"
+  assert_not_contains "$orch_content" "swarm" "harness-orchestrator must not reference swarm (removed in the Claude Code port)"
   assert_contains "$orch_content" "stamp-gate.sh quick-fix" "harness-orchestrator must document quick-fix track shortcut"
   assert_contains "$orch_content" "pr-review-pass.json" "harness-orchestrator must document unified pr-review-pass.json gate"
   assert_contains "$orch_content" "exit 43" "harness-orchestrator must document 2-round circuit breaker exit 43"
