@@ -1,7 +1,10 @@
 ---
-trigger: glob
-description: Angular & TypeScript bounded-context Clean Architecture, Sheriff/ESLint boundaries REMEDIATION rules, typescript-lsp, Playwright/Chrome DevTools zero-console-error gates, and English TSDoc
-globs: **/*.ts, **/*.tsx, **/*.html, **/angular.json, **/tsconfig*.json
+paths:
+  - "**/*.ts"
+  - "**/*.tsx"
+  - "**/*.html"
+  - "**/angular.json"
+  - "**/tsconfig*.json"
 ---
 
 # Angular & TypeScript Clean Architecture & Engineering Contract

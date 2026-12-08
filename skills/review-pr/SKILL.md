@@ -7,7 +7,9 @@ description: "Açık bir PR için çok boyutlu pr-auditor denetimini orkestre ed
 
 Bu skill, yeni bir PR açıldığında (`stop-gate.sh` kancası tarafından otomatik olarak talep edildiğinde — `quick_fix` dahil tüm PR'larda) veya mevcut bir GitHub PR'ını denetlemek için kullanıcı tarafından çağrıldığında devreye girer.
 
-`pr-auditor` alt ajanını ana oturum modeline duyarlı en yüksek katmanda (tekil `Neon` / `Carbon` / `Claude Opus 5.5` oturumlarında `inherit`, `Orchestrator` yürütme turu / `Hydrogen` / `Sonnet 5.5` / `frontier_low` / `3.8 Flash` oturumlarında `pro` ve `HIGH`/`XHIGH`/`MAX` efor; `Extra` oturumlarında varsayılan `XHIGH`) **tek geçişli (`single-pass`)** olarak yönetir; spekülatif soyutlama gürültüsünü filtreleyerek somut mimari bulguları raporlar.
+`pr-auditor` alt ajanını **tek geçişli (`single-pass`)** olarak yönetir; spekülatif soyutlama gürültüsünü filtreleyerek somut mimari bulguları raporlar. Model ve efor kilidini `pre-subagent-guard.sh` ana oturum durumuna göre kendisi uygular (Opus oturumunda `inherit`, diğerlerinde `opus`; efor `HIGH`/`XHIGH`/`MAX`).
+
+Bağımlılıklar: `code-review@claude-plugins-official` ve `pr-review-toolkit@claude-plugins-official` plugin'leri genel inceleme mekaniğini (yorum, test, tip tasarımı, sessiz hata analizi) sağlar; bu skill yalnızca `jev_triage`, spekülatif süzgeç, `clear-pr-audit` ve stop-gate adımlarını ekler.
 
 ---
 
@@ -26,14 +28,14 @@ Bu skill, yeni bir PR açıldığında (`stop-gate.sh` kancası tarafından otom
 ### Adım 1: Alt Ajan Kaydı (Subagent Dispatch)
 Önce `stamp-gate.sh dispatch` ile `pr-auditor` için kayıt oluşturun:
 ```bash
-./scripts/stamp-gate.sh dispatch \
+"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh dispatch \
   --role "PR Auditor" \
   --type "pr-auditor" \
   --tier "critical_architecture_or_audit"
 ```
 
-### Adım 2: `invoke_subagent` ile pr-auditor Çağrısı
-`TypeName: "pr-auditor"`, `Role: "PR Auditor"` argümanlarıyla alt ajanı çağırın. `pre-subagent-guard.sh` ana oturum modeline (`HOOK_INPUT.modelName`) göre modeli `inherit` (tekil `Neon` / `Carbon` / `Claude Opus 5.5`) veya `pro` (`Orchestrator` / `Hydrogen` / `Sonnet 5.5` / `frontier_low`) olarak kilitler ve prompt başlığını `EFFORT_PROFILE: MAX` (veya `XHIGH` / `HIGH`) ile yeniden yazar.
+### Adım 2: `Agent` ile pr-auditor Çağrısı
+`Agent` aracını `subagent_type: "pr-auditor"` ile çağırın. `pre-subagent-guard.sh` modeli ve `effort` alanını kilitler, prompt başlığını `[EFFORT_PROFILE: ...]` ile yeniden yazar.
 
 ---
 
@@ -63,9 +65,9 @@ Alt ajan aşağıdaki adımları sırayla icra eder:
 ## 4. Tek Geçişli Kapanış ve Denetim Bayrağının Temizlenmesi (`clear-pr-audit`)
 
 Post-PR `pr-auditor` denetimi kesin olarak **tek geçişlidir (`single-pass`)**:
-1. İnceleme tamamlandığında `pr-auditor` (veya caller) `pr-audit-pending.json` bayrağını temizler:
+1. İnceleme tamamlandığında `pr-auditor` `pr-audit-pending.json` bayrağını temizler:
    ```bash
-   ./scripts/stamp-gate.sh clear-pr-audit
+   "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh clear-pr-audit
    ```
    Bu komut `pr-audit-pending.json` dosyasını silerek `stop-gate.sh` kilidini açar (`{}`).
 2. Eğer `pr-auditor` raporu `PASS` ise oturumu temiz biçimde sonlandırın.

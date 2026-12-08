@@ -1,7 +1,8 @@
 ---
-trigger: glob
-description: Android (Kotlin/Jetpack Compose) multi-module Gradle Clean Architecture, Konsist/JUnit REMEDIATION fitness tests, mobile-logs.sh diagnostics, and English KDoc
-globs: **/*.kt, **/*.kts, **/libs.versions.toml
+paths:
+  - "**/*.kt"
+  - "**/*.kts"
+  - "**/libs.versions.toml"
 ---
 
 # Android (Kotlin / Jetpack Compose) Clean Architecture & Engineering Contract

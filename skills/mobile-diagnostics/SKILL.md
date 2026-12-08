@@ -18,10 +18,10 @@ Tüm mobil log okuma ve teşhis işlemleri `scripts/mobile-logs.sh` sarmalayıc�
 ### iOS Simulator Teşhisi
 ```bash
 # Son 2 dakikalık uygulama loglarını ve en güncel .ips çökme raporunu çek
-./scripts/mobile-logs.sh --platform ios --bundle-id com.example.app --last 2m
+"${CLAUDE_PLUGIN_ROOT}"/scripts/mobile-logs.sh --platform ios --bundle-id com.example.app --last 2m
 
 # Ekran görüntüsü ile birlikte teşhis al
-./scripts/mobile-logs.sh --platform ios --bundle-id com.example.app --screenshot .harness/logs/ios-screen.png
+"${CLAUDE_PLUGIN_ROOT}"/scripts/mobile-logs.sh --platform ios --bundle-id com.example.app --screenshot .harness/logs/ios-screen.png
 ```
 - `xcrun simctl spawn booted log show` komutunu `subsystem` ve `process` filtreleriyle çalıştırır; işletim sisteminin on binlerce satırlık gürültüsünü dışarıda bırakır.
 - `~/Library/Logs/DiagnosticReports/` altındaki en güncel `.ips` / `.crash` dosyasından çöken thread'in stack trace'ini ayıklar.
@@ -32,10 +32,10 @@ Tüm mobil log okuma ve teşhis işlemleri `scripts/mobile-logs.sh` sarmalayıc�
 ### Android Emulator Teşhisi
 ```bash
 # Hedef paketin PID değerini bulup yalnızca o uygulamanın logcat ve crash dökümünü çek
-./scripts/mobile-logs.sh --platform android --package com.example.app
+"${CLAUDE_PLUGIN_ROOT}"/scripts/mobile-logs.sh --platform android --package com.example.app
 
 # Ekran görüntüsü ile birlikte teşhis al
-./scripts/mobile-logs.sh --platform android --package com.example.app --screenshot .harness/logs/android-screen.png
+"${CLAUDE_PLUGIN_ROOT}"/scripts/mobile-logs.sh --platform android --package com.example.app --screenshot .harness/logs/android-screen.png
 ```
 - `adb shell pidof <package>` ile çalışan uygulamanın PID'sini otomatik tespit eder.
 - `adb logcat -d --pid=<PID>` ve `adb logcat -b crash -d` komutlarını çalıştırarak yalnızca hedef uygulamanın çıktılarını ve `FATAL EXCEPTION` / `ANR` yığın izlerini yakalar.
@@ -56,5 +56,5 @@ Tüm mobil log okuma ve teşhis işlemleri `scripts/mobile-logs.sh` sarmalayıc�
 
 - **`XcodeBuildMCP` (macOS / iOS):**
   - iOS projelerinde derleme, şema listeleme ve simülatör yönetimi için `npx -y xcodebuildmcp@latest mcp` MCP sunucusunu kullanın.
-- **Android CLI Eklentisi (`antigravity-plugins-official/plugin/android-cli-plugin`):**
-  - Gradle task'ları, emülatör başlatma ve APK yükleme akışlarında eklentinin sunduğu komutlardan faydalanın.
+- **Android CLI (`harness-doctor` kontrol listesindeki araç):**
+  - Gradle task'ları, emülatör başlatma ve APK yükleme akışlarında aracın sunduğu komutlardan faydalanın.

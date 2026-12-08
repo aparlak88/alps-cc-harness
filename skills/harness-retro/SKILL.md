@@ -12,20 +12,20 @@ Bu skill, harness'ın kendi performansını **insan onayıyla** iyileştirmek i�
 ## 1. Rapor Üretimi
 
 ```bash
-./scripts/stamp-gate.sh retro [--last N] [--out FILE]
+"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh retro [--last N] [--out FILE]
 ```
 
-- Veri kaynağı `.harness/metrics.jsonl` (git dışı). `--last N` yalnızca son N kaydı okur.
+- Veri kaynağı `.harness/metrics.jsonl` (git dışı; harness çıktıları yalnızca yerelde kalır, commit edilmez). `--last N` yalnızca son N kaydı okur.
 - Rapor stdout'a basılır ve varsayılan olarak `.harness/state/retro-report.md` dosyasına (git dışı) yazılır; `--out FILE` ile değiştirilebilir.
 - İçerik: kapı FAIL oranları, en çok başarısız kapılar, devre kesici (`exit 43`) sayısı, `skipped`/`llm` mutasyon payı, en çok hayatta kalan mutatörler, tekrarlayan hata sınıfları, **PROPOSED harness changes**, **Eşik kalibrasyonu önerisi** ve (uygun `mode: llm` koşuları varsa) **Taslak mutasyon profili önerisi** bölümü.
-- Mutasyon belleği için ayrıca `./scripts/stamp-gate.sh lessons-suggest` (yalnızca stdout; `lessons.md`'ye yazmaz).
+- Mutasyon belleği için ayrıca `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh lessons-suggest` (yalnızca stdout; `lessons.md`'ye yazmaz).
 
 ## 2. Öneri Sunumu ve Onay
 
 1. Raporu kullanıcıya özetleyin; her öneriyi ayrı ayrı listeleyin.
 2. **Eşik kalibrasyonu önerisi** (`## Eşik kalibrasyonu önerisi`) varsa ortalama/medyan/min skorları ve önerilen eşiği kullanıcıya sunun; `.harness/mutation.json` veya başka bir yapılandırma dosyasına asla otomatik yazmayın.
 3. **Taslak mutasyon profili önerisi** (`## Taslak mutasyon profili önerisi`) varsa taslak `.harness/mutation.json` içeriğini kullanıcı incelemesine sunun; onay olmadan oluşturmayın.
-4. Herhangi bir kural (`rules/`), skill (`skills/`) veya `.harness/mutation.json` değişikliği önermeden önce **`ask_question` ile kullanıcıdan açık onay** alın. Onay olmadan hiçbir dosya değiştirilmez.
+4. Herhangi bir kural (`rules/`), skill (`skills/`) veya `.harness/mutation.json` değişikliği önermeden önce **`AskUserQuestion` ile kullanıcıdan açık onay** alın. Onay olmadan hiçbir dosya değiştirilmez.
 5. Kullanıcı reddederse öneriyi bırakın; ısrar etmeyin.
 
 ## 3. Onaylanan Önerilerin Uygulanması

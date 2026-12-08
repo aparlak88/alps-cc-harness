@@ -114,13 +114,13 @@ sequenceDiagram
 
 ### Çalıştırılan Komutlar ve Çıktı Özetleri
 - **Birim / Entegrasyon / Fitness Testleri:**
-  - Komut: `./scripts/run-quiet.sh test-suite -- <gerçek-test-komutu>`
+  - Komut: `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh test-suite -- <gerçek-test-komutu>`
   - Gerçek Çıktı Özeti: `[Ör. [PASS] test-suite (4.2s) — 42 passed, 0 failed]`
 - **Web / Mobil Çalışma Zamanı Teşhisi (İlgiliyse):**
-  - Komut / Araç: `[playwright-e2e sıfır konsol hatası / ./scripts/mobile-logs.sh --platform ios|android]`
+  - Komut / Araç: `[playwright-e2e sıfır konsol hatası / "${CLAUDE_PLUGIN_ROOT}"/scripts/mobile-logs.sh --platform ios|android]`
   - Gerçek Çıktı Özeti: `[0 pageerror, 0 console.error, 0 fatal crash]`
 - **Denetim Damgaları (`verify-pr-stamps`):**
-  - `pr-review-pass.json`: `PASS` (`./scripts/stamp-gate.sh review --kind pre-pr --auto-stamp`, `codeTreeSha` eşleşti; Canon, Clean Architecture, 7-Yüzey Güvenlik ve TDD kapsamı doğrulandı)
+  - `pr-review-pass.json`: `PASS` (`"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --auto-stamp`, `codeTreeSha` eşleşti; Canon, Clean Architecture, 7-Yüzey Güvenlik ve TDD kapsamı doğrulandı)
   - `ui-pass.json` *(UI değiştiyse ve Impeccable kuruluysa)*: `PASS` (`P0: 0`, `P1: 0`) veya `N/A`
 
 ---

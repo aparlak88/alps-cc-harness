@@ -1,7 +1,8 @@
 ---
-trigger: glob
-description: iOS (Swift/SwiftUI) local SPM modular Clean Architecture, forbidden-import REMEDIATION fitness tests, Simulator mobile-logs.sh diagnostics, and English Swift DocC
-globs: **/*.swift, **/Package.swift, **/*.xcodeproj/**
+paths:
+  - "**/*.swift"
+  - "**/Package.swift"
+  - "**/*.xcodeproj/**"
 ---
 
 # iOS (Swift / SwiftUI) Clean Architecture & Engineering Contract
