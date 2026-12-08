@@ -1478,7 +1478,7 @@ EOF
 
   # 5. PR create with stamps present + allowedFiles check when allowedFiles git diff fails -> deny
   rm -f "$fail_flag"
-  "$REPO_ROOT/scripts/stamp-gate.sh" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --allow-file "docs/note.md" --workspace "$repo" >/dev/null
+  "$REPO_ROOT/scripts/stamp-gate.sh" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --allow-file "docs/note.md" --workspace "$repo" >/dev/null
   stamp_mutation_pass "$repo"
   rm -f "$diff_count_file"
   printf 'fail-allowed-diff' > "$fail_flag"

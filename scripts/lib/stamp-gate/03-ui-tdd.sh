@@ -127,7 +127,7 @@ cmd_tdd() {
         shift
         ;;
       --provider)
-        [ $# -ge 2 ] || { echo "Error: --provider requires claude-cli, agy-cli, or subagent" >&2; exit 1; }
+        [ $# -ge 2 ] || { echo "Error: --provider requires agy-cli, openrouter, or subagent" >&2; exit 1; }
         provider="$2"
         shift 2
         ;;

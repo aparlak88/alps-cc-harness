@@ -244,7 +244,7 @@ def _run_pre_pr_external_review_phase2(auto_stamp, completed_rounds, consecutive
 
     if latest_verdict == "PASS" and last_pass_sha and pre_sha == last_pass_sha:
         last_round = rounds[-1] if rounds else {}
-        cached_provider = str(last_round.get("provider") or ("claude-cli" if provider == "claude" else "agy-cli"))
+        cached_provider = str(last_round.get("provider") or ("agy-cli" if provider == "agy" else "openrouter"))
         cached_model = str(last_round.get("model") or use_model)
         cached_effort = str(last_round.get("effort") or use_effort)
         cached_round_num = int(last_round.get("round") or max(1, completed_rounds))

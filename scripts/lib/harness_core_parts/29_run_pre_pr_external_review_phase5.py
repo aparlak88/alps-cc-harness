@@ -348,7 +348,7 @@ def _run_spec_plan_external_review(
 def run_external_review(
     workspace: Path,
     kind: str,
-    provider: str = "claude",
+    provider: str = "agy",
     model: str = "",
     effort: str = "",
     targets: Optional[list[str]] = None,
@@ -357,16 +357,17 @@ def run_external_review(
     allowed_files: Optional[list[str]] = None,
     reset_rounds: bool = False,
 ) -> tuple[dict[str, Any], int]:
-    """Run read-only Spec/Plan, unified Pre-PR, or TDD review via ``claude -p`` (primary) or ``agy -p`` (fallback).
+    """Run read-only Spec/Plan, unified Pre-PR, or TDD review via ``agy -p`` (primary) or OpenRouter (fallback).
 
-    Never silently falls back from ``claude`` to ``agy``; returns exit code 42
-    with structured failure reason and Antigravity fallback options so the
-    orchestrator can ask the user with a 30-second scheduled timeout.
+    Never silently falls back from ``agy`` to OpenRouter; returns exit code 42
+    with a structured failure reason so the orchestrator can ask the user.
+    OpenRouter uses only the user-configured ``HARNESS_OPENROUTER_MODEL_*`` model
+    and fails closed with exit code 42 naming the missing variable.
     """
     if kind not in REVIEW_PROFILES:
         return {"status": "error", "reason": f"Unknown review kind '{kind}' (expected spec-plan|pre-pr|tdd)"}, 1
-    if provider not in ("claude", "agy"):
-        return {"status": "error", "reason": f"Unknown review provider '{provider}' (expected claude|agy)"}, 1
+    if provider not in ("agy", "openrouter"):
+        return {"status": "error", "reason": f"Unknown review provider '{provider}' (expected agy|openrouter)"}, 1
 
     profile = REVIEW_PROFILES[kind]
     raw_timeout = os.environ.get("HARNESS_REVIEW_TIMEOUT_SEC", str(DEFAULT_REVIEW_TIMEOUT_SEC)).strip()
@@ -375,13 +376,19 @@ def run_external_review(
     except ValueError:
         timeout_sec = DEFAULT_REVIEW_TIMEOUT_SEC
 
-    if provider == "claude":
-        use_model = (model or profile["claudeModel"]).strip()
-        use_effort = (effort or profile["claudeEffort"]).strip()
-        if not use_model or use_model.startswith("-") or not use_effort or use_effort.startswith("-"):
-            return {"status": "error", "reason": "Invalid --model or --effort argument (must not start with '-')"}, 1
+    if provider == "openrouter":
+        if model or effort:
+            return {
+                "status": "error",
+                "reason": f"--model/--effort are not accepted with --provider openrouter; the model comes from {profile['openrouterEnv']}",
+            }, 1
+        config_err = _openrouter_config_error(kind)
+        if config_err is not None:
+            return config_err, REVIEW_AGY_UNAVAILABLE_EXIT
+        use_model = os.environ[profile["openrouterEnv"]].strip()
+        use_effort = profile["openrouterEffort"]
     else:
-        use_model = (model or profile["agyDefaultModel"]).strip()
+        use_model = (model or profile["agyModel"]).strip()
         use_effort = (effort or "").strip()
         if not use_model or use_model.startswith("-") or use_effort.startswith("-"):
             return {"status": "error", "reason": "Invalid --model or --effort argument (must not start with '-')"}, 1

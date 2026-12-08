@@ -24,7 +24,7 @@ def tdd_stamp_register(
             1,
         )
     if provider not in VALID_TDD_PROVIDERS:
-        return False, f"Error: tdd --provider must be claude-cli, agy-cli, or subagent (got '{provider}')", 1
+        return False, f"Error: tdd --provider must be agy-cli, openrouter, or subagent (got '{provider}')", 1
     clean_model = (model or "").strip()
     if not clean_model or clean_model.startswith("-"):
         return False, "Error: tdd requires a valid non-empty --model", 1
@@ -224,7 +224,7 @@ def _build_external_review_prompt(
     round_num: int = 1,
     round1_report_path: Optional[Path] = None,
 ) -> str:
-    """Build a focused, read-only review prompt for ``claude -p`` or ``agy -p``."""
+    """Build a focused, read-only review prompt for ``agy -p`` or OpenRouter."""
     clean_targets = [_normalize_rel_path(t) for t in (targets or []) if _normalize_rel_path(t)]
     if kind == "spec-plan":
         target_block = "\n".join(f"- {t}" for t in clean_targets) if clean_targets else "- (Inspect docs/superpowers/specs/ and docs/superpowers/plans/)"
@@ -414,7 +414,7 @@ def pr_review_stamp_register(
             1,
         )
     if provider not in VALID_PR_REVIEW_PROVIDERS:
-        return False, f"Error: pr-review --provider must be claude-cli, agy-cli, or manual (got '{provider}')", 1
+        return False, f"Error: pr-review --provider must be agy-cli, openrouter, or manual (got '{provider}')", 1
     clean_model = (model or "").strip()
     if not clean_model or clean_model.startswith("-"):
         return False, "Error: pr-review requires a valid non-empty --model", 1

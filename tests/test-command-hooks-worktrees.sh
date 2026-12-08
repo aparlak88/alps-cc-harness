@@ -82,7 +82,7 @@ EOF
   git -C "$repo" add src/Feature.ts
   git -C "$repo" commit -m "feat: add Feature.ts" --quiet
 
-  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --allow-file "src/Feature.ts"
+  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --allow-file "src/Feature.ts"
   stamp_mutation_pass "$repo"
 
   local p_pr_create
@@ -325,7 +325,7 @@ sequenceDiagram
 EOF
   git -C "$wt_feat" add src/Feature.ts docs/walkthroughs/2026-11-26-cwd.md
   git -C "$wt_feat" commit -m "feat: add feature and walkthrough" --quiet
-  "$STAMP_GATE" pr-review --workspace "$wt_feat" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --allow-file "src/Feature.ts"
+  "$STAMP_GATE" pr-review --workspace "$wt_feat" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --allow-file "src/Feature.ts"
   stamp_mutation_pass "$wt_feat"
 
   local out_pr_wt out_post_pr pending_wt

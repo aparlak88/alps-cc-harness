@@ -84,7 +84,7 @@ test_code_tree_sha_ignores_walkthrough_and_parking_lot_but_changes_on_src_and_le
   fi
 
   # Stamp pr-review PASS
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --plan "docs/plans/plan.md" --allow-file "src/app.ts" --workspace "$repo"
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --plan "docs/plans/plan.md" --allow-file "src/app.ts" --workspace "$repo"
   stamp_mutation_pass "$repo"
   "$STAMP_GATE" verify-pr-stamps --workspace "$repo"
 
@@ -121,7 +121,7 @@ test_code_tree_sha_ignores_walkthrough_and_parking_lot_but_changes_on_src_and_le
   assert_contains "$err_out" "codeTreeSha" "Failure stderr should mention stale codeTreeSha"
 
   # Re-stamp, then modify docs/canon/lessons.md -> tree-sha changes and verify-pr-stamps fails
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --workspace "$repo"
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --workspace "$repo"
   stamp_mutation_pass "$repo"
   "$STAMP_GATE" verify-pr-stamps --workspace "$repo"
 
@@ -542,14 +542,14 @@ test_verify_pr_stamps_missing_and_fail_verdicts() {
   # Legacy canon/security/tdd stamps alone must NOT satisfy verify-pr-stamps
   "$STAMP_GATE" canon --verdict PASS --workspace "$repo"
   "$STAMP_GATE" security --verdict PASS --critical 0 --important 0 --workspace "$repo"
-  "$STAMP_GATE" tdd --verdict PASS --critical-gaps 0 --important-gaps 0 --provider claude-cli --model sonnet --workspace "$repo"
+  "$STAMP_GATE" tdd --verdict PASS --critical-gaps 0 --important-gaps 0 --provider agy-cli --model sonnet --workspace "$repo"
   if "$STAMP_GATE" verify-pr-stamps --workspace "$repo" >/dev/null 2>&1; then
     echo "verify-pr-stamps must fail when pr-review-pass.json is missing even if legacy stamps exist" >&2
     return 1
   fi
 
   # pr-review FAIL -> fail
-  "$STAMP_GATE" pr-review --verdict FAIL --critical 0 --important 1 --provider claude-cli --model opus --workspace "$repo"
+  "$STAMP_GATE" pr-review --verdict FAIL --critical 0 --important 1 --provider agy-cli --model opus --workspace "$repo"
   if "$STAMP_GATE" verify-pr-stamps --workspace "$repo" >/dev/null 2>&1; then
     echo "verify-pr-stamps must fail when pr-review-pass.json verdict is FAIL" >&2
     return 1
@@ -559,7 +559,7 @@ test_verify_pr_stamps_missing_and_fail_verdicts() {
   local state_dir forged_err
   state_dir=$(harness_state_dir "$repo")
   rm -f "$state_dir/canon-pass.json" "$state_dir/security-pass.json" "$state_dir/tdd-pass.json"
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --workspace "$repo"
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --workspace "$repo"
   stamp_mutation_pass "$repo"
   "$STAMP_GATE" verify-pr-stamps --workspace "$repo"
 
@@ -845,7 +845,7 @@ test_ui_stamp_web_detect_enforcement_and_native_p0_p1_validation() {
   echo "export class Order {}" > "$repo/src/Order.cs"
   git -C "$repo" add src/Order.cs
   git -C "$repo" commit -m "feat: backend order" --quiet
-  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --allow-file "src/Order.cs"
+  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --allow-file "src/Order.cs"
   stamp_mutation_pass "$repo"
 
   cat << 'EOF' > "$mock_bin"
@@ -862,7 +862,7 @@ EOF
   echo "<section class='hero'><h1>Hello</h1></section>" > "$repo/src/app/Hero.html"
   git -C "$repo" add src/app/Hero.html
   git -C "$repo" commit -m "feat: add Hero.html" --quiet
-  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --allow-file "src/Order.cs" --allow-file "src/app/Hero.html"
+  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --allow-file "src/Order.cs" --allow-file "src/app/Hero.html"
   stamp_mutation_pass "$repo"
 
   # Without Impeccable installed -> verify-pr-stamps passes without ui-pass.json
@@ -942,7 +942,7 @@ EOF
   echo "<section class='hero'><h1>Updated</h1></section>" > "$repo/src/app/Hero.html"
   git -C "$repo" add src/app/Hero.html
   git -C "$repo" commit -m "feat: update Hero.html" --quiet
-  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --allow-file "src/Order.cs" --allow-file "src/app/Hero.html"
+  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --allow-file "src/Order.cs" --allow-file "src/app/Hero.html"
   stamp_mutation_pass "$repo"
 
   local stale_err
@@ -972,7 +972,7 @@ EOF
   echo "struct PaywallView {}" > "$native_repo/Sources/Features/PaywallView.swift"
   git -C "$native_repo" add Sources/Features/PaywallView.swift
   git -C "$native_repo" commit -m "feat: add PaywallView" --quiet
-  "$STAMP_GATE" pr-review --workspace "$native_repo" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --allow-file "Sources/Features/PaywallView.swift"
+  "$STAMP_GATE" pr-review --workspace "$native_repo" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --allow-file "Sources/Features/PaywallView.swift"
   stamp_mutation_pass "$native_repo"
 
   if HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_SKILL_DIR="$native_skill_dir" \
@@ -1019,12 +1019,67 @@ EOF
   assert_eq "0" "$(printf '%s\n' "$comp_cls" | jq '.nativeFiles | length')" ".component.ts must not fall into nativeFiles"
 }
 
-test_claude_cli_review_fallback_and_tdd_stamp_gate() {
-  local repo mock_dir mock_claude mock_agy arg_log
+_start_openrouter_stub() {
+  # Local OpenRouter stand-in: records the last request to req.json and answers with reply.txt; exits on its own after 120s.
+  local dir="$1"
+  python3 -B - "$dir" > /dev/null 2>&1 << 'PYEOF' &
+import http.server, json, os, sys, time
+d = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        with open(os.path.join(d, "req.json"), "w") as f:
+            json.dump({"path": self.path, "auth": self.headers.get("Authorization", ""), "body": json.loads(body)}, f)
+        with open(os.path.join(d, "reply.txt")) as f:
+            content = f.read()
+        if content.startswith("HTTP302"):
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:%d/redirect-target" % self.server.server_port)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        status = 500 if content.startswith("HTTP500") else 200
+        if status == 500:
+            out = json.dumps({"error": "upstream failed for " + self.headers.get("Authorization", "")}).encode()
+        else:
+            out = json.dumps({"choices": [{"message": {"role": "assistant", "content": content}}]}).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.end_headers()
+        self.wfile.write(out)
+    def do_GET(self):
+        with open(os.path.join(d, "redirect-hit.txt"), "w") as f:
+            f.write(self.headers.get("Authorization", ""))
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+    def log_message(self, *a):
+        pass
+srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+srv.timeout = 1
+with open(os.path.join(d, "port.tmp"), "w") as f:
+    f.write(str(srv.server_port))
+os.rename(os.path.join(d, "port.tmp"), os.path.join(d, "port"))
+deadline = time.time() + 120
+while time.time() < deadline:
+    srv.handle_request()
+PYEOF
+  echo "$!" > "$dir/pid"
+  local _i
+  for _i in $(seq 1 50); do
+    [ -f "$dir/port" ] && return 0
+    sleep 0.1
+  done
+  echo "OpenRouter stub server did not start" >&2
+  return 1
+}
+
+test_agy_review_openrouter_fallback_and_tdd_stamp_gate() {
+  local repo mock_dir mock_agy arg_log
   repo=$(make_temp_repo)
   mock_dir=$(mktemp -d)
   _TEST_TEMP_DIRS+=("$mock_dir")
-  mock_claude="$mock_dir/mock-claude"
   mock_agy="$mock_dir/mock-agy"
   arg_log="$mock_dir/review-args.log"
 
@@ -1040,33 +1095,29 @@ test_claude_cli_review_fallback_and_tdd_stamp_gate() {
   git -C "$repo" add src/Math.ts tests/Math.test.ts docs/superpowers/specs/math-spec.md
   git -C "$repo" commit -m "feat: add Math and test" --quiet
 
-  # 1. Primary claude -p Spec/Plan review (opus / medium, read-only flags, sensitive env scrubbed, stdin prompt verified)
-  local prompt_log="$mock_dir/review-prompt.log"
-  cat << EOF > "$mock_claude"
+  # 1. Default provider is agy -p with the profile Gemini model (read-only flags, sensitive env scrubbed, --print=<prompt>)
+  cat << EOF > "$mock_agy"
 #!/usr/bin/env bash
-cat > "$prompt_log"
-printf 'CLAUDECODE=%s\nTYPESAFE_API_KEY=%s\nGITHUB_TOKEN=%s\nAWS_SECRET_ACCESS_KEY=%s\nOPENAI_API_KEY=%s\nSTRIPE_SECRET_KEY=%s\nARGS=%s\n' \
-  "\${CLAUDECODE:-}" "\${TYPESAFE_API_KEY:-}" "\${GITHUB_TOKEN:-}" "\${AWS_SECRET_ACCESS_KEY:-}" "\${OPENAI_API_KEY:-}" "\${STRIPE_SECRET_KEY:-}" "\$*" > "$arg_log"
+printf 'CLAUDECODE=%s\nTYPESAFE_API_KEY=%s\nGITHUB_TOKEN=%s\nAWS_SECRET_ACCESS_KEY=%s\nOPENAI_API_KEY=%s\nSTRIPE_SECRET_KEY=%s\nOPENROUTER_API_KEY=%s\nARGS=%s\n' \
+  "\${CLAUDECODE:-}" "\${TYPESAFE_API_KEY:-}" "\${GITHUB_TOKEN:-}" "\${AWS_SECRET_ACCESS_KEY:-}" "\${OPENAI_API_KEY:-}" "\${STRIPE_SECRET_KEY:-}" "\${OPENROUTER_API_KEY:-}" "\$*" > "$arg_log"
 echo "Spec looks solid."
 echo 'VERDICT_JSON: {"verdict":"PASS","criticalGaps":0,"importantGaps":0,"summary":"Spec approved"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_agy"
 
   local out_spec_ok
-  out_spec_ok=$(CLAUDECODE="nested-parent" TYPESAFE_API_KEY="ts_live_secret_must_not_leak" GITHUB_TOKEN="ghp_secret" AWS_SECRET_ACCESS_KEY="aws_secret" OPENAI_API_KEY="sk-openai" STRIPE_SECRET_KEY="sk-stripe" HARNESS_CLAUDE_BIN="$mock_claude" \
+  out_spec_ok=$(CLAUDECODE="nested-parent" TYPESAFE_API_KEY="ts_live_secret_must_not_leak" GITHUB_TOKEN="ghp_secret" AWS_SECRET_ACCESS_KEY="aws_secret" OPENAI_API_KEY="sk-openai" STRIPE_SECRET_KEY="sk-stripe" OPENROUTER_API_KEY="sk-or-must-not-leak" HARNESS_AGY_BIN="$mock_agy" \
     "$STAMP_GATE" review --workspace "$repo" --kind spec-plan --target "docs/superpowers/specs/math-spec.md" --auto-stamp)
   assert_json_field "$out_spec_ok" ".status" "ok"
-  assert_json_field "$out_spec_ok" ".provider" "claude-cli"
-  assert_json_field "$out_spec_ok" ".model" "opus"
-  assert_json_field "$out_spec_ok" ".effort" "medium"
+  assert_json_field "$out_spec_ok" ".provider" "agy-cli"
+  assert_json_field "$out_spec_ok" ".model" "gemini-4-carbon-high"
   assert_json_field "$out_spec_ok" ".verdict" "PASS"
   assert_json_field "$out_spec_ok" ".stamped" "false" "spec-plan --auto-stamp must never write tdd-pass.json"
   [ ! -f "$repo/.harness/state/feat-review-tdd/tdd-pass.json" ] || { echo "spec-plan --auto-stamp must not create tdd-pass.json" >&2; return 1; }
 
-  local logged_spec logged_prompt
+  local logged_spec
   logged_spec=$(cat "$arg_log")
-  logged_prompt=$(cat "$prompt_log")
   assert_contains "$logged_spec" "CLAUDECODE="
   assert_not_contains "$logged_spec" "nested-parent"
   assert_not_contains "$logged_spec" "ts_live_secret_must_not_leak"
@@ -1074,106 +1125,177 @@ EOF
   assert_not_contains "$logged_spec" "aws_secret"
   assert_not_contains "$logged_spec" "sk-openai"
   assert_not_contains "$logged_spec" "sk-stripe"
-  assert_contains "$logged_spec" "--model opus"
-  assert_contains "$logged_spec" "--effort medium"
-  assert_contains "$logged_spec" "--permission-mode plan"
-  assert_contains "$logged_spec" "--no-session-persistence"
-  assert_contains "$logged_spec" "--tools Read,Grep,Glob"
-  assert_contains "$logged_prompt" "docs/superpowers/specs/math-spec.md"
-  assert_contains "$logged_prompt" "Spec & Implementation Plan Review"
+  assert_not_contains "$logged_spec" "sk-or-must-not-leak"
+  assert_contains "$logged_spec" "--model gemini-4-carbon-high"
+  assert_contains "$logged_spec" "--mode plan"
+  assert_contains "$logged_spec" "--disable-slash-commands"
+  assert_contains "$logged_spec" "--print=You are performing a read-only Spec & Implementation Plan Review"
+  assert_contains "$logged_spec" "docs/superpowers/specs/math-spec.md"
 
-  # 2. Primary claude -p TDD review (sonnet / high + --auto-stamp writes tdd-pass.json, prompt lists changed code/tests)
+  # 2. Default agy -p TDD review (gemini-4-neon-medium + --auto-stamp writes tdd-pass.json, prompt lists changed code/tests)
   local out_tdd_ok state_dir
-  out_tdd_ok=$(HARNESS_CLAUDE_BIN="$mock_claude" \
+  out_tdd_ok=$(HARNESS_AGY_BIN="$mock_agy" \
     "$STAMP_GATE" review --workspace "$repo" --kind tdd --auto-stamp)
   assert_json_field "$out_tdd_ok" ".status" "ok"
-  assert_json_field "$out_tdd_ok" ".model" "sonnet"
-  assert_json_field "$out_tdd_ok" ".effort" "high"
+  assert_json_field "$out_tdd_ok" ".provider" "agy-cli"
+  assert_json_field "$out_tdd_ok" ".model" "gemini-4-neon-medium"
   assert_json_field "$out_tdd_ok" ".stamped" "true"
-  assert_contains "$(cat "$prompt_log")" "src/Math.ts"
-  assert_contains "$(cat "$prompt_log")" "tests/Math.test.ts"
+  assert_contains "$(cat "$arg_log")" "src/Math.ts"
+  assert_contains "$(cat "$arg_log")" "tests/Math.test.ts"
   state_dir="$repo/.harness/state/feat-review-tdd"
   [ -f "$state_dir/tdd-pass.json" ] || { echo "Expected tdd-pass.json after --auto-stamp" >&2; return 1; }
   assert_json_field "$state_dir/tdd-pass.json" ".verdict" "PASS"
-  assert_json_field "$state_dir/tdd-pass.json" ".provider" "claude-cli"
-
-  # 3. Missing claude CLI -> exit 42 with structured reason & fallbackChoices (no silent fallback)
-  set +e
-  local out_missing rc_missing=0
-  out_missing=$(PATH="/usr/bin:/bin" HARNESS_CLAUDE_BIN="" \
-    "$STAMP_GATE" review --workspace "$repo" --kind spec-plan 2>/dev/null)
-  rc_missing=$?
-  set -e
-  assert_eq "42" "$rc_missing" "Missing claude binary must exit 42"
-  assert_json_field "$out_missing" ".status" "claude_unavailable"
-  assert_json_field "$out_missing" ".fallbackChoices.agyClaudeModel" "claude-opus-5-5-medium"
-  assert_json_field "$out_missing" ".fallbackChoices.agyDefaultModel" "gemini-4-carbon-high"
-  assert_json_field "$out_missing" ".fallbackChoices.timeoutSeconds" "30"
-
-  # 4. Failing claude CLI (quota/rate limit) -> exit 42 with exact stderr reason
-  cat << 'EOF' > "$mock_claude"
-#!/usr/bin/env bash
-echo "Error: rate limit exceeded for Claude Pro" >&2
-exit 1
-EOF
-  chmod +x "$mock_claude"
-  set +e
-  local out_quota rc_quota=0
-  out_quota=$(HARNESS_CLAUDE_BIN="$mock_claude" \
-    "$STAMP_GATE" review --workspace "$repo" --kind tdd 2>/dev/null)
-  rc_quota=$?
-  set -e
-  assert_eq "42" "$rc_quota" "Failing claude -p must exit 42"
-  assert_json_field "$out_quota" ".status" "claude_unavailable"
-  assert_contains "$(printf '%s' "$out_quota" | jq -r '.reason')" "rate limit exceeded"
-  assert_json_field "$out_quota" ".fallbackChoices.agyClaudeModel" "claude-sonnet-5-5-high"
-  assert_json_field "$out_quota" ".fallbackChoices.agyDefaultModel" "gemini-4-neon-medium"
-
-  # 5. agy -p explicit fallback (default timeout models + explicit Claude models + env scrubbing, --disable-slash-commands, and --print=<prompt>)
-  cat << EOF > "$mock_agy"
-#!/usr/bin/env bash
-printf 'TYPESAFE_API_KEY=%s\nGITHUB_TOKEN=%s\nAGY_ARGS=%s\n' "\${TYPESAFE_API_KEY:-}" "\${GITHUB_TOKEN:-}" "\$*" > "$arg_log"
-echo "Fallback review complete."
-echo 'VERDICT_JSON: {"verdict":"PASS","criticalGaps":0,"importantGaps":0,"summary":"TDD coverage verified"}'
-exit 0
-EOF
-  chmod +x "$mock_agy"
-
-  local out_agy_spec out_agy_tdd out_agy_explicit
-  out_agy_spec=$(TYPESAFE_API_KEY="ts_live_agy_secret" GITHUB_TOKEN="ghp_agy_secret" HARNESS_AGY_BIN="$mock_agy" \
-    "$STAMP_GATE" review --workspace "$repo" --kind spec-plan --provider agy)
-  assert_json_field "$out_agy_spec" ".status" "ok"
-  assert_json_field "$out_agy_spec" ".provider" "agy-cli"
-  assert_json_field "$out_agy_spec" ".model" "gemini-4-carbon-high"
-  assert_contains "$(cat "$arg_log")" "--model gemini-4-carbon-high"
-  assert_contains "$(cat "$arg_log")" "--mode plan"
-  assert_contains "$(cat "$arg_log")" "--disable-slash-commands"
-  assert_contains "$(cat "$arg_log")" "--print=You are performing a read-only Spec & Implementation Plan Review"
-  assert_not_contains "$(cat "$arg_log")" "ts_live_agy_secret"
-  assert_not_contains "$(cat "$arg_log")" "ghp_agy_secret"
-
-  out_agy_explicit=$(HARNESS_AGY_BIN="$mock_agy" \
-    "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider agy --model claude-sonnet-5-5-high --effort high)
-  assert_json_field "$out_agy_explicit" ".model" "claude-sonnet-5-5-high"
-  assert_contains "$(cat "$arg_log")" "--model claude-sonnet-5-5-high"
-  assert_contains "$(cat "$arg_log")" "--effort high"
-
-  out_agy_tdd=$(HARNESS_AGY_BIN="$mock_agy" \
-    "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider agy --auto-stamp)
-  assert_json_field "$out_agy_tdd" ".status" "ok"
-  assert_json_field "$out_agy_tdd" ".provider" "agy-cli"
-  assert_json_field "$out_agy_tdd" ".model" "gemini-4-neon-medium"
-  assert_json_field "$out_agy_tdd" ".stamped" "true"
   assert_json_field "$state_dir/tdd-pass.json" ".provider" "agy-cli"
   assert_json_field "$state_dir/tdd-pass.json" ".model" "gemini-4-neon-medium"
 
+  # Explicit --model/--effort override is passed through to agy
+  local out_agy_explicit
+  out_agy_explicit=$(HARNESS_AGY_BIN="$mock_agy" \
+    "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider agy --model gemini-4-carbon-high --effort high)
+  assert_json_field "$out_agy_explicit" ".model" "gemini-4-carbon-high"
+  assert_contains "$(cat "$arg_log")" "--model gemini-4-carbon-high"
+  assert_contains "$(cat "$arg_log")" "--effort high"
+
+  # 3. Missing agy CLI -> exit 42 with structured reason and OpenRouter fallback (no silent fallback)
+  set +e
+  local out_missing rc_missing=0
+  out_missing=$(PATH="/usr/bin:/bin" HARNESS_AGY_BIN="" \
+    "$STAMP_GATE" review --workspace "$repo" --kind spec-plan 2>/dev/null)
+  rc_missing=$?
+  set -e
+  assert_eq "42" "$rc_missing" "Missing agy binary must exit 42"
+  assert_json_field "$out_missing" ".status" "agy_unavailable"
+  assert_json_field "$out_missing" ".provider" "agy"
+  assert_json_field "$out_missing" ".fallback" "openrouter"
+  assert_json_field "$out_missing" ".openrouterEnv" "HARNESS_OPENROUTER_MODEL_SPEC_PLAN"
+
+  # 4. Failing agy CLI (quota/rate limit) -> exit 42 with exact stderr reason
+  cat << 'EOF' > "$mock_agy"
+#!/usr/bin/env bash
+echo "Error: rate limit exceeded for agy" >&2
+exit 1
+EOF
+  chmod +x "$mock_agy"
+  set +e
+  local out_quota rc_quota=0
+  out_quota=$(HARNESS_AGY_BIN="$mock_agy" \
+    "$STAMP_GATE" review --workspace "$repo" --kind tdd 2>/dev/null)
+  rc_quota=$?
+  set -e
+  assert_eq "42" "$rc_quota" "Failing agy -p must exit 42"
+  assert_json_field "$out_quota" ".status" "agy_unavailable"
+  assert_contains "$(printf '%s' "$out_quota" | jq -r '.reason')" "rate limit exceeded"
+  assert_json_field "$out_quota" ".fallback" "openrouter"
+  assert_json_field "$out_quota" ".openrouterEnv" "HARNESS_OPENROUTER_MODEL_TDD"
+
+  # 5. OpenRouter fallback: fails closed (exit 42) naming a missing model env var or key; never picks a model itself
+  set +e
+  local out_or_noenv rc_or_noenv=0
+  out_or_noenv=$(env -u HARNESS_OPENROUTER_MODEL_TDD OPENROUTER_API_KEY="sk-or-secret-key" \
+    "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider openrouter 2>/dev/null)
+  rc_or_noenv=$?
+  set -e
+  assert_eq "42" "$rc_or_noenv" "OpenRouter without model env var must exit 42"
+  assert_json_field "$out_or_noenv" ".status" "openrouter_unavailable"
+  assert_json_field "$out_or_noenv" ".missingEnv" "HARNESS_OPENROUTER_MODEL_TDD"
+  assert_contains "$(printf '%s' "$out_or_noenv" | jq -r '.reason')" "HARNESS_OPENROUTER_MODEL_TDD"
+  assert_not_contains "$out_or_noenv" "sk-or-secret-key"
+
+  set +e
+  local out_or_nokey rc_or_nokey=0
+  out_or_nokey=$(env -u OPENROUTER_API_KEY HARNESS_OPENROUTER_MODEL_PRE_PR="vendor/model-x" \
+    "$STAMP_GATE" review --workspace "$repo" --kind pre-pr --provider openrouter 2>/dev/null)
+  rc_or_nokey=$?
+  set -e
+  assert_eq "42" "$rc_or_nokey" "OpenRouter without API key must exit 42"
+  assert_json_field "$out_or_nokey" ".missingEnv" "OPENROUTER_API_KEY"
+
+  # Stub OpenRouter server: request shape, stamp written, round counting and exit 43 unchanged
+  local stub_dir
+  stub_dir=$(mktemp -d)
+  _TEST_TEMP_DIRS+=("$stub_dir")
+  _start_openrouter_stub "$stub_dir"
+  local or_env=(OPENROUTER_API_KEY="sk-or-secret-key" HARNESS_OPENROUTER_BASE_URL="http://127.0.0.1:$(cat "$stub_dir/port")/api/v1"
+    NO_PROXY="127.0.0.1${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1${no_proxy:+,$no_proxy}"
+    HARNESS_OPENROUTER_MODEL_SPEC_PLAN="vendor/spec-model" HARNESS_OPENROUTER_MODEL_PRE_PR="vendor/prepr-model" HARNESS_OPENROUTER_MODEL_TDD="vendor/tdd-model")
+
+  rm -f "$state_dir/tdd-pass.json"
+  echo 'VERDICT_JSON: {"verdict":"PASS","criticalGaps":0,"importantGaps":0,"summary":"openrouter tdd ok"}' > "$stub_dir/reply.txt"
+  local out_or_tdd
+  out_or_tdd=$(env "${or_env[@]}" "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider openrouter --auto-stamp)
+  assert_json_field "$out_or_tdd" ".status" "ok"
+  assert_json_field "$out_or_tdd" ".provider" "openrouter"
+  assert_json_field "$out_or_tdd" ".model" "vendor/tdd-model"
+  assert_json_field "$out_or_tdd" ".stamped" "true"
+  assert_not_contains "$out_or_tdd" "sk-or-secret-key"
+  assert_json_field "$state_dir/tdd-pass.json" ".provider" "openrouter"
+  assert_json_field "$state_dir/tdd-pass.json" ".model" "vendor/tdd-model"
+  assert_json_field "$stub_dir/req.json" ".path" "/api/v1/chat/completions"
+  assert_json_field "$stub_dir/req.json" ".auth" "Bearer sk-or-secret-key"
+  assert_json_field "$stub_dir/req.json" ".body.model" "vendor/tdd-model"
+  assert_json_field "$stub_dir/req.json" ".body.reasoning.effort" "high"
+  assert_json_field "$stub_dir/req.json" ".body.messages[0].role" "user"
+  assert_contains "$(jq -r '.body.messages[0].content' "$stub_dir/req.json")" "src/Math.ts"
+
+  echo 'VERDICT_JSON: {"verdict":"PASS","criticalGaps":0,"importantGaps":0,"summary":"spec ok"}' > "$stub_dir/reply.txt"
+  env "${or_env[@]}" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan --provider openrouter --target "docs/superpowers/specs/math-spec.md" >/dev/null
+  assert_json_field "$stub_dir/req.json" ".body.model" "vendor/spec-model"
+  assert_json_field "$stub_dir/req.json" ".body.reasoning.effort" "medium"
+
+  echo 'VERDICT_JSON: {"verdict":"FAIL","criticalCount":0,"importantCount":1,"summary":"r1 issue"}' > "$stub_dir/reply.txt"
+  local out_or_r1
+  out_or_r1=$(env "${or_env[@]}" "$STAMP_GATE" review --workspace "$repo" --kind pre-pr --provider openrouter --allow-file "src/Math.ts")
+  assert_json_field "$out_or_r1" ".round" "1"
+  assert_json_field "$out_or_r1" ".completedRounds" "1"
+  assert_json_field "$out_or_r1" ".provider" "openrouter"
+  assert_json_field "$stub_dir/req.json" ".body.model" "vendor/prepr-model"
+  assert_json_field "$stub_dir/req.json" ".body.reasoning.effort" "high"
+  echo "export const double = (n: number) => 2 * n;" > "$repo/src/Math.ts"
+  git -C "$repo" add src/Math.ts
+  git -C "$repo" commit -m "fix: round 1 finding" --quiet
+  set +e
+  local out_or_r2 rc_or_r2=0
+  out_or_r2=$(env "${or_env[@]}" "$STAMP_GATE" review --workspace "$repo" --kind pre-pr --provider openrouter 2>/dev/null)
+  rc_or_r2=$?
+  set -e
+  assert_eq "43" "$rc_or_r2" "OpenRouter Round 2 FAIL must trip circuit breaker with exit 43"
+  assert_json_field "$out_or_r2" ".round" "2"
+  assert_json_field "$out_or_r2" ".completedRounds" "2"
+  # Upstream HTTP 500 -> exit 42 openrouter_unavailable, key never echoed
+  echo 'HTTP500' > "$stub_dir/reply.txt"
+  set +e
+  local out_or_500 rc_or_500=0
+  out_or_500=$(env "${or_env[@]}" "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider openrouter 2>/dev/null)
+  rc_or_500=$?
+  set -e
+  assert_eq "42" "$rc_or_500" "OpenRouter HTTP 500 must exit 42"
+  assert_json_field "$out_or_500" ".status" "openrouter_unavailable"
+  assert_contains "$(printf '%s' "$out_or_500" | jq -r '.reason')" "HTTP 500"
+  assert_not_contains "$out_or_500" "sk-or-secret-key"
+
+  # Upstream 302 is not followed (Bearer key never re-sent to Location) -> exit 42
+  echo 'HTTP302' > "$stub_dir/reply.txt"
+  set +e
+  local out_or_302 rc_or_302=0
+  out_or_302=$(env "${or_env[@]}" "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider openrouter 2>/dev/null)
+  rc_or_302=$?
+  set -e
+  assert_eq "42" "$rc_or_302" "OpenRouter redirect must exit 42"
+  assert_json_field "$out_or_302" ".status" "openrouter_unavailable"
+  assert_contains "$(printf '%s' "$out_or_302" | jq -r '.reason')" "HTTP 302"
+  assert_not_contains "$out_or_302" "sk-or-secret-key"
+  [ ! -e "$stub_dir/redirect-hit.txt" ] || { echo "Redirect target must not be requested (key leak)" >&2; return 1; }
+  kill "$(cat "$stub_dir/pid")" 2>/dev/null || true
+  "$STAMP_GATE" pr-review --reset-rounds --workspace "$repo" >/dev/null
+  rm -f "$state_dir/tdd-pass.json"
+
   # 6. Fail-closed tdd stamp: PASS with non-zero critical/important gaps must be rejected
   rm -f "$state_dir/tdd-pass.json"
-  if "$STAMP_GATE" tdd --workspace "$repo" --verdict PASS --critical-gaps 1 --important-gaps 0 --provider claude-cli --model sonnet >/dev/null 2>&1; then
+  if "$STAMP_GATE" tdd --workspace "$repo" --verdict PASS --critical-gaps 1 --important-gaps 0 --provider agy-cli --model sonnet >/dev/null 2>&1; then
     echo "tdd PASS with criticalGaps=1 must be rejected" >&2
     return 1
   fi
-  if "$STAMP_GATE" tdd --workspace "$repo" --verdict PASS --critical-gaps 0 --important-gaps 2 --provider claude-cli --model sonnet >/dev/null 2>&1; then
+  if "$STAMP_GATE" tdd --workspace "$repo" --verdict PASS --critical-gaps 0 --important-gaps 2 --provider agy-cli --model sonnet >/dev/null 2>&1; then
     echo "tdd PASS with importantGaps=2 must be rejected" >&2
     return 1
   fi
@@ -1185,7 +1307,7 @@ EOF
     return 1
   fi
 
-  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --allow-file "src/Math.ts" --allow-file "tests/Math.test.ts"
+  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --allow-file "src/Math.ts" --allow-file "tests/Math.test.ts"
   stamp_mutation_pass "$repo"
   "$STAMP_GATE" verify-pr-stamps --workspace "$repo"
 
@@ -1210,22 +1332,22 @@ EOF
     $'Quoted earlier: VERDICT_JSON: {"verdict":"PASS","criticalGaps":0,"importantGaps":0,"summary":"quoted"}\nVERDICT_JSON: {not-valid-json}'
   do
     rm -f "$state_dir/tdd-pass.json"
-    cat << EOF > "$mock_claude"
+    cat << EOF > "$mock_agy"
 #!/usr/bin/env bash
 cat >/dev/null
 printf '%s\n' '$bad_output'
 exit 0
 EOF
-    chmod +x "$mock_claude"
+    chmod +x "$mock_agy"
     local out_bad_auto
-    out_bad_auto=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind tdd --auto-stamp)
+    out_bad_auto=$(HARNESS_AGY_BIN="$mock_agy" "$STAMP_GATE" review --workspace "$repo" --kind tdd --auto-stamp)
     assert_json_field "$out_bad_auto" ".stamped" "false" "auto-stamp must refuse bad output: $bad_output"
     [ ! -f "$state_dir/tdd-pass.json" ] || { echo "Bad review must not write tdd-pass.json: $bad_output" >&2; return 1; }
   done
 
   # Mid-review commit invalidates auto-stamp (I8)
   rm -f "$state_dir/tdd-pass.json"
-  cat << EOF > "$mock_claude"
+  cat << EOF > "$mock_agy"
 #!/usr/bin/env bash
 cat >/dev/null
 echo "// mutated mid-review" >> "$repo/src/Math.ts"
@@ -1234,15 +1356,15 @@ git -C "$repo" commit -m "chore: mid-review mutation" --quiet
 echo 'VERDICT_JSON: {"verdict":"PASS","criticalGaps":0,"importantGaps":0,"summary":"ok"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_agy"
   local out_mid_commit
-  out_mid_commit=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind tdd --auto-stamp)
+  out_mid_commit=$(HARNESS_AGY_BIN="$mock_agy" "$STAMP_GATE" review --workspace "$repo" --kind tdd --auto-stamp)
   assert_json_field "$out_mid_commit" ".staleDuringReview" "true"
   assert_json_field "$out_mid_commit" ".stamped" "false"
   [ ! -f "$state_dir/tdd-pass.json" ] || { echo "Mid-review commit must block auto-stamp" >&2; return 1; }
 
   # 9. I2 & I3: stamp-gate tdd input validation (missing counts, bad provider, leading '-' arg injection) & schema/auditedFiles verification
-  if "$STAMP_GATE" tdd --workspace "$repo" --verdict PASS --provider claude-cli --model sonnet >/dev/null 2>&1; then
+  if "$STAMP_GATE" tdd --workspace "$repo" --verdict PASS --provider agy-cli --model sonnet >/dev/null 2>&1; then
     echo "tdd PASS without explicit --critical-gaps/--important-gaps must fail" >&2
     return 1
   fi
@@ -1250,15 +1372,15 @@ EOF
     echo "tdd with invalid provider must fail" >&2
     return 1
   fi
-  if "$STAMP_GATE" tdd --workspace "$repo" --verdict PASS --critical-gaps 0 --important-gaps 0 --provider claude-cli --model=-evil >/dev/null 2>&1; then
+  if "$STAMP_GATE" tdd --workspace "$repo" --verdict PASS --critical-gaps 0 --important-gaps 0 --provider agy-cli --model=-evil >/dev/null 2>&1; then
     echo "tdd with leading '-' model must fail" >&2
     return 1
   fi
-  if HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind tdd --model=-evil >/dev/null 2>&1; then
+  if HARNESS_AGY_BIN="$mock_agy" "$STAMP_GATE" review --workspace "$repo" --kind tdd --model=-evil >/dev/null 2>&1; then
     echo "review with leading '-' model must fail" >&2
     return 1
   fi
-  "$STAMP_GATE" tdd --workspace "$repo" --verdict PASS --critical-gaps 0 --important-gaps 0 --provider claude-cli --model sonnet --effort high --file "src/Math.ts" --file "tests/Math.test.ts"
+  "$STAMP_GATE" tdd --workspace "$repo" --verdict PASS --critical-gaps 0 --important-gaps 0 --provider agy-cli --model sonnet --effort high --file "src/Math.ts" --file "tests/Math.test.ts"
   assert_json_field "$state_dir/tdd-pass.json" ".criticalGaps" "0"
   assert_json_field "$state_dir/tdd-pass.json" ".importantGaps" "0"
   assert_json_field "$state_dir/tdd-pass.json" ".effort" "high"
@@ -1267,12 +1389,12 @@ EOF
   assert_json_field "$state_dir/tdd-pass.json" ".codeTreeSha" "$("$STAMP_GATE" tree-sha --workspace "$repo")"
 
   # 10. C2: verify-pr-stamps rejects FAIL 0/0, PASS with importantCount=1, PASS with boolean criticalCount, and corrupt JSON in pr-review-pass.json
-  "$STAMP_GATE" pr-review --workspace "$repo" --verdict FAIL --critical 0 --important 0 --provider claude-cli --model opus
+  "$STAMP_GATE" pr-review --workspace "$repo" --verdict FAIL --critical 0 --important 0 --provider agy-cli --model opus
   if "$STAMP_GATE" verify-pr-stamps --workspace "$repo" >/dev/null 2>&1; then
     echo "verify-pr-stamps must reject FAIL 0/0 pr-review-pass.json" >&2
     return 1
   fi
-  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus
+  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus
   stamp_mutation_pass "$repo"
   jq -c '.verdict = "PASS" | .criticalCount = 0 | .importantCount = 1' "$state_dir/pr-review-pass.json" > "$state_dir/pr-review-pass.json.tmp" && mv "$state_dir/pr-review-pass.json.tmp" "$state_dir/pr-review-pass.json"
   if "$STAMP_GATE" verify-pr-stamps --workspace "$repo" >/dev/null 2>&1; then
@@ -1290,16 +1412,16 @@ EOF
     return 1
   fi
 
-  # 11. I4 & Security: secret redaction in failure reason, claude timeout, agy error paths, and symlink-safe report write
-  cat << 'EOF' > "$mock_claude"
+  # 11. I4 & Security: secret redaction in failure reason, agy timeout, and symlink-safe report write
+  cat << 'EOF' > "$mock_agy"
 #!/usr/bin/env bash
 echo "Auth failed for Bearer secret_tok_123456789 and ts_live_abcdef1234567890" >&2
 exit 1
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_agy"
   set +e
   local out_redact rc_redact=0
-  out_redact=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind tdd 2>/dev/null)
+  out_redact=$(HARNESS_AGY_BIN="$mock_agy" "$STAMP_GATE" review --workspace "$repo" --kind tdd 2>/dev/null)
   rc_redact=$?
   set -e
   assert_eq "42" "$rc_redact"
@@ -1307,62 +1429,47 @@ EOF
   assert_not_contains "$out_redact" "ts_live_abcdef1234567890"
   assert_contains "$out_redact" "[REDACTED]"
 
-  # Timeout path for claude
-  cat << 'EOF' > "$mock_claude"
+  # Timeout path for agy
+  cat << 'EOF' > "$mock_agy"
 #!/usr/bin/env bash
 sleep 3
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_agy"
   set +e
   local out_to rc_to=0
-  out_to=$(HARNESS_REVIEW_TIMEOUT_SEC=1 HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind tdd 2>/dev/null)
+  out_to=$(HARNESS_REVIEW_TIMEOUT_SEC=1 HARNESS_AGY_BIN="$mock_agy" "$STAMP_GATE" review --workspace "$repo" --kind tdd 2>/dev/null)
   rc_to=$?
   set -e
   assert_eq "42" "$rc_to"
   assert_contains "$out_to" "timed out"
 
-  # agy failure path (exit 1)
-  cat << 'EOF' > "$mock_agy"
-#!/usr/bin/env bash
-echo "agy backend unavailable" >&2
-exit 1
-EOF
-  chmod +x "$mock_agy"
-  set +e
-  local out_agy_err rc_agy_err=0
-  out_agy_err=$(HARNESS_AGY_BIN="$mock_agy" "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider agy 2>/dev/null)
-  rc_agy_err=$?
-  set -e
-  assert_eq "1" "$rc_agy_err"
-  assert_json_field "$out_agy_err" ".status" "agy_error"
-
   # Symlink-safe atomic report write (symlink must be replaced, target untouched)
   local outside_target="$mock_dir/outside-sentinel.txt"
   echo "DO_NOT_OVERWRITE" > "$outside_target"
   ln -sf "$outside_target" "$state_dir/tdd-review.md"
-  cat << 'EOF' > "$mock_claude"
+  cat << 'EOF' > "$mock_agy"
 #!/usr/bin/env bash
 cat >/dev/null
 echo 'Clean report'
 echo 'VERDICT_JSON: {"verdict":"PASS","criticalGaps":0,"importantGaps":0,"summary":"ok"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
-  HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind tdd >/dev/null
+  chmod +x "$mock_agy"
+  HARNESS_AGY_BIN="$mock_agy" "$STAMP_GATE" review --workspace "$repo" --kind tdd >/dev/null
   assert_eq "DO_NOT_OVERWRITE" "$(cat "$outside_target")" "Atomic report write must not follow symlink target"
   [ ! -L "$state_dir/tdd-review.md" ] || { echo "Report symlink should be atomically replaced" >&2; return 1; }
 
   # Narrow --target review must not auto-stamp the entire branch
   rm -f "$state_dir/tdd-pass.json"
   local out_narrow_auto
-  out_narrow_auto=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind tdd --target "README.md" --auto-stamp)
+  out_narrow_auto=$(HARNESS_AGY_BIN="$mock_agy" "$STAMP_GATE" review --workspace "$repo" --kind tdd --target "README.md" --auto-stamp)
   assert_json_field "$out_narrow_auto" ".stamped" "false" "Narrow --target review must not auto-stamp full branch"
   [ ! -f "$state_dir/tdd-pass.json" ] || { echo "Narrow --target review must not write tdd-pass.json" >&2; return 1; }
 
   # Dirty working tree (uncommitted code/test edit) must block --auto-stamp
   echo "// uncommitted edit" >> "$repo/tests/Math.test.ts"
   local out_dirty_auto
-  out_dirty_auto=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind tdd --auto-stamp)
+  out_dirty_auto=$(HARNESS_AGY_BIN="$mock_agy" "$STAMP_GATE" review --workspace "$repo" --kind tdd --auto-stamp)
   assert_json_field "$out_dirty_auto" ".dirtyWorkingTree" "true" "Uncommitted test edit must flag dirtyWorkingTree"
   assert_json_field "$out_dirty_auto" ".stamped" "false" "Dirty working tree must block --auto-stamp"
   [ ! -f "$state_dir/tdd-pass.json" ] || { echo "Dirty working tree must not write tdd-pass.json" >&2; return 1; }
@@ -1370,7 +1477,7 @@ EOF
 
   # 12. C4 & C5: dotfile/dot-dir exemptions (.agent/.agents gitlink submodules included) & deletion-only code branch still requires TDD stamp
   local dot_chk
-  dot_chk=$(python3 -B -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import harness_core; req, files = harness_core.requires_tdd_stamp(harness_core.Path("."), [".gitignore", ".harness-ignore", ".impeccable/cfg.json", ".superpowers/s.json", ".harness/state/x.json", ".agent/skills/x.sh", ".agents/plugins/alps-cc-harness", "./docs/a.md", "./.github/workflows/ci.yml"]); print(json.dumps({"req": req, "files": files}))' "$REPO_ROOT/scripts/lib")
+  dot_chk=$(python3 -B -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import harness_core; req, files = harness_core.requires_tdd_stamp(harness_core.Path("."), [".gitignore", ".impeccable/cfg.json", ".superpowers/s.json", ".harness/state/x.json", ".agent/skills/x.sh", ".agents/plugins/alps-cc-harness", "./docs/a.md", "./.github/workflows/ci.yml"]); print(json.dumps({"req": req, "files": files}))' "$REPO_ROOT/scripts/lib")
   assert_json_field "$dot_chk" ".req" "true"
   assert_eq "1" "$(printf '%s\n' "$dot_chk" | jq '.files | length')" "Only .github/workflows/ci.yml should remain non-exempt"
   assert_json_field "$dot_chk" ".files[0]" ".github/workflows/ci.yml" "Dotfile prefix must be preserved intact"
@@ -1398,7 +1505,7 @@ EOF
   assert_contains "$(git -C "$host_repo" status --porcelain)" ".agents/plugins/alps-cc-harness"
   dirty_sub_chk=$(python3 -B -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import harness_core; print("dirty" if harness_core._has_dirty_code_working_tree(Path(sys.argv[2])) else "clean")' "$REPO_ROOT/scripts/lib" "$host_repo")
   assert_eq "clean" "$dirty_sub_chk" "Modified .agents/plugins/... submodule gitlink must be exempt from _has_dirty_code_working_tree"
-  out_sub_prepr=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$host_repo")
+  out_sub_prepr=$(HARNESS_AGY_BIN="$mock_agy" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$host_repo")
   assert_json_field "$out_sub_prepr" ".verdict" "PASS"
   assert_json_field "$out_sub_prepr" ".stamped" "true"
 
@@ -1418,7 +1525,7 @@ EOF
     echo "Deletion-only code branch must require pr-review-pass.json in verify-pr-stamps" >&2
     return 1
   fi
-  "$STAMP_GATE" pr-review --workspace "$del_repo" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --allow-file "src/Old.ts"
+  "$STAMP_GATE" pr-review --workspace "$del_repo" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --allow-file "src/Old.ts"
   stamp_mutation_pass "$del_repo"
   "$STAMP_GATE" verify-pr-stamps --workspace "$del_repo"
 }
@@ -1511,7 +1618,7 @@ EOF
   git -C "$repo" commit -m "feat: add runtime surfaces" --quiet
 
   "$STAMP_GATE" security --verdict PASS --critical 0 --important 0 --workspace "$repo"
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --workspace "$repo"
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --workspace "$repo"
   stamp_mutation_pass "$repo"
 
   local state_dir sec_sha_initial code_sha_initial
@@ -1551,7 +1658,7 @@ EOF
   assert_contains "$stale_pr_err" "pr-review-pass.json codeTreeSha" "Expected stale pr-review-pass.json error after test/doc commit"
 
   # Re-stamp ONLY pr-review (leaving security-pass.json untouched) -> verify-pr-stamps and security-scope both stay valid!
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --workspace "$repo"
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --workspace "$repo"
   stamp_mutation_pass "$repo"
   "$STAMP_GATE" verify-pr-stamps --workspace "$repo"
   assert_json_field "$("$STAMP_GATE" security-scope --workspace "$repo")" ".stampFresh" "true"
@@ -1574,7 +1681,7 @@ EOF
     fi
     assert_contains "$pr_err" "pr-review-pass.json codeTreeSha"
     "$STAMP_GATE" security --verdict PASS --critical 0 --important 0 --workspace "$repo"
-    "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --workspace "$repo"
+    "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --workspace "$repo"
     stamp_mutation_pass "$repo"
     assert_json_field "$("$STAMP_GATE" security-scope --workspace "$repo")" ".stampFresh" "true"
     "$STAMP_GATE" verify-pr-stamps --workspace "$repo"
@@ -1611,7 +1718,7 @@ EOF
       return 1
     fi
     "$STAMP_GATE" security --verdict PASS --critical 0 --important 0 --workspace "$repo"
-    "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --workspace "$repo"
+    "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --workspace "$repo"
     stamp_mutation_pass "$repo"
     assert_json_field "$("$STAMP_GATE" security-scope --workspace "$repo")" ".stampFresh" "true"
     "$STAMP_GATE" verify-pr-stamps --workspace "$repo"
@@ -1991,7 +2098,7 @@ test_pr_review_stamp_validation_and_override() {
   # 1. UNBORN PASS must fail closed
   local unborn_repo rc_unborn=0
   unborn_repo=$(make_temp_repo)
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --workspace "$unborn_repo" >/dev/null 2>&1 || rc_unborn=$?
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --workspace "$unborn_repo" >/dev/null 2>&1 || rc_unborn=$?
   assert_eq "1" "$rc_unborn" "pr-review PASS on UNBORN repo must exit 1"
   [ ! -f "$(harness_state_dir "$unborn_repo")/pr-review-pass.json" ] || { echo "UNBORN PASS must not write pr-review-pass.json" >&2; return 1; }
 
@@ -2015,9 +2122,9 @@ test_pr_review_stamp_validation_and_override() {
 
   # 2. Reject PASS with non-zero critical or important
   local rc_imp=0 rc_crit=0
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 1 --provider claude-cli --model opus --workspace "$repo" >/dev/null 2>&1 || rc_imp=$?
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 1 --provider agy-cli --model opus --workspace "$repo" >/dev/null 2>&1 || rc_imp=$?
   assert_eq "1" "$rc_imp" "pr-review PASS with important=1 must fail closed"
-  "$STAMP_GATE" pr-review --verdict PASS --critical 1 --important 0 --provider claude-cli --model opus --workspace "$repo" >/dev/null 2>&1 || rc_crit=$?
+  "$STAMP_GATE" pr-review --verdict PASS --critical 1 --important 0 --provider agy-cli --model opus --workspace "$repo" >/dev/null 2>&1 || rc_crit=$?
   assert_eq "1" "$rc_crit" "pr-review PASS with critical=1 must fail closed"
   [ ! -f "$state_dir/pr-review-pass.json" ] || { echo "Rejected PASS must not write pr-review-pass.json" >&2; return 1; }
 
@@ -2033,15 +2140,15 @@ test_pr_review_stamp_validation_and_override() {
   assert_eq "1" "$rc_man" "manual PASS with --reason but without --circuit-breaker-override must fail closed"
   [ ! -f "$state_dir/pr-review-pass.json" ] || { echo "Rejected manual PASS must not write pr-review-pass.json" >&2; return 1; }
 
-  # 4. Valid claude-cli PASS writes pr-review-pass.json bound to codeTreeSha
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --plan docs/p.md --allow-file ./src/a.py --workspace "$repo"
+  # 4. Valid agy-cli PASS writes pr-review-pass.json bound to codeTreeSha
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --plan docs/p.md --allow-file ./src/a.py --workspace "$repo"
   stamp_mutation_pass "$repo"
   [ -f "$state_dir/pr-review-pass.json" ] || { echo "Expected pr-review-pass.json" >&2; return 1; }
   assert_json_field "$state_dir/pr-review-pass.json" ".gate" "pr-review"
   assert_json_field "$state_dir/pr-review-pass.json" ".verdict" "PASS"
   assert_json_field "$state_dir/pr-review-pass.json" ".criticalCount" "0"
   assert_json_field "$state_dir/pr-review-pass.json" ".importantCount" "0"
-  assert_json_field "$state_dir/pr-review-pass.json" ".provider" "claude-cli"
+  assert_json_field "$state_dir/pr-review-pass.json" ".provider" "agy-cli"
   assert_json_field "$state_dir/pr-review-pass.json" ".model" "opus"
   assert_json_field "$state_dir/pr-review-pass.json" ".effort" "high"
   assert_json_field "$state_dir/pr-review-pass.json" ".branch" "feat/pr-stamp"
@@ -2052,7 +2159,7 @@ test_pr_review_stamp_validation_and_override() {
   assert_json_field "$state_dir/pr-review-pass.json" ".circuitBreakerOverride" "false"
   assert_json_field "$state_dir/pr-review-pass.json" ".overrideReason" ""
 
-  # 5. Tripped breaker rejects PASS without --circuit-breaker-override even for claude-cli; manual PASS with --circuit-breaker-override --reason "approved" clears breaker
+  # 5. Tripped breaker rejects PASS without --circuit-breaker-override even for agy-cli; manual PASS with --circuit-breaker-override --reason "approved" clears breaker
   cat << 'EOF' > "$state_dir/pre-pr-review.json"
 {
   "status": "circuit_breaker_tripped",
@@ -2068,8 +2175,8 @@ test_pr_review_stamp_validation_and_override() {
 }
 EOF
   local rc_tripped_cli=0
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --workspace "$repo" >/dev/null 2>&1 || rc_tripped_cli=$?
-  assert_eq "1" "$rc_tripped_cli" "Tripped circuit breaker must reject claude-cli PASS without --circuit-breaker-override"
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --workspace "$repo" >/dev/null 2>&1 || rc_tripped_cli=$?
+  assert_eq "1" "$rc_tripped_cli" "Tripped circuit breaker must reject agy-cli PASS without --circuit-breaker-override"
   "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider manual --model human --plan docs/p.md --allow-file src/a.py --circuit-breaker-override --reason "approved" --workspace "$repo"
   assert_json_field "$state_dir/pr-review-pass.json" ".provider" "manual"
   assert_json_field "$state_dir/pr-review-pass.json" ".circuitBreakerOverride" "true"
@@ -2087,11 +2194,11 @@ test_unified_pre_pr_two_round_circuit_breaker_and_non_burning_errors() {
   # shellcheck source=/dev/null
   source "$COMMON_SH"
 
-  local repo mock_dir mock_claude mock_agy prompt_log cli_marker state_dir
+  local repo mock_dir mock_review mock_agy prompt_log cli_marker state_dir
   repo=$(make_temp_repo)
   mock_dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-prepr-mocks.XXXXXX")
   echo "$mock_dir" >> "$_HARNESS_TEMP_TRACKER"
-  mock_claude="$mock_dir/mock-claude"
+  mock_review="$mock_dir/mock-review"
   mock_agy="$mock_dir/mock-agy"
   prompt_log="$mock_dir/prompt.log"
   cli_marker="$mock_dir/cli-invoked.marker"
@@ -2117,29 +2224,30 @@ EOF
   git -C "$repo" commit -m "feat: initial implementation" --quiet
   state_dir=$(harness_state_dir "$repo")
 
-  # 1. Non-burning errors: exit 42 (missing claude) -> malformed output (exit 1) -> 3rd consecutive error trips exit 43
+  # 1. Non-burning errors: exit 42 (missing agy) -> malformed output (exit 1) -> 3rd consecutive error trips exit 43
   local out_e1 rc_e1=0 out_e2 rc_e2=0 out_e3 rc_e3=0
   set +e
-  out_e1=$(PATH="/usr/bin:/bin" HARNESS_CLAUDE_BIN="" "$STAMP_GATE" review --kind pre-pr --plan docs/p.md --allow-file src/a.py --workspace "$repo" 2>/dev/null)
+  out_e1=$(PATH="/usr/bin:/bin" HARNESS_AGY_BIN="" "$STAMP_GATE" review --kind pre-pr --plan docs/p.md --allow-file src/a.py --workspace "$repo" 2>/dev/null)
   rc_e1=$?
   set -e
-  assert_eq "42" "$rc_e1" "1st claude_unavailable must exit 42 for 30s fallback"
-  assert_json_field "$out_e1" ".status" "claude_unavailable"
-  assert_json_field "$out_e1" ".fallbackChoices.agyClaudeModel" "claude-opus-5-5-high"
-  assert_json_field "$out_e1" ".fallbackChoices.agyDefaultModel" "gemini-4-carbon-high"
+  assert_eq "42" "$rc_e1" "1st agy_unavailable must exit 42 for OpenRouter fallback"
+  assert_json_field "$out_e1" ".status" "agy_unavailable"
+  assert_json_field "$out_e1" ".provider" "agy"
+  assert_json_field "$out_e1" ".fallback" "openrouter"
+  assert_json_field "$out_e1" ".openrouterEnv" "HARNESS_OPENROUTER_MODEL_PRE_PR"
   assert_json_field "$state_dir/pre-pr-review.json" ".completedRounds" "0"
   assert_json_field "$state_dir/pre-pr-review.json" ".consecutiveErrors" "1"
   assert_json_field "$state_dir/pre-pr-review.json" ".circuitBreakerTripped" "false"
 
-  cat << EOF > "$mock_claude"
+  cat << EOF > "$mock_review"
 #!/usr/bin/env bash
 cat >/dev/null
 echo "Malformed review output without verdict line"
 exit 0
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_review"
   set +e
-  out_e2=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --plan docs/p.md --allow-file src/a.py --workspace "$repo" 2>/dev/null)
+  out_e2=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --plan docs/p.md --allow-file src/a.py --workspace "$repo" 2>/dev/null)
   rc_e2=$?
   set -e
   assert_eq "1" "$rc_e2" "Malformed output without VERDICT_JSON must exit 1"
@@ -2148,7 +2256,7 @@ EOF
   assert_json_field "$state_dir/pre-pr-review.json" ".consecutiveErrors" "2"
   assert_json_field "$state_dir/pre-pr-review.json" ".circuitBreakerTripped" "false"
 
-  # 3rd consecutive error (e.g. agy_error or claude_unavailable) must trip circuit breaker (exit 43)
+  # 3rd consecutive error (e.g. agy_unavailable) must trip circuit breaker (exit 43)
   cat << EOF > "$mock_agy"
 #!/usr/bin/env bash
 echo "agy failed" >&2
@@ -2172,19 +2280,19 @@ EOF
   assert_json_field "$state_dir/pre-pr-review.json" ".circuitBreakerTripped" "false"
 
   # 2. Dirty working tree exits 1 without invoking CLI, does not auto-stamp, and does not increment completedRounds
-  cat << EOF > "$mock_claude"
+  cat << EOF > "$mock_review"
 #!/usr/bin/env bash
 touch "$cli_marker"
 cat >/dev/null
 echo 'VERDICT_JSON: {"verdict":"PASS","criticalCount":0,"importantCount":0,"summary":"ok"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_review"
   echo "# dirty uncommitted change" >> "$repo/src/a.py"
   rm -f "$cli_marker"
   local out_dirty rc_dirty=0
   set +e
-  out_dirty=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$repo" 2>/dev/null)
+  out_dirty=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$repo" 2>/dev/null)
   rc_dirty=$?
   set -e
   assert_eq "1" "$rc_dirty" "Dirty working tree must exit 1"
@@ -2197,19 +2305,19 @@ EOF
   git -C "$repo" checkout -- src/a.py
 
   # 3. Clean Round 1 FAIL materializes pre-pr-diff.patch before running CLI, exits 0, writes pre-pr-review-round-1.md
-  cat << EOF > "$mock_claude"
+  cat << EOF > "$mock_review"
 #!/usr/bin/env bash
 touch "$cli_marker"
 [ -f "$state_dir/pre-pr-diff.patch" ] || { echo "pre-pr-diff.patch missing before CLI invocation" >&2; exit 9; }
-cat > "$prompt_log"
+printf '%s\n' "\$*" > "$prompt_log"
 echo "Round 1 detailed findings."
 echo 'VERDICT_JSON: {"verdict":"FAIL","criticalCount":0,"importantCount":2,"summary":"r1 issues"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_review"
   local sha_1 out_r1 rc_r1=0
   sha_1=$(git -C "$repo" rev-parse HEAD)
-  out_r1=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --plan docs/p.md --allow-file src/a.py --auto-stamp --workspace "$repo") || rc_r1=$?
+  out_r1=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --plan docs/p.md --allow-file src/a.py --auto-stamp --workspace "$repo") || rc_r1=$?
   assert_eq "0" "$rc_r1" "Clean Round 1 FAIL must exit 0 (Round 2 still available)"
   assert_json_field "$out_r1" ".status" "ok"
   assert_json_field "$out_r1" ".round" "1"
@@ -2238,7 +2346,7 @@ EOF
   rm -f "$cli_marker"
   local rc_same=0
   set +e
-  HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --workspace "$repo" >/dev/null 2>&1
+  HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --workspace "$repo" >/dev/null 2>&1
   rc_same=$?
   set -e
   assert_eq "1" "$rc_same" "Re-running pre-pr on unchanged codeTreeSha after Round 1 must exit 1"
@@ -2251,19 +2359,19 @@ EOF
   git -C "$repo" add src/a.py tests/new_test.py
   git -C "$repo" commit -m "fix: batch fix for round 1" --quiet
 
-  cat << EOF > "$mock_claude"
+  cat << EOF > "$mock_review"
 #!/usr/bin/env bash
 touch "$cli_marker"
 [ -f "$state_dir/pre-pr-fix-diff.patch" ] || { echo "pre-pr-fix-diff.patch missing before Round 2 CLI" >&2; exit 9; }
-cat > "$prompt_log"
+printf '%s\n' "\$*" > "$prompt_log"
 echo "Round 2 regression check."
 echo 'VERDICT_JSON: {"verdict":"FAIL","criticalCount":0,"importantCount":1,"summary":"r2 remaining issue"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_review"
   local out_r2 rc_r2=0
   set +e
-  out_r2=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --allow-file tests/new_test.py --auto-stamp --workspace "$repo" 2>/dev/null)
+  out_r2=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --allow-file tests/new_test.py --auto-stamp --workspace "$repo" 2>/dev/null)
   rc_r2=$?
   set -e
   assert_eq "43" "$rc_r2" "Round 2 FAIL must trip circuit breaker with exit 43"
@@ -2285,31 +2393,31 @@ EOF
     return 1
   }
 
-  # 6. Attempting Round 3 immediately exits 43 without invoking HARNESS_CLAUDE_BIN
+  # 6. Attempting Round 3 immediately exits 43 without invoking HARNESS_AGY_BIN
   rm -f "$cli_marker"
   local out_r3 rc_r3=0
   set +e
-  out_r3=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --workspace "$repo" 2>/dev/null)
+  out_r3=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --workspace "$repo" 2>/dev/null)
   rc_r3=$?
   set -e
   assert_eq "43" "$rc_r3" "Round 3 attempt after tripped breaker must exit 43"
   assert_json_field "$out_r3" ".status" "circuit_breaker_tripped"
-  [ ! -e "$cli_marker" ] || { echo "Tripped circuit breaker must NOT invoke HARNESS_CLAUDE_BIN" >&2; return 1; }
+  [ ! -e "$cli_marker" ] || { echo "Tripped circuit breaker must NOT invoke HARNESS_AGY_BIN" >&2; return 1; }
 
   # 7. --reset-rounds + (a) Round 1 PASS -> new commit (SHA_3) starts fresh Round 1 cycle; (b) non-ancestor amend resets to fresh Round 1
   "$STAMP_GATE" pr-review --reset-rounds --workspace "$repo" >/dev/null
   assert_json_field "$state_dir/pre-pr-review.json" ".completedRounds" "0"
   assert_json_field "$state_dir/pre-pr-review.json" ".circuitBreakerTripped" "false"
 
-  cat << EOF > "$mock_claude"
+  cat << EOF > "$mock_review"
 #!/usr/bin/env bash
-cat > "$prompt_log"
+printf '%s\n' "\$*" > "$prompt_log"
 echo 'VERDICT_JSON: {"verdict":"PASS","criticalCount":0,"importantCount":0,"summary":"clean"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_review"
   local out_pass1
-  out_pass1=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --plan docs/p.md --allow-file src/a.py --auto-stamp --workspace "$repo")
+  out_pass1=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --plan docs/p.md --allow-file src/a.py --auto-stamp --workspace "$repo")
   assert_json_field "$out_pass1" ".stamped" "true"
   assert_json_field "$out_pass1" ".completedRounds" "1"
   assert_json_field "$state_dir/pr-review-pass.json" ".codeTreeSha" "$("$STAMP_GATE" tree-sha --workspace "$repo")"
@@ -2318,15 +2426,15 @@ EOF
   echo "def calc(x): return x + 3" > "$repo/src/a.py"
   git -C "$repo" add src/a.py
   git -C "$repo" commit -m "feat: sha3 post-pass commit" --quiet
-  cat << EOF > "$mock_claude"
+  cat << EOF > "$mock_review"
 #!/usr/bin/env bash
-cat > "$prompt_log"
+printf '%s\n' "\$*" > "$prompt_log"
 echo 'VERDICT_JSON: {"verdict":"FAIL","criticalCount":0,"importantCount":1,"summary":"fresh cycle r1 fail"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_review"
   local out_sha3 rc_sha3=0
-  out_sha3=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$repo") || rc_sha3=$?
+  out_sha3=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$repo") || rc_sha3=$?
   assert_eq "0" "$rc_sha3" "Post-PASS new commit must start fresh Round 1 cycle (not Round 2)"
   assert_json_field "$out_sha3" ".round" "1"
   assert_json_field "$out_sha3" ".mode" "full"
@@ -2337,16 +2445,16 @@ EOF
   echo "def calc(x): return x + 4" > "$repo/src/a.py"
   git -C "$repo" add src/a.py
   git -C "$repo" commit --amend -m "feat: amended sha3" --quiet
-  cat << EOF > "$mock_claude"
+  cat << EOF > "$mock_review"
 #!/usr/bin/env bash
 touch "$cli_marker"
-cat > "$prompt_log"
+printf '%s\n' "\$*" > "$prompt_log"
 echo 'VERDICT_JSON: {"verdict":"PASS","criticalCount":0,"importantCount":0,"summary":"r2 pass after amend"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_review"
   local out_amend
-  out_amend=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$repo")
+  out_amend=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$repo")
   assert_json_field "$out_amend" ".round" "2"
   assert_json_field "$out_amend" ".mode" "regression"
   assert_json_field "$out_amend" ".completedRounds" "2"
@@ -2356,7 +2464,7 @@ EOF
   # Re-running review --kind pre-pr on identical codeTreeSha after Round 2 PASS returns cached PASS (exit 0), not exit 43
   rm -f "$cli_marker"
   local out_r2_cached rc_r2_cached=0
-  out_r2_cached=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$repo") || rc_r2_cached=$?
+  out_r2_cached=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$repo") || rc_r2_cached=$?
   assert_eq "0" "$rc_r2_cached" "Re-run after Round 2 PASS on unchanged tree must exit 0 (not trip exit 43)"
   assert_json_field "$out_r2_cached" ".cached" "true"
   assert_json_field "$out_r2_cached" ".circuitBreakerTripped" "false"
@@ -2367,14 +2475,14 @@ EOF
   echo "def calc(x): return x + 5" > "$repo/src/a.py"
   git -C "$repo" add src/a.py
   git -C "$repo" commit -m "feat: sha5 before rebase" --quiet
-  cat << EOF > "$mock_claude"
+  cat << EOF > "$mock_review"
 #!/usr/bin/env bash
-cat > "$prompt_log"
+printf '%s\n' "\$*" > "$prompt_log"
 echo 'VERDICT_JSON: {"verdict":"FAIL","criticalCount":0,"importantCount":1,"summary":"r1 fail pre-rebase"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
-  HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --workspace "$repo" >/dev/null
+  chmod +x "$mock_review"
+  HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --workspace "$repo" >/dev/null
   assert_json_field "$state_dir/pre-pr-review.json" ".completedRounds" "1"
 
   git -C "$repo" checkout main --quiet
@@ -2385,7 +2493,7 @@ EOF
   git -C "$repo" rebase main --quiet
 
   local out_rebase1
-  out_rebase1=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --workspace "$repo")
+  out_rebase1=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --workspace "$repo")
   assert_json_field "$out_rebase1" ".round" "1"
   assert_json_field "$out_rebase1" ".mode" "full"
   assert_json_field "$state_dir/pre-pr-review.json" ".rebaseResets" "1"
@@ -2400,7 +2508,7 @@ EOF
 
   local out_rebase2 rc_rebase2=0
   set +e
-  out_rebase2=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --workspace "$repo" 2>/dev/null)
+  out_rebase2=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --workspace "$repo" 2>/dev/null)
   rc_rebase2=$?
   set -e
   assert_eq "43" "$rc_rebase2" "Second rebase without PASS must advance to Round 2 and trip exit 43 on FAIL"
@@ -2425,14 +2533,14 @@ EOF
   chmod +x "$fake_git_dir/git"
   rm -f "$cli_marker"
   set +e
-  out_bad_diff=$(PATH="$fake_git_dir:$PATH" HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$repo" 2>/dev/null)
+  out_bad_diff=$(PATH="$fake_git_dir:$PATH" HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$repo" 2>/dev/null)
   rc_bad_diff=$?
   set -e
   assert_eq "1" "$rc_bad_diff" "Diff materialization failure must exit 1 fail-closed"
   assert_json_field "$out_bad_diff" ".stamped" "false"
   [ ! -e "$cli_marker" ] || { echo "Diff materialization failure must NOT invoke CLI" >&2; return 1; }
 
-  # 8. --reset-rounds flag on review --kind pre-pr + --provider agy fallback + docs-only N/A TDD + _extract_verdict_json normalization
+  # 8. --reset-rounds flag on review --kind pre-pr + explicit --provider agy + docs-only N/A TDD + _extract_verdict_json normalization
   cat << EOF > "$mock_agy"
 #!/usr/bin/env bash
 printf '%s\n' "\$*" > "$prompt_log"
@@ -2460,15 +2568,15 @@ EOF
   printf '\nUpdate\n' >> "$docs_repo/README.md"
   git -C "$docs_repo" add README.md
   git -C "$docs_repo" commit -m "docs: update readme" --quiet
-  cat << EOF > "$mock_claude"
+  cat << EOF > "$mock_review"
 #!/usr/bin/env bash
-cat > "$docs_prompt_log"
+printf '%s\n' "\$*" > "$docs_prompt_log"
 echo 'VERDICT_JSON: {"verdict":"PASS","criticalCount":0,"importantCount":0,"summary":"docs ok"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_review"
   local out_docs
-  out_docs=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$docs_repo")
+  out_docs=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$docs_repo")
   assert_json_field "$out_docs" ".stamped" "true"
   assert_contains "$(cat "$docs_prompt_log")" "N/A"
   assert_contains "$(cat "$docs_prompt_log")" "EXCLUDE Walkthrough"
@@ -2486,20 +2594,20 @@ EOF
   git -C "$ov_repo" commit -m "feat: r1" --quiet
   ov_state=$(harness_state_dir "$ov_repo")
 
-  cat << 'EOF' > "$mock_claude"
+  cat << 'EOF' > "$mock_review"
 #!/usr/bin/env bash
 cat >/dev/null
 echo 'VERDICT_JSON: {"verdict":"FAIL","criticalCount":0,"importantCount":1,"summary":"fail"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
-  HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --plan docs/p.md --allow-file src/x.py --workspace "$ov_repo" >/dev/null
+  chmod +x "$mock_review"
+  HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --plan docs/p.md --allow-file src/x.py --workspace "$ov_repo" >/dev/null
   echo "v = 2" > "$ov_repo/src/x.py"
   git -C "$ov_repo" add src/x.py
   git -C "$ov_repo" commit -m "fix: r2" --quiet
   local rc_ov_r2=0
   set +e
-  HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --workspace "$ov_repo" >/dev/null 2>&1
+  HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --workspace "$ov_repo" >/dev/null 2>&1
   rc_ov_r2=$?
   set -e
   assert_eq "43" "$rc_ov_r2" "Round 2 FAIL before override must exit 43"
@@ -2512,7 +2620,7 @@ EOF
   git -C "$ov_repo" add src/x.py
   git -C "$ov_repo" commit -m "feat: sha3 after manual override" --quiet
   local out_after_ov rc_after_ov=0
-  out_after_ov=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --kind pre-pr --workspace "$ov_repo") || rc_after_ov=$?
+  out_after_ov=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --workspace "$ov_repo") || rc_after_ov=$?
   assert_eq "0" "$rc_after_ov" "New commit after manual override PASS must start fresh Round 1 instead of exiting 43"
   assert_json_field "$out_after_ov" ".round" "1"
   assert_json_field "$out_after_ov" ".mode" "full"
@@ -2566,11 +2674,11 @@ test_spec_plan_two_round_regression_convergence_and_reset() {
   # shellcheck source=/dev/null
   source "$COMMON_SH"
 
-  local repo mock_dir mock_claude prompt_log cli_marker state_dir
+  local repo mock_dir mock_review prompt_log cli_marker state_dir
   repo=$(make_temp_repo)
   mock_dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-spec-2r.XXXXXX")
   echo "$mock_dir" >> "$_HARNESS_TEMP_TRACKER"
-  mock_claude="$mock_dir/claude"
+  mock_review="$mock_dir/agy"
   prompt_log="$mock_dir/prompt.log"
   cli_marker="$mock_dir/cli-invoked"
 
@@ -2582,19 +2690,19 @@ test_spec_plan_two_round_regression_convergence_and_reset() {
   state_dir=$(harness_state_dir "$repo")
 
   # 1. Round 1 FULL AUDIT MODE -> FAIL
-  cat << EOF > "$mock_claude"
+  cat << EOF > "$mock_review"
 #!/usr/bin/env bash
 touch "$cli_marker"
-cat > "$prompt_log"
+printf '%s\n' "\$*" > "$prompt_log"
 echo "## Important"
 echo "- docs/superpowers/specs/s.md:1 missing rollback rule"
 echo 'VERDICT_JSON: {"verdict":"FAIL","criticalGaps":0,"importantGaps":1,"summary":"missing rollback rule"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_review"
 
   local out_r1
-  out_r1=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
+  out_r1=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
     --target "docs/superpowers/specs/s.md" --target "docs/superpowers/plans/p.md")
   assert_json_field "$out_r1" ".status" "ok"
   assert_json_field "$out_r1" ".round" "1"
@@ -2606,9 +2714,9 @@ EOF
   [ -f "$state_dir/spec-plan-review-round-1.md" ] || { echo "Expected spec-plan-review-round-1.md" >&2; return 1; }
   assert_not_contains "$(cat "$prompt_log")" "REGRESSION-ONLY MODE"
 
-  # 2. Missing claude (exit 42) between Round 1 and Round 2 must NOT burn Round 2
+  # 2. Missing agy (exit 42) between Round 1 and Round 2 must NOT burn Round 2
   local rc_42=0
-  PATH="/usr/bin:/bin" HARNESS_CLAUDE_BIN="" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
+  PATH="/usr/bin:/bin" HARNESS_AGY_BIN="" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
     --target "docs/superpowers/plans/p.md" --target "docs/superpowers/specs/s.md" >/dev/null 2>&1 || rc_42=$?
   assert_eq "42" "$rc_42"
   assert_json_field "$state_dir/spec-plan-review.json" ".completedRounds" "1"
@@ -2616,7 +2724,7 @@ EOF
   # 3. Same targets (even reordered, with uncommitted edits) automatically enter Round 2 REGRESSION-ONLY MODE -> FAIL trips exit 43
   echo "# Spec v2" > "$repo/docs/superpowers/specs/s.md"
   local out_r2_fail rc_r2_fail=0
-  out_r2_fail=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
+  out_r2_fail=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
     --target "docs/superpowers/plans/p.md" --target "docs/superpowers/specs/s.md" 2>/dev/null) || rc_r2_fail=$?
   assert_eq "43" "$rc_r2_fail" "Round 2 spec-plan FAIL must exit 43 to stop automated loops"
   assert_json_field "$out_r2_fail" ".status" "circuit_breaker_tripped"
@@ -2630,29 +2738,29 @@ EOF
   # 4. 3rd call on same targets stays tripped (exit 43) without invoking CLI
   rm -f "$cli_marker"
   local out_r3 rc_r3=0
-  out_r3=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
+  out_r3=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
     --target "docs/superpowers/specs/s.md" --target "docs/superpowers/plans/p.md" 2>/dev/null) || rc_r3=$?
   assert_eq "43" "$rc_r3" "3rd call without --reset-rounds must stay tripped with exit 43"
   [ ! -e "$cli_marker" ] || { echo "Tripped spec-plan breaker must NOT invoke CLI" >&2; return 1; }
 
   # 5. --reset-rounds clears state and runs fresh Round 1 -> FAIL, then Round 2 PASS converges cleanly
   local out_reset_r1
-  out_reset_r1=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
+  out_reset_r1=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
     --reset-rounds --target "docs/superpowers/specs/s.md" --target "docs/superpowers/plans/p.md")
   assert_json_field "$out_reset_r1" ".round" "1"
   assert_json_field "$out_reset_r1" ".mode" "full"
   assert_json_field "$out_reset_r1" ".circuitBreakerTripped" "false"
 
-  cat << EOF > "$mock_claude"
+  cat << EOF > "$mock_review"
 #!/usr/bin/env bash
-cat > "$prompt_log"
+printf '%s\n' "\$*" > "$prompt_log"
 echo 'VERDICT_JSON: {"verdict":"PASS","criticalGaps":0,"importantGaps":0,"summary":"all round 1 findings closed"}'
 exit 0
 EOF
-  chmod +x "$mock_claude"
+  chmod +x "$mock_review"
 
   local out_r2_pass
-  out_r2_pass=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
+  out_r2_pass=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
     --target "docs/superpowers/specs/s.md" --target "docs/superpowers/plans/p.md")
   assert_json_field "$out_r2_pass" ".status" "ok"
   assert_json_field "$out_r2_pass" ".round" "2"
@@ -2664,7 +2772,7 @@ EOF
   # 6. Switching to a different target set automatically starts at Round 1 full mode
   echo "# Other spec" > "$repo/docs/superpowers/specs/other.md"
   local out_new_target
-  out_new_target=$(HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
+  out_new_target=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --workspace "$repo" --kind spec-plan \
     --target "docs/superpowers/specs/other.md")
   assert_json_field "$out_new_target" ".round" "1"
   assert_json_field "$out_new_target" ".mode" "full"

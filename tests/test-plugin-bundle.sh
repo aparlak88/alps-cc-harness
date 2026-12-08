@@ -412,16 +412,16 @@ EOF
   assert_eq "deny" "$(hook_decision "$out_pr_blocked")" "gh pr create before stamps must be denied"
 
   # Unified Pre-PR external review with --auto-stamp -> writes pr-review-pass.json BEFORE Walkthrough
-  local mock_claude_dir mock_claude
-  mock_claude_dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-e2e-claude.XXXXXX")
-  echo "$mock_claude_dir" >> "$_HARNESS_TEMP_TRACKER"
-  mock_claude="$mock_claude_dir/claude"
-  cat << 'EOF' > "$mock_claude"
+  local mock_agy_dir mock_agy
+  mock_agy_dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-e2e-agy.XXXXXX")
+  echo "$mock_agy_dir" >> "$_HARNESS_TEMP_TRACKER"
+  mock_agy="$mock_agy_dir/agy"
+  cat << 'EOF' > "$mock_agy"
 #!/usr/bin/env bash
 printf '%s\n' 'VERDICT_JSON: {"verdict":"PASS","criticalCount":0,"importantCount":0,"summary":"Unified pre-pr review passed"}'
 EOF
-  chmod +x "$mock_claude"
-  HARNESS_CLAUDE_BIN="$mock_claude" "$STAMP_GATE" review --workspace "$repo" --kind pre-pr --allow-file "src/Billing.ts" --allow-file "docs/superpowers/specs/billing-spec.md" --auto-stamp >/dev/null
+  chmod +x "$mock_agy"
+  HARNESS_AGY_BIN="$mock_agy" "$STAMP_GATE" review --workspace "$repo" --kind pre-pr --allow-file "src/Billing.ts" --allow-file "docs/superpowers/specs/billing-spec.md" --auto-stamp >/dev/null
   [ -f "$repo/.harness/state/feat-billing/pr-review-pass.json" ] || { echo "pr-review-pass.json was not written by --auto-stamp" >&2; return 1; }
   assert_json_field "$repo/.harness/state/feat-billing/pr-review-pass.json" ".verdict" "PASS" "pr-review-pass.json must record PASS"
   stamp_mutation_pass "$repo"
