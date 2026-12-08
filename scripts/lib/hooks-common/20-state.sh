@@ -27,18 +27,49 @@ _harness_plugin_enabled_in() {
   return 1
 }
 
-# Return 0 unless the plugin is enabled in the project settings of the workspace or its main worktree, 1 otherwise.
+# Print the absolute git common dir of $1, or nothing outside git.
+_harness_git_common_dir() {
+  local dir="" common_dir=""
+  dir="$(unset CDPATH && cd -P -- "$1" 2>/dev/null && pwd -P)" || return 0
+  common_dir="$(git -C "$dir" rev-parse --git-common-dir 2>/dev/null)" || return 0
+  case "$common_dir" in
+    /*) ;;
+    *) common_dir="$dir/$common_dir" ;;
+  esac
+  (unset CDPATH && cd -P -- "$common_dir" 2>/dev/null && pwd -P) || true
+}
+
+# Print the session project root: $CLAUDE_PROJECT_DIR, else the main worktree root of $1.
+harness_project_root() {
+  local workspace="${1:-${WORKSPACE_ROOT:-$PWD}}"
+  if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then
+    printf '%s\n' "$CLAUDE_PROJECT_DIR"
+    return 0
+  fi
+  local common_dir top=""
+  common_dir="$(_harness_git_common_dir "$workspace")"
+  if [ "${common_dir##*/}" = ".git" ]; then
+    printf '%s\n' "${common_dir%/.git}"
+  elif top="$(git -C "$workspace" rev-parse --show-toplevel 2>/dev/null)" && [ -n "$top" ]; then
+    printf '%s\n' "$top"
+  else
+    printf '%s\n' "$workspace"
+  fi
+}
+
+# Return 1 when the session project enables the plugin and $1 lies under it or shares its git common dir, 0 otherwise.
 harness_is_ignored() {
   local workspace="${1:-${WORKSPACE_ROOT:-$PWD}}"
-  _harness_plugin_enabled_in "$workspace" && return 1
-  local common_dir=""
-  common_dir="$(git -C "$workspace" rev-parse --git-common-dir 2>/dev/null || true)"
-  case "$common_dir" in
-    "") return 0 ;;
-    /*) ;;
-    *) common_dir="$workspace/$common_dir" ;;
+  local root real_ws real_root root_common
+  root="$(harness_project_root "$workspace")"
+  _harness_plugin_enabled_in "$root" || return 0
+  real_ws="$(unset CDPATH && cd -P -- "$workspace" 2>/dev/null && pwd -P)" || return 0
+  real_root="$(unset CDPATH && cd -P -- "$root" 2>/dev/null && pwd -P)" || return 0
+  case "$real_ws/" in
+    "$real_root"/*) return 1 ;;
   esac
-  [ "${common_dir##*/}" = ".git" ] && _harness_plugin_enabled_in "${common_dir%/.git}" && return 1
+  root_common="$(_harness_git_common_dir "$real_root")"
+  [ -n "$root_common" ] && [ "$root_common" = "$(_harness_git_common_dir "$real_ws")" ] && return 1
   return 0
 }
 

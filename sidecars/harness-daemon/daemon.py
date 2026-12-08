@@ -829,6 +829,12 @@ class DaemonRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send_json(400, {"error": "missing_workspace"})
             return
 
+        raw_root = body.get("projectRoot")
+        project_root = Path(raw_root) if isinstance(raw_root, str) and raw_root else None
+        with harness_core.harness_project_scope(project_root):
+            self._handle_post(state, body, raw_ws)
+
+    def _handle_post(self, state: "HarnessDaemonState", body: dict[str, Any], raw_ws: str) -> None:
         if self.path == "/hook/session-start":
             raw_hint = body.get("envKeyPresent")
             env_hint = raw_hint if isinstance(raw_hint, bool) else None
@@ -985,6 +991,8 @@ class DaemonRequestHandler(http.server.BaseHTTPRequestHandler):
 
 def run_daemon() -> int:
     """Initialize environment security, acquire singleton lock, and run daemon server."""
+    # One daemon serves many sessions: the project root comes from each request, never from this env.
+    os.environ.pop("CLAUDE_PROJECT_DIR", None)
     raw_key = os.environ.get("TYPESAFE_API_KEY", "").strip()
     startup_env_key_present = bool(raw_key) and not (raw_key.startswith("<") and raw_key.endswith(">"))
     del raw_key

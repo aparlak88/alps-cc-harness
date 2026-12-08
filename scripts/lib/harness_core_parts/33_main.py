@@ -169,40 +169,20 @@ def main(argv: Optional[list[str]] = None) -> int:
             return 1
         return 0
 
-    if args.subcommand == "eval-pre-edit":
+    hook_evaluators = {
+        "eval-pre-edit": ("PreToolUse", evaluate_pre_edit),
+        "eval-pre-command": ("PreToolUse", evaluate_pre_command),
+        "eval-post-command": ("PostToolUse", evaluate_post_command),
+        "eval-session-start": ("SessionStart", build_session_start_payload),
+        "eval-pre-subagent": ("PreToolUse", evaluate_pre_subagent),
+        "eval-stop-gate": ("Stop", evaluate_stop_gate),
+    }
+    if args.subcommand in hook_evaluators:
+        event, evaluator = hook_evaluators[args.subcommand]
         payload = _read_stdin_json()
         ws = _resolve_workspace_arg(args.workspace or None, payload)
-        print(json.dumps(format_hook_output("PreToolUse", evaluate_pre_edit(ws, payload)), ensure_ascii=False))
-        return 0
-
-    if args.subcommand == "eval-pre-command":
-        payload = _read_stdin_json()
-        ws = _resolve_workspace_arg(args.workspace or None, payload)
-        print(json.dumps(format_hook_output("PreToolUse", evaluate_pre_command(ws, payload)), ensure_ascii=False))
-        return 0
-
-    if args.subcommand == "eval-post-command":
-        payload = _read_stdin_json()
-        ws = _resolve_workspace_arg(args.workspace or None, payload)
-        print(json.dumps(format_hook_output("PostToolUse", evaluate_post_command(ws, payload)), ensure_ascii=False))
-        return 0
-
-    if args.subcommand == "eval-session-start":
-        payload = _read_stdin_json()
-        ws = _resolve_workspace_arg(args.workspace or None, payload)
-        print(json.dumps(format_hook_output("SessionStart", build_session_start_payload(ws, payload)), ensure_ascii=False))
-        return 0
-
-    if args.subcommand == "eval-pre-subagent":
-        payload = _read_stdin_json()
-        ws = _resolve_workspace_arg(args.workspace or None, payload)
-        print(json.dumps(format_hook_output("PreToolUse", evaluate_pre_subagent(ws, payload)), ensure_ascii=False))
-        return 0
-
-    if args.subcommand == "eval-stop-gate":
-        payload = _read_stdin_json()
-        ws = _resolve_workspace_arg(args.workspace or None, payload)
-        print(json.dumps(format_hook_output("Stop", evaluate_stop_gate(ws, payload)), ensure_ascii=False))
+        with harness_project_scope(harness_project_root(ws)):
+            print(json.dumps(format_hook_output(event, evaluator(ws, payload)), ensure_ascii=False))
         return 0
 
     if args.subcommand == "dispatch-register":

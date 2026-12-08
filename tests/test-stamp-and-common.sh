@@ -327,13 +327,13 @@ test_harness_ignore_detection() {
   repo=$(make_temp_repo)
 
   if harness_is_ignored "$repo"; then
-    echo "Repo without .harness-ignore should not be ignored" >&2
+    echo "Repo enabling the plugin in .claude/settings.json should not be ignored" >&2
     return 1
   fi
 
-  : > "$repo/.harness-ignore"
+  rm -rf "$repo/.claude"
   if ! harness_is_ignored "$repo"; then
-    echo "Repo with .harness-ignore must return 0 from harness_is_ignored" >&2
+    echo "Repo without project-scope enablement must return 0 from harness_is_ignored" >&2
     return 1
   fi
 }
@@ -345,13 +345,21 @@ test_harness_read_stdin_and_workspace_resolution() {
   repo=$(make_temp_repo)
 
   local out
-  out=$(printf '{"workspacePaths":["%s","/other"],"toolName":"write_file"}' "$repo" | bash -c '
+  out=$(printf '{"cwd":"%s","tool_name":"Write"}' "$repo" | bash -c '
     source "'"$COMMON_SH"'"
     harness_read_stdin
-    printf "WS=%s\nTOOL=%s\n" "$WORKSPACE_ROOT" "$(printf "%s" "$HOOK_INPUT" | jq -r .toolName)"
+    printf "WS=%s\nTOOL=%s\n" "$WORKSPACE_ROOT" "$(printf "%s" "$HOOK_INPUT" | jq -r .tool_name)"
   ')
-  assert_contains "$out" "WS=$repo" "WORKSPACE_ROOT must resolve from .workspacePaths[0]"
-  assert_contains "$out" "TOOL=write_file" "HOOK_INPUT must preserve stdin JSON"
+  assert_contains "$out" "WS=$repo" "WORKSPACE_ROOT must resolve from .cwd"
+  assert_contains "$out" "TOOL=Write" "HOOK_INPUT must preserve stdin JSON"
+
+  local project_out
+  project_out=$(printf '{"cwd":"/other"}' | CLAUDE_PROJECT_DIR="$repo" bash -c '
+    source "'"$COMMON_SH"'"
+    harness_read_stdin
+    printf "WS=%s\n" "$WORKSPACE_ROOT"
+  ')
+  assert_contains "$project_out" "WS=$repo" "WORKSPACE_ROOT must prefer CLAUDE_PROJECT_DIR over .cwd"
 
   local fallback_out expected_pwd
   expected_pwd=$(cd "$repo" && pwd)
@@ -486,28 +494,29 @@ test_pre_tool_use_json_emitters() {
   # shellcheck source=/dev/null
   source "$COMMON_SH"
 
-  assert_json_field "$(emit_allow)" ".decision" "allow"
+  assert_eq "{}" "$(emit_allow)" "emit_allow must print {}"
 
   local deny_json
   deny_json=$(emit_deny 'Line 1 "quoted"'$'\n''Line 2')
-  assert_json_field "$deny_json" ".decision" "deny"
-  assert_contains "$(printf '%s' "$deny_json" | jq -r '.reason')" 'Line 1 "quoted"'
+  assert_eq "deny" "$(hook_decision "$deny_json")"
+  assert_json_field "$deny_json" ".hookSpecificOutput.hookEventName" "PreToolUse"
+  assert_contains "$(printf '%s' "$deny_json" | jq -r '.hookSpecificOutput.permissionDecisionReason')" 'Line 1 "quoted"'
 
   local ask_json
-  ask_json=$(emit_force_ask "Confirm push")
-  assert_json_field "$ask_json" ".decision" "force_ask"
-  assert_json_field "$ask_json" ".reason" "Confirm push"
+  ask_json=$(emit_ask "Confirm push")
+  assert_eq "ask" "$(hook_decision "$ask_json")"
+  assert_json_field "$ask_json" ".hookSpecificOutput.permissionDecisionReason" "Confirm push"
 
-  local ow_no_reason ow_with_reason
-  ow_no_reason=$(emit_overwrite '{"Model":"flash"}')
-  assert_json_field "$ow_no_reason" ".decision" "allow"
-  assert_json_field "$ow_no_reason" ".overwrite.Model" "flash"
-  jq -e 'has("reason") | not' <<<"$ow_no_reason" >/dev/null
+  local ui_no_reason ui_with_reason
+  ui_no_reason=$(emit_updated_input '{"model":"sonnet"}')
+  assert_eq "allow" "$(hook_decision "$ui_no_reason")"
+  assert_json_field "$ui_no_reason" ".hookSpecificOutput.updatedInput.model" "sonnet"
+  jq -e '.hookSpecificOutput | has("permissionDecisionReason") | not' <<<"$ui_no_reason" >/dev/null
 
-  ow_with_reason=$(emit_overwrite '{"Model":"pro"}' "Escalated tier")
-  assert_json_field "$ow_with_reason" ".decision" "allow"
-  assert_json_field "$ow_with_reason" ".overwrite.Model" "pro"
-  assert_json_field "$ow_with_reason" ".reason" "Escalated tier"
+  ui_with_reason=$(emit_updated_input '{"model":"opus"}' "Escalated tier")
+  assert_eq "allow" "$(hook_decision "$ui_with_reason")"
+  assert_json_field "$ui_with_reason" ".hookSpecificOutput.updatedInput.model" "opus"
+  assert_json_field "$ui_with_reason" ".hookSpecificOutput.permissionDecisionReason" "Escalated tier"
 }
 
 test_context7_merge_and_workspace_flag_positions_and_clear_pr_audit() {
@@ -702,7 +711,7 @@ assert p1.stdout == "{}", f"Expected '{{}}', got {p1.stdout!r}"
 
 # 2. >= 120 KB UTF-8 + multiline JSON payload on /bin/bash -> < 2s
 big_utf8 = ("Türkçe ğüşıöçĞÜŞİÖÇ 🚀 çok satırlı JSON   \n\t " * 2400)
-payload = json.dumps({"workspacePaths": [repo], "Content": big_utf8}, ensure_ascii=False)
+payload = json.dumps({"cwd": repo, "tool_input": {"content": big_utf8}}, ensure_ascii=False)
 assert len(payload.encode("utf-8")) >= 120 * 1024
 t1 = time.monotonic()
 p2 = subprocess.run(

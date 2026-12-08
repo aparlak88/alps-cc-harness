@@ -88,6 +88,33 @@ test_project_scope_gate() {
 
   mkdir -p "$repo/.claude"
   printf '%s\n' "$enabled" > "$repo/.claude/settings.json"
+
+  # Nested repos and linked worktrees belong to the session project (pinned project root, as the hooks do)
+  local wt_parent
+  wt_parent=$(mktemp -d "${TMPDIR:-/tmp}/harness-scope-wt.XXXXXX")
+  echo "$wt_parent" >> "$_HARNESS_TEMP_TRACKER"
+  git init --quiet -b main "$repo/nested"
+  git -C "$repo" worktree add --quiet "$wt_parent/wt2" -b wt2
+  git -C "$repo" worktree add --quiet "$wt_parent/wt3" -b wt3
+  _ignored_from() {
+    HOME="$home" python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness_core as h; from pathlib import Path
+with h.harness_project_scope(h.harness_project_root(Path(sys.argv[2]))):
+    print(h.is_harness_ignored(Path(sys.argv[3])))' "$REPO_ROOT/scripts/lib" "$1" "$2"
+  }
+  _bash_ignored() {
+    HOME="$home" bash -c 'source "$1/scripts/hooks/common.sh"; if harness_is_ignored "$2"; then echo True; else echo False; fi' _ "$REPO_ROOT" "$1"
+  }
+  assert_eq "False" "$(_ignored_from "$repo" "$repo/nested")" "nested repo under the project must be enforced"
+  assert_eq "False" "$(_ignored_from "$repo" "$wt_parent/wt2")" "linked worktree of the project must be enforced"
+  assert_eq "False" "$(_bash_ignored "$repo")" "bash gate must enable the project"
+  rm -f "$repo/.claude/settings.json"
+  mkdir -p "$wt_parent/wt2/.claude"
+  printf '%s\n' "$enabled" > "$wt_parent/wt2/.claude/settings.local.json"
+  assert_eq "False" "$(CLAUDE_PROJECT_DIR="$wt_parent/wt2" _ignored_from "$wt_parent/wt2" "$repo")" "main worktree must be enforced from a linked-worktree session"
+  assert_eq "False" "$(CLAUDE_PROJECT_DIR="$wt_parent/wt2" _ignored_from "$wt_parent/wt2" "$wt_parent/wt3")" "sibling worktree must be enforced from a linked-worktree session"
+  assert_eq "False" "$(CLAUDE_PROJECT_DIR="$wt_parent/wt2" _bash_ignored "$repo")" "bash gate must follow CLAUDE_PROJECT_DIR"
+  assert_eq "True" "$(_bash_ignored "$repo")" "project without enablement must stay ignored"
+  printf '%s\n' "$enabled" > "$repo/.claude/settings.json"
   out=$(_run_hook session-start.sh "$p_any")
   assert_contains "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')" "Active Git Branch: main" "project-scope session-start must emit harness status"
   out=$(_run_hook pre-edit-guard.sh "$p_edit")

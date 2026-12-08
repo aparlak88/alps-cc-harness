@@ -16,7 +16,8 @@ fi
 
 req_payload="$(printf '%s\n' "$HOOK_INPUT" | jq -c \
   --arg ws "$WORKSPACE_ROOT" \
-  '(if type == "object" then . else {} end) + {workspace: $ws}' 2>/dev/null || true)"
+  --arg pr "$(harness_project_root "$WORKSPACE_ROOT")" \
+  '(if type == "object" then . else {} end) + {workspace: $ws, projectRoot: $pr}' 2>/dev/null || true)"
 
 if [ -n "$req_payload" ] && \
    daemon_resp="$(harness_daemon_call "/hook/pre-subagent" "$req_payload")" && \

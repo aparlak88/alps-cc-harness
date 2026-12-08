@@ -397,19 +397,53 @@ def _plugin_enabled_in(path: Path) -> bool:
     return isinstance(enabled, dict) and enabled.get(HARNESS_PLUGIN_KEY) is True
 
 
-def _plugin_enabled_in_project(workspace: Path) -> bool:
-    """Return True when project settings of ``workspace`` or of its repository's main worktree enable the plugin."""
-    if any(_plugin_enabled_in(p) for p in _claude_settings_files(workspace)[:2]):
-        return True
-    _, common_dir = get_git_repo_identity(workspace)
-    if common_dir is None or common_dir.name != ".git":
+_HARNESS_PROJECT_SCOPE = threading.local()
+
+
+@contextlib.contextmanager
+def harness_project_scope(project_root: Optional[Path]) -> Iterator[None]:
+    """Pin the session project root for scope checks on this thread (daemon requests carry their own)."""
+    previous = getattr(_HARNESS_PROJECT_SCOPE, "root", None)
+    _HARNESS_PROJECT_SCOPE.root = project_root
+    try:
+        yield
+    finally:
+        _HARNESS_PROJECT_SCOPE.root = previous
+
+
+def _main_worktree_root(workspace: Path) -> Path:
+    """Return the main worktree root of ``workspace``'s repository, its toplevel, or ``workspace`` outside git."""
+    top, common_dir = get_git_repo_identity(workspace)
+    if common_dir is not None and common_dir.name == ".git":
+        return common_dir.parent
+    return top or workspace
+
+
+def harness_project_root(workspace: Path) -> Path:
+    """Return the session project root: pinned scope, ``CLAUDE_PROJECT_DIR``, else the main worktree root of ``workspace``."""
+    pinned = getattr(_HARNESS_PROJECT_SCOPE, "root", None)
+    if pinned:
+        return Path(pinned)
+    env_root = os.environ.get("CLAUDE_PROJECT_DIR", "").strip()
+    return Path(env_root) if env_root else _main_worktree_root(workspace)
+
+
+def _is_covered_by_project(workspace: Path, project_root: Path) -> bool:
+    """Return True when ``workspace`` lies under ``project_root`` or shares its git common dir."""
+    try:
+        real_ws, real_root = Path(os.path.realpath(workspace)), Path(os.path.realpath(project_root))
+    except OSError:
         return False
-    return any(_plugin_enabled_in(p) for p in _claude_settings_files(common_dir.parent)[:2])
+    if _is_path_within(real_root, real_ws):
+        return True
+    _, root_common = get_git_repo_identity(real_root)
+    return root_common is not None and get_git_repo_identity(real_ws)[1] == root_common
 
 
 def harness_scope_state(workspace: Path) -> str:
-    """Return ``project``, ``user_only`` or ``none`` for where the harness plugin is enabled."""
-    if _plugin_enabled_in_project(workspace):
+    """Return ``project``, ``user_only`` or ``none`` for where the harness plugin is enabled for ``workspace``."""
+    root = harness_project_root(workspace)
+    if any(_plugin_enabled_in(p) for p in _claude_settings_files(root)[:2]) and _is_covered_by_project(workspace, root):
         return "project"
     if _plugin_enabled_in(_claude_settings_files(workspace)[2]):
         return "user_only"
@@ -417,7 +451,7 @@ def harness_scope_state(workspace: Path) -> str:
 
 
 def is_harness_ignored(workspace: Path) -> bool:
-    """Return True when the harness plugin is not enabled in the workspace's project settings."""
+    """Return True unless the session project enables the plugin and ``workspace`` belongs to that project."""
     return harness_scope_state(workspace) != "project"
 
 
