@@ -28,10 +28,10 @@ test_session_start_injects_status_and_respects_harness_ignore() {
   local out
   out=$(printf '%s' "$payload" | "$SESSION_START")
 
-  # Verify nested protojson schema: .injectSteps[0].systemMessage.systemMessage
+  # Verify SessionStart schema: .hookSpecificOutput.additionalContext
   local msg
   msg=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // empty')
-  [ -n "$msg" ] || { echo "Expected nested .injectSteps[0].systemMessage.systemMessage to be non-empty, got: $out" >&2; return 1; }
+  [ -n "$msg" ] || { echo "Expected .hookSpecificOutput.additionalContext to be non-empty, got: $out" >&2; return 1; }
 
   assert_contains "$msg" "feature/auth-service" "Must contain active branch name"
   assert_contains "$msg" "glossary.md: missing" "Must report glossary missing"
@@ -385,14 +385,14 @@ test_external_path_and_superpowers_and_harness_bypass() {
   git -C "$repo" add README.md
   git -C "$repo" commit -m "chore: init" --quiet
 
-  # (a) External path outside workspace (e.g. Antigravity brain artifact) -> allow
-  local brain_path="/Users/test/.gemini/antigravity/brain/session-123/task.md"
-  local p_brain
-  p_brain=$(jq -nc --arg ws "$repo" --arg path "$brain_path" \
-    '{cwd: $ws, tool_name: "Write", tool_input: {file_path: $path, content: "brain note"}}')
-  local out_brain
-  out_brain=$(printf '%s' "$p_brain" | "$PRE_EDIT_GUARD")
-  assert_json_field "$out_brain" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Brain artifacts outside workspace must be allowed"
+  # (a) External path outside workspace (e.g. a Claude Code plan file) -> allow
+  local plan_path="/Users/test/.claude/plans/session-123.md"
+  local p_plan
+  p_plan=$(jq -nc --arg ws "$repo" --arg path "$plan_path" \
+    '{cwd: $ws, tool_name: "Write", tool_input: {file_path: $path, content: "plan note"}}')
+  local out_plan
+  out_plan=$(printf '%s' "$p_plan" | "$PRE_EDIT_GUARD")
+  assert_json_field "$out_plan" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Plan files outside workspace must be allowed"
 
   # (b) .superpowers/ path inside workspace -> allow even without glossary or on main
   local p_sp

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Alps CC Harness - PreToolUse Guard for write_file & edit_file (pre-edit-guard.sh)
+# Alps CC Harness - PreToolUse Guard for Write & Edit (pre-edit-guard.sh)
 # Queries warm harness-daemon over Unix socket and fails closed to harness_core.py fallback.
 set -euo pipefail
 

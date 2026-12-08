@@ -1885,8 +1885,8 @@ test_cwd_detached_and_parallel_dispatch_daemon_vs_cold_parity() {
   assert_eq "deny" "$(hook_decision "$out_du_off")" "Cold OFF must deny unstamped pkg in detached-wt-*"
 
   # 3. Parallel same-role dispatch parity (1st consumed via daemon ON, 2nd via cold OFF, 3rd denied on both)
-  "$STAMP_GATE" dispatch --role "Daemon Queue Role" --type "general-purpose" --tier "bounded_execution" --conversation-id "conv-d1" --workspace "$main_repo"
-  "$STAMP_GATE" dispatch --role "Daemon Queue Role" --type "general-purpose" --tier "multi_module_integration" --conversation-id "conv-d2" --workspace "$main_repo"
+  "$STAMP_GATE" dispatch --role "Daemon Queue Role" --type "general-purpose" --tier "bounded_execution" --session-id "conv-d1" --workspace "$main_repo"
+  "$STAMP_GATE" dispatch --role "Daemon Queue Role" --type "general-purpose" --tier "multi_module_integration" --session-id "conv-d2" --workspace "$main_repo"
 
   local out_dq1 out_dq2 out_dq3_on out_dq3_off
   out_dq1=$(jq -nc --arg ws "$main_repo" '{

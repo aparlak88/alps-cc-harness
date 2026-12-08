@@ -41,7 +41,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_disp.add_argument("--tier", required=True)
     p_disp.add_argument("--model", required=True)
     p_disp.add_argument("--effort", required=True)
-    p_disp.add_argument("--conversation-id", default="")
+    p_disp.add_argument("--session-id", default="")
 
     p_c7 = sub.add_parser("context7-register")
     p_c7.add_argument("--workspace", default=".")
@@ -193,7 +193,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             tier=args.tier,
             model=args.model,
             effort=args.effort,
-            session_id=args.conversation_id,
+            session_id=args.session_id,
         )
         return 0
 

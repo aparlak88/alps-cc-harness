@@ -244,45 +244,6 @@ def parse_ios_crash_report(
     }
 
 
-def _extract_yaml_frontmatter(path: Path) -> Optional[str]:
-    """Return YAML frontmatter block text if ``path`` begins with ``---`` delimiters."""
-    try:
-        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
-    except Exception:
-        return None
-    if not lines or lines[0].strip() != "---":
-        return None
-    for idx in range(1, len(lines)):
-        if lines[idx].strip() == "---":
-            return "\n".join(lines[1:idx])
-    return None
-
-
-def _parse_frontmatter_tools(fm: str) -> list[str]:
-    """Parse ``tools:`` inline array or YAML list items from subagent frontmatter."""
-    tools: list[str] = []
-    fm_lines = fm.splitlines()
-    for i, line in enumerate(fm_lines):
-        m_inline = re.match(r"^\s*tools:\s*\[(.*?)\]\s*(?:#.*)?$", line)
-        if m_inline:
-            tools.extend(item.strip().strip("\"'") for item in m_inline.group(1).split(",") if item.strip())
-            break
-        if re.match(r"^\s*tools:\s*(?:#.*)?$", line):
-            j = i + 1
-            while j < len(fm_lines):
-                stripped_item = re.sub(r"\s+#.*$", "", fm_lines[j])
-                m_item = re.match(r"^\s*-\s*(.+?)\s*$", stripped_item)
-                if m_item:
-                    tools.append(m_item.group(1).strip().strip("\"'"))
-                    j += 1
-                elif not fm_lines[j].strip() or fm_lines[j].lstrip().startswith("#"):
-                    j += 1
-                else:
-                    break
-            break
-    return tools
-
-
 def is_safe_socket_path(sock: Path) -> bool:
     """Verify socket and parent dir are non-symlinks, UID-owned, and 0700-restricted."""
     try:

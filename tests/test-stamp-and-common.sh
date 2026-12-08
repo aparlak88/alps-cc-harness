@@ -222,7 +222,7 @@ test_dispatch_tier_mapping() {
   ' "$dispatch_file" >/dev/null
 
   # Leading-hyphen session id passes safely through to python argparse
-  "$STAMP_GATE" dispatch --role "Dash Conv" --type "general-purpose" --tier "bounded_execution" --conversation-id "-conv-dash" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Dash Conv" --type "general-purpose" --tier "bounded_execution" --session-id "-conv-dash" --workspace "$repo"
   assert_json_field "$dispatch_file" '.entries["Dash Conv"].sessionId' "-conv-dash" "Leading-hyphen session id must be preserved"
 
   # Invalid tier must fail

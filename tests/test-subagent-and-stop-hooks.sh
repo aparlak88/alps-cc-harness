@@ -809,10 +809,10 @@ test_parallel_same_role_dispatch_queue_and_conversation_affinity() {
   out_leg3=$(printf '%s\n' "$p_leg" | "$PRE_SUBAGENT_GUARD")
   assert_eq "deny" "$(hook_decision "$out_leg3")" "3rd legacy queue call must deny"
 
-  # 3. session_id affinity across parallel same-role dispatches (--conversation-id, --conversation-id=, HARNESS_CONVERSATION_ID)
-  "$STAMP_GATE" dispatch --role "Conv Worker" --type "general-purpose" --tier "bounded_execution" --conversation-id "conv-1" --workspace "$repo"
-  "$STAMP_GATE" dispatch --role "Conv Worker" --type "general-purpose" --tier "critical_architecture_or_audit" --conversation-id="conv-2" --workspace "$repo"
-  HARNESS_CONVERSATION_ID="conv-3" "$STAMP_GATE" dispatch --role "Conv Worker" --type "general-purpose" --tier "trivial_lookup" --workspace "$repo"
+  # 3. session_id affinity across parallel same-role dispatches (--session-id, --session-id=, HARNESS_SESSION_ID)
+  "$STAMP_GATE" dispatch --role "Conv Worker" --type "general-purpose" --tier "bounded_execution" --session-id "conv-1" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Conv Worker" --type "general-purpose" --tier "critical_architecture_or_audit" --session-id="conv-2" --workspace "$repo"
+  HARNESS_SESSION_ID="conv-3" "$STAMP_GATE" dispatch --role "Conv Worker" --type "general-purpose" --tier "trivial_lookup" --workspace "$repo"
 
   local out_c2 out_c3 out_c1 out_c_other
   out_c2=$(agent_payload "$repo" "general-purpose" "Conv Worker" "Run conv-2." "" "conv-2" | "$PRE_SUBAGENT_GUARD")
@@ -833,7 +833,7 @@ test_parallel_same_role_dispatch_queue_and_conversation_affinity() {
 
   # 4. Exact session_id beats generic (empty session id) entry even when generic is older in queue
   "$STAMP_GATE" dispatch --role "Affinity Order" --type "general-purpose" --tier "trivial_lookup" --workspace "$repo"
-  "$STAMP_GATE" dispatch --role "Affinity Order" --type "general-purpose" --tier "critical_architecture_or_audit" --conversation-id "conv-vip" --workspace "$repo"
+  "$STAMP_GATE" dispatch --role "Affinity Order" --type "general-purpose" --tier "critical_architecture_or_audit" --session-id "conv-vip" --workspace "$repo"
   local out_vip out_vip_fallback
   out_vip=$(agent_payload "$repo" "general-purpose" "Affinity Order" "VIP first." "" "conv-vip" | "$PRE_SUBAGENT_GUARD")
   assert_json_field "$out_vip" ".hookSpecificOutput.updatedInput.model" "opus" "Exact session_id entry must beat older generic entry"

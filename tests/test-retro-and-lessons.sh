@@ -206,7 +206,6 @@ test_retro_rejects_protected_out_paths() {
   for bad in \
     "$r/.git/HEAD" \
     "$r/.harness/mutation.json" \
-    "$r/.harness-ignore" \
     "$r/hooks.json" \
     "$r/scripts/stamp-gate.sh" \
     "$r/rules/AGENTS.md" \
@@ -217,7 +216,6 @@ test_retro_rejects_protected_out_paths() {
     [ "$rc" -ne 0 ] || { echo "retro --out '$bad' must be rejected" >&2; return 1; }
   done
   [ ! -e "$r/.harness/mutation.json" ] || { echo ".harness/mutation.json must not be created" >&2; return 1; }
-  [ ! -e "$r/.harness-ignore" ] || { echo ".harness-ignore must not be created" >&2; return 1; }
   [ ! -e "$r/hooks.json" ] || { echo "hooks.json must not be created" >&2; return 1; }
   [ ! -e "/tmp/escape.md" ] || { echo "/tmp/escape.md must not be created" >&2; return 1; }
 

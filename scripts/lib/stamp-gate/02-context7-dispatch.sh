@@ -66,7 +66,7 @@ cmd_dispatch() {
   local tier=""
   local parent_model="${HARNESS_PARENT_MODEL:-}"
   local explicit_effort=""
-  local conversation_id="${HARNESS_CONVERSATION_ID:-}"
+  local session_id="${HARNESS_SESSION_ID:-}"
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -115,13 +115,13 @@ cmd_dispatch() {
         explicit_effort="${1#--effort=}"
         shift
         ;;
-      --conversation-id)
-        [ $# -ge 2 ] || { echo "Error: --conversation-id requires a conversation id" >&2; exit 1; }
-        conversation_id="$2"
+      --session-id)
+        [ $# -ge 2 ] || { echo "Error: --session-id requires a session id" >&2; exit 1; }
+        session_id="$2"
         shift 2
         ;;
-      --conversation-id=*)
-        conversation_id="${1#--conversation-id=}"
+      --session-id=*)
+        session_id="${1#--session-id=}"
         shift
         ;;
       *)
@@ -160,7 +160,7 @@ cmd_dispatch() {
     --tier "$tier" \
     --model "$model" \
     --effort "$effort" \
-    --conversation-id="$conversation_id"
+    --session-id="$session_id"
 }
 
 cmd_select_model() {
