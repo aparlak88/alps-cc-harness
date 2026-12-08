@@ -2,6 +2,17 @@
 # by scripts/lib/harness_core.py (see _load_parts). Not importable on its own.
 from __future__ import annotations
 
+import urllib.error
+import urllib.request
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects so the OpenRouter Bearer key is never re-sent to a ``Location`` target."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
+        return None
+
+
 def _run_git_diff_safe(workspace: Path, args: list[str]) -> subprocess.CompletedProcess[str]:
     """Run ``git -C workspace ...`` decoding non-UTF8 diff hunks safely with replacement."""
     cmd = ["git", "-C", str(workspace), *args]
@@ -277,9 +288,6 @@ def run_openrouter_review(prompt: str, kind: str, timeout_sec: int) -> tuple[boo
             REVIEW_AGY_UNAVAILABLE_EXIT,
         )
 
-    import urllib.error
-    import urllib.request
-
     base = (os.environ.get("HARNESS_OPENROUTER_BASE_URL", "").strip() or "https://openrouter.ai/api/v1").rstrip("/")
     body = json.dumps(
         {
@@ -289,13 +297,16 @@ def run_openrouter_review(prompt: str, kind: str, timeout_sec: int) -> tuple[boo
         }
     ).encode("utf-8")
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-    # urllib.request honours HTTPS_PROXY/NO_PROXY, which proxy-only sessions need.
+    # urllib.request honours HTTPS_PROXY/NO_PROXY (default ProxyHandler); redirects raise HTTPError.
     req = urllib.request.Request(base + "/chat/completions", data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+        with urllib.request.build_opener(_NoRedirectHandler).open(req, timeout=timeout_sec) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
-        err_body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        except (OSError, http.client.HTTPException):
+            err_body = ""
         return _fail(f"OpenRouter HTTP {exc.code}: {err_body.strip()}")
     except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
         return _fail(f"OpenRouter request failed: {exc}")

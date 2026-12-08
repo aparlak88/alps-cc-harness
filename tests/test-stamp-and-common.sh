@@ -1146,6 +1146,12 @@ class H(http.server.BaseHTTPRequestHandler):
             json.dump({"path": self.path, "auth": self.headers.get("Authorization", ""), "body": json.loads(body)}, f)
         with open(os.path.join(d, "reply.txt")) as f:
             content = f.read()
+        if content.startswith("HTTP302"):
+            self.send_response(302)
+            self.send_header("Location", "http://127.0.0.1:%d/redirect-target" % self.server.server_port)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         status = 500 if content.startswith("HTTP500") else 200
         if status == 500:
             out = json.dumps({"error": "upstream failed for " + self.headers.get("Authorization", "")}).encode()
@@ -1156,6 +1162,12 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
         self.wfile.write(out)
+    def do_GET(self):
+        with open(os.path.join(d, "redirect-hit.txt"), "w") as f:
+            f.write(self.headers.get("Authorization", ""))
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
     def log_message(self, *a):
         pass
 srv = http.server.HTTPServer(("127.0.0.1", 0), H)
@@ -1374,6 +1386,19 @@ EOF
   assert_json_field "$out_or_500" ".status" "openrouter_unavailable"
   assert_contains "$(printf '%s' "$out_or_500" | jq -r '.reason')" "HTTP 500"
   assert_not_contains "$out_or_500" "sk-or-secret-key"
+
+  # Upstream 302 is not followed (Bearer key never re-sent to Location) -> exit 42
+  echo 'HTTP302' > "$stub_dir/reply.txt"
+  set +e
+  local out_or_302 rc_or_302=0
+  out_or_302=$(env "${or_env[@]}" "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider openrouter 2>/dev/null)
+  rc_or_302=$?
+  set -e
+  assert_eq "42" "$rc_or_302" "OpenRouter redirect must exit 42"
+  assert_json_field "$out_or_302" ".status" "openrouter_unavailable"
+  assert_contains "$(printf '%s' "$out_or_302" | jq -r '.reason')" "HTTP 302"
+  assert_not_contains "$out_or_302" "sk-or-secret-key"
+  [ ! -e "$stub_dir/redirect-hit.txt" ] || { echo "Redirect target must not be requested (key leak)" >&2; return 1; }
   kill "$(cat "$stub_dir/pid")" 2>/dev/null || true
   "$STAMP_GATE" pr-review --reset-rounds --workspace "$repo" >/dev/null
   rm -f "$state_dir/tdd-pass.json"
