@@ -105,30 +105,43 @@ INLINE_SECRET_NAME_GLOBS = (
 )
 
 
-INLINE_OVERSIZE_MARKER = "(skipped: oversized file,"
+_INLINE_OVERSIZE_SCOPE = threading.local()
 
 
-def _inline_review_file_body(workspace_real: str, fp: Path) -> str:
-    """Return one file's inlinable text, or a ``(skipped: ...)`` placeholder; never reads outside the workspace."""
+@contextlib.contextmanager
+def inline_oversize_scope() -> Iterator[list[str]]:
+    """Collect labels of files ``_inline_review_files`` skipped for size while building one prompt (per thread)."""
+    prev = getattr(_INLINE_OVERSIZE_SCOPE, "hits", None)
+    hits: list[str] = []
+    _INLINE_OVERSIZE_SCOPE.hits = hits
+    try:
+        yield hits
+    finally:
+        _INLINE_OVERSIZE_SCOPE.hits = prev
+
+
+def _inline_review_file_body(workspace_real: str, fp: Path) -> tuple[str, bool]:
+    """Return ``(text or (skipped: ...) placeholder, oversized)`` for one file; never reads outside the workspace."""
     real = os.path.realpath(str(fp))
     if real != workspace_real and not real.startswith(workspace_real.rstrip(os.sep) + os.sep):
-        return "(skipped: outside workspace)\n"
-    name = os.path.basename(real).lower()
-    if any(fnmatch.fnmatchcase(name, pat) for pat in INLINE_SECRET_NAME_GLOBS):
-        return "(skipped: secret-like file)\n"
+        return "(skipped: outside workspace)\n", False
+    # Check the given (possibly symlink) name and the resolved name: a `.env` link to an innocent file stays out too.
+    names = {os.path.basename(str(fp)).lower(), os.path.basename(real).lower()}
+    if any(fnmatch.fnmatchcase(name, pat) for name in names for pat in INLINE_SECRET_NAME_GLOBS):
+        return "(skipped: secret-like file)\n", False
     try:
         if not os.path.isfile(real):
-            return "(file not present in the working tree)\n"
+            return "(file not present in the working tree)\n", False
         size = os.path.getsize(real)
         if size > OPENROUTER_MAX_PROMPT_BYTES:
-            return f"{INLINE_OVERSIZE_MARKER} {size} bytes, over the {OPENROUTER_MAX_PROMPT_BYTES}-byte inline cap)\n"
+            return f"(skipped: oversized file, {size} bytes, over the {OPENROUTER_MAX_PROMPT_BYTES}-byte inline cap)\n", True
         with open(real, "rb") as fh:
             data = fh.read(OPENROUTER_MAX_PROMPT_BYTES + 1)
     except OSError:
-        return "(file not present in the working tree)\n"
+        return "(file not present in the working tree)\n", False
     if b"\x00" in data[:8192]:
-        return "(skipped: binary file)\n"
-    return SECRET_REDACT_RE.sub("[REDACTED]", data.decode("utf-8", errors="replace"))
+        return "(skipped: binary file)\n", False
+    return SECRET_REDACT_RE.sub("[REDACTED]", data.decode("utf-8", errors="replace")), False
 
 
 def _inline_review_files(workspace: Path, paths: list[Any]) -> str:
@@ -136,13 +149,17 @@ def _inline_review_files(workspace: Path, paths: list[Any]) -> str:
 
     The prompt leaves the machine, so only regular text files inside the workspace are inlined: files outside it,
     secret-like names, binaries and oversized files become placeholders, and token-shaped secrets are redacted.
+    Oversized labels are also recorded in the active ``inline_oversize_scope`` so the caller can fail closed.
     """
     workspace_real = os.path.realpath(str(workspace))
     blocks: list[str] = []
     for raw in paths:
         fp = raw if isinstance(raw, Path) else workspace / str(raw)
         label = str(raw)
-        body = _inline_review_file_body(workspace_real, fp)
+        body, oversized = _inline_review_file_body(workspace_real, fp)
+        hits = getattr(_INLINE_OVERSIZE_SCOPE, "hits", None)
+        if oversized and hits is not None:
+            hits.append(label)
         if not body.endswith("\n"):
             body += "\n"
         blocks.append(f"=== FILE: {label} ===\n{body}=== END FILE: {label} ===\n")
@@ -350,7 +367,9 @@ def _openrouter_config_error(kind: str) -> Optional[dict[str, Any]]:
     return None
 
 
-def run_openrouter_review(prompt: str, kind: str, timeout_sec: int) -> tuple[bool, str, str, Optional[dict[str, Any]], int]:
+def run_openrouter_review(
+    prompt: str, kind: str, timeout_sec: int, oversized_files: Optional[list[str]] = None
+) -> tuple[bool, str, str, Optional[dict[str, Any]], int]:
     """POST the review prompt to OpenRouter chat completions with the user-configured model; same tuple as the agy runner."""
     config_err = _openrouter_config_error(kind)
     if config_err is not None:
@@ -370,10 +389,11 @@ def run_openrouter_review(prompt: str, kind: str, timeout_sec: int) -> tuple[boo
         )
 
     prompt_bytes = len(prompt.encode("utf-8"))
-    if INLINE_OVERSIZE_MARKER in prompt:
+    if oversized_files:
         # A review that cannot see a file in scope fails closed rather than passing without it.
         return _fail(
-            f"An inlined review file is over the {OPENROUTER_MAX_PROMPT_BYTES}-byte OpenRouter prompt limit; "
+            f"Inlined review file(s) over the {OPENROUTER_MAX_PROMPT_BYTES}-byte OpenRouter prompt limit: "
+            f"{', '.join(oversized_files)[:120]}; "
             "narrow the review scope (--target / --allow-file) or use agy."
         )
     if prompt_bytes > OPENROUTER_MAX_PROMPT_BYTES:
@@ -422,13 +442,14 @@ def _invoke_external_review_cli(
     prompt_text: str,
     profile: dict[str, str],
     timeout_sec: int,
+    oversized_files: Optional[list[str]] = None,
 ) -> tuple[bool, str, str, Optional[dict[str, Any]], int]:
     """Run ``agy -p`` read-only (or OpenRouter); return ``(ok, provider_label, report_text, err_payload, rc)``.
 
     agy failures return ``exit 42`` with ``fallback: openrouter`` so the orchestrator can ask the user.
     """
     if provider == "openrouter":
-        return run_openrouter_review(prompt_text, kind, timeout_sec)
+        return run_openrouter_review(prompt_text, kind, timeout_sec, oversized_files)
 
     clean_env = {k: v for k, v in os.environ.items() if k not in REVIEW_SCRUB_ENV_KEYS}
 

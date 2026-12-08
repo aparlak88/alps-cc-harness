@@ -2823,6 +2823,25 @@ print(harness_core._inline_review_files(ws, ["notes.md", ".env.local", "blob.bin
   assert_not_contains "$out" "LEAKED_CONTENT" "symlinked/absolute paths outside the workspace must not be inlined"
   [ "$(grep -c '(skipped: outside workspace)' <<< "$out")" = "3" ] || { echo "expected 3 outside-workspace placeholders" >&2; return 1; }
   assert_contains "$out" "(skipped: oversized file," "oversized file must be skipped before reading"
+
+  # A symlink with a secret-like name is skipped even when it points at an innocent in-workspace file
+  printf 'INNOCENT_TARGET\n' > "$ws/plain.txt"
+  ln -s plain.txt "$ws/.env"
+  out=$(python3 -B -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import harness_core
+print(harness_core._inline_review_files(Path(sys.argv[2]), [".env"]))' "$REPO_ROOT/scripts/lib" "$ws")
+  assert_contains "$out" "(skipped: secret-like file)" "secret-like symlink name must be skipped"
+  assert_not_contains "$out" "INNOCENT_TARGET" "secret-like symlink target content must not be inlined"
+
+  # Oversize is reported as a structured signal, not by searching the prompt: placeholder text inside a file is not a hit
+  printf 'literal (skipped: oversized file, 1 bytes) text\n' > "$ws/marker.txt"
+  local hits
+  hits=$(python3 -B -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import harness_core
+with harness_core.inline_oversize_scope() as a:
+    harness_core._inline_review_files(Path(sys.argv[2]), ["marker.txt"])
+with harness_core.inline_oversize_scope() as b:
+    harness_core._inline_review_files(Path(sys.argv[2]), ["marker.txt", "big.txt"])
+print(a, b)' "$REPO_ROOT/scripts/lib" "$ws")
+  assert_eq "[] ['big.txt']" "$hits" "only a really oversized file is reported as an oversize hit"
   rm -rf "$outside"
 }
 

@@ -270,14 +270,15 @@ def _run_spec_plan_external_review(
     mode = "regression" if next_round == 2 else "full"
 
     pre_sha = compute_code_tree_sha(workspace)
-    prompt_text = _build_external_review_prompt(
-        workspace,
-        "spec-plan",
-        targets=targets,
-        round_num=next_round,
-        round1_report_path=round1_report_path,
-        inline=provider == "openrouter",
-    )
+    with inline_oversize_scope() as oversized_files:
+        prompt_text = _build_external_review_prompt(
+            workspace,
+            "spec-plan",
+            targets=targets,
+            round_num=next_round,
+            round1_report_path=round1_report_path,
+            inline=provider == "openrouter",
+        )
     ok_cli, provider_label, report_text, err_payload, cli_rc = _invoke_external_review_cli(
         workspace=workspace,
         kind="spec-plan",
@@ -287,6 +288,7 @@ def _run_spec_plan_external_review(
         prompt_text=prompt_text,
         profile=profile,
         timeout_sec=timeout_sec,
+        oversized_files=oversized_files,
     )
     if not ok_cli:
         assert err_payload is not None
@@ -420,7 +422,8 @@ def run_external_review(
         )
 
     pre_sha = compute_code_tree_sha(workspace)
-    prompt_text = _build_external_review_prompt(workspace, kind, targets=targets, inline=provider == "openrouter")
+    with inline_oversize_scope() as oversized_files:
+        prompt_text = _build_external_review_prompt(workspace, kind, targets=targets, inline=provider == "openrouter")
 
     ok_cli, provider_label, report_text, err_payload, cli_rc = _invoke_external_review_cli(
         workspace=workspace,
@@ -431,6 +434,7 @@ def run_external_review(
         prompt_text=prompt_text,
         profile=profile,
         timeout_sec=timeout_sec,
+        oversized_files=oversized_files,
     )
     if not ok_cli:
         assert err_payload is not None

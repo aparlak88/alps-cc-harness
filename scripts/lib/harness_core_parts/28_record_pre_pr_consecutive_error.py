@@ -372,17 +372,18 @@ def _run_pre_pr_external_review_phase3(base_state, completed_rounds, consecutive
                 )), None)
             round1_report_path = Path(str(rounds[0].get("reportPath") or (state_dir / "pre-pr-review-round-1.md")))
 
-    prompt_text = _build_pre_pr_review_prompt(
-        workspace=workspace,
-        round_num=next_round,
-        targets=targets,
-        plan=effective_plan,
-        allowed_files=effective_allowed,
-        diff_patch_path=diff_patch_path,
-        round1_report_path=round1_report_path,
-        fix_diff_patch_path=fix_diff_patch_path,
-        inline=provider == "openrouter",
-    )
+    with inline_oversize_scope() as oversized_files:
+        prompt_text = _build_pre_pr_review_prompt(
+            workspace=workspace,
+            round_num=next_round,
+            targets=targets,
+            plan=effective_plan,
+            allowed_files=effective_allowed,
+            diff_patch_path=diff_patch_path,
+            round1_report_path=round1_report_path,
+            fix_diff_patch_path=fix_diff_patch_path,
+            inline=provider == "openrouter",
+        )
 
     ok_cli, provider_label, report_text, err_payload, cli_rc = _invoke_external_review_cli(
         workspace=workspace,
@@ -393,6 +394,7 @@ def _run_pre_pr_external_review_phase3(base_state, completed_rounds, consecutive
         prompt_text=prompt_text,
         profile=profile,
         timeout_sec=timeout_sec,
+        oversized_files=oversized_files,
     )
     if not ok_cli:
         assert err_payload is not None
