@@ -45,6 +45,8 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
     parent_model = read_parent_session(workspace, cur_conv)
     parent_effort = detect_parent_effort_hint(read_effort_level(hook_input))
     type_name = str(args.get("subagent_type") or "")
+    # Claude Code exposes plugin agents as ``<plugin>:<agent>`` (e.g. ``alps-cc-harness:pr-auditor``).
+    agent_name = subagent_base_name(type_name)
     role = str(args.get("description") or "")
     caller_model = str(args.get("model") or "")
     orig_prompt = str(args.get("prompt") or "")
@@ -60,13 +62,13 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
             return {"decision": "allow", "updatedInput": {**args, "model": "sonnet"}}
         return {"decision": "allow"}
 
-    if type_name == "security-reviewer":
+    if agent_name == "security-reviewer":
         candidates = _ordered_candidate_worktrees(workspace, orig_prompt) if role else []
         _try_consume_optional_dispatch(candidates, role, cur_conv=cur_conv)
         sec_model = resolve_subagent_model(parent_model, "critical_architecture_or_audit", parent_effort)
         return _build_subagent_updated_input(args, sec_model, "MAX", orig_prompt)
 
-    if type_name == "pr-auditor":
+    if agent_name == "pr-auditor":
         pr_effort = parent_effort if parent_effort in ("XHIGH", "MAX") else "HIGH"
         matched_ws: Optional[Path] = None
         if role:
@@ -148,7 +150,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
     effort = str(matched_entry.get("effortProfile") or "")
 
     effective_tier = entry_tier
-    if type_name == "canon-auditor":
+    if agent_name == "canon-auditor":
         if entry_tier in ("trivial_lookup", "bounded_execution"):
             effective_tier = "multi_module_integration"
         if effort in ("LOW", "MEDIUM"):

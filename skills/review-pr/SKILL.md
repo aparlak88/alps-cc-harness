@@ -30,12 +30,12 @@ Bağımlılıklar: `code-review@claude-plugins-official` ve `pr-review-toolkit@c
 ```bash
 "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh dispatch \
   --role "PR Auditor" \
-  --type "pr-auditor" \
+  --type "alps-cc-harness:pr-auditor" \
   --tier "critical_architecture_or_audit"
 ```
 
 ### Adım 2: `Agent` ile pr-auditor Çağrısı
-`Agent` aracını `subagent_type: "pr-auditor"` ile çağırın. `pre-subagent-guard.sh` modeli ve `effort` alanını kilitler, prompt başlığını `[EFFORT_PROFILE: ...]` ile yeniden yazar.
+`Agent` aracını `subagent_type: "alps-cc-harness:pr-auditor"` ile çağırın (Claude Code eklenti ajanlarını `<eklenti>:<ajan>` adıyla sunar). `pre-subagent-guard.sh` modeli ve `effort` alanını kilitler, prompt başlığını `[EFFORT_PROFILE: ...]` ile yeniden yazar.
 
 ---
 

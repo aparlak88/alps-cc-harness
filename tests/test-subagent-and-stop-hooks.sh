@@ -390,6 +390,16 @@ test_pr_auditor_dispatch_marks_pending_audit_by_session() {
   assert_json_field "$pending_file" ".stopRetries" "0" "stopRetries must remain 0 after pr-auditor dispatch"
   assert_json_field "$pending_file" ".prUrl" "https://github.com/alps/harness/pull/77" "prUrl must be preserved"
 
+  # 1b. Claude Code namespaces plugin agents (alps-cc-harness:pr-auditor): same audit flag and opus/effort lock
+  seed_pending "$pending_file" "sess-pr"
+  "$STAMP_GATE" dispatch --role "Namespaced PR Audit" --type "alps-cc-harness:pr-auditor" --tier "critical_architecture_or_audit" --workspace "$repo"
+  out=$(agent_payload "$repo" "alps-cc-harness:pr-auditor" "Namespaced PR Audit" "Audit PR #77." "haiku" "sess-pr" | "$PRE_SUBAGENT_GUARD")
+  assert_eq "allow" "$(hook_decision "$out")" "Namespaced pr-auditor must be allowed"
+  assert_json_field "$pending_file" ".auditDispatched" "true" "Namespaced pr-auditor must set auditDispatched=true"
+  assert_json_field "$out" ".hookSpecificOutput.updatedInput.model" "opus" "Namespaced pr-auditor must lock model to opus"
+  assert_json_field "$out" ".hookSpecificOutput.updatedInput.effort" "max" "Namespaced pr-auditor must take the MAX dispatch effort"
+  assert_json_field "$out" ".hookSpecificOutput.updatedInput.subagent_type" "alps-cc-harness:pr-auditor" "Namespaced subagent_type must be preserved"
+
   # 2. Unrelated dispatched self worker (prompt mentions pr-audit-pending) must not flip the flag
   seed_pending "$pending_file" "sess-pr"
   "$STAMP_GATE" dispatch --role "Formatter Worker" --type "self" --tier "bounded_execution" --workspace "$repo"

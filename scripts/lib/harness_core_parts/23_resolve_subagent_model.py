@@ -243,6 +243,11 @@ def _sync_legacy_dispatch_entry(
     entries[role] = dict(consumed_item)
 
 
+def subagent_base_name(type_name: str) -> str:
+    """Return the agent name of a ``subagent_type``, dropping a ``<plugin>:`` namespace prefix."""
+    return type_name.rsplit(":", 1)[-1]
+
+
 def _consume_dispatch_entry(
     candidates: list[Path],
     role: str,
@@ -298,7 +303,7 @@ def _consume_dispatch_entry(
                         continue
                     if expected_type is not None:
                         entry_type = str(entry.get("typeName") or "").strip()
-                        if entry_type and entry_type != expected_type:
+                        if entry_type and subagent_base_name(entry_type) != subagent_base_name(expected_type):
                             if not diagnostics["mismatch_type"]:
                                 diagnostics["mismatch_type"] = entry_type
                             continue
