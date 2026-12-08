@@ -7,7 +7,7 @@ paths:
 
 # Android (Kotlin / Jetpack Compose) Clean Architecture & Engineering Contract
 
-Apply these rules whenever inspecting, authoring, or reviewing Kotlin source files, Gradle Kotlin DSL scripts (`.kts`), or version catalogs (`libs.versions.toml`).
+Apply these rules whenever inspecting, authoring, or reviewing Kotlin source files, Gradle Kotlin DSL scripts (`.kts`), or version catalogs (`libs.versions.toml`). Your shell lacks `${CLAUDE_PLUGIN_ROOT}`: replace `"${CLAUDE_PLUGIN_ROOT}"/scripts` with the SessionStart `Harness scripts:` path.
 
 ## 1. Multi-Module Gradle & Clean Architecture Boundaries
 

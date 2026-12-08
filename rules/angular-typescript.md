@@ -9,7 +9,7 @@ paths:
 
 # Angular & TypeScript Clean Architecture & Engineering Contract
 
-Apply these rules whenever inspecting, authoring, or reviewing TypeScript, Angular templates, or workspace configuration files.
+Apply these rules whenever inspecting, authoring, or reviewing TypeScript, Angular templates, or workspace configuration files. Your shell lacks `${CLAUDE_PLUGIN_ROOT}`: replace `"${CLAUDE_PLUGIN_ROOT}"/scripts` with the SessionStart `Harness scripts:` path.
 
 ## 1. Bounded-Context Vertical Slicing & Clean Architecture Layers
 

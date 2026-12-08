@@ -100,6 +100,7 @@ test_agents_md_no_frontmatter_and_under_8kb() {
   assert_contains "$content" "exit 43" "AGENTS.md must document exit 43 2-round circuit breaker"
   assert_contains "$content" "verify-pr-stamps" "AGENTS.md must document verify-pr-stamps command"
   assert_contains "$content" "clear-pr-audit" "AGENTS.md must document clear-pr-audit command"
+  assert_contains "$content" "Harness scripts:" "AGENTS.md must say how to substitute \${CLAUDE_PLUGIN_ROOT}"
   assert_not_contains "$content" "schedule(" "AGENTS.md must not keep the agy 30 s schedule step"
   assert_not_contains "$content" "swarm" "AGENTS.md must not mention swarm"
   assert_not_contains "$content" "harness-ignore" "AGENTS.md must not mention .harness-ignore"
@@ -176,6 +177,9 @@ assert_platform_rule_contract() {
     return 1
   fi
 
+  if grep -q 'CLAUDE_PLUGIN_ROOT' "$filepath"; then
+    assert_contains "$(cat "$filepath")" "Harness scripts:" "$filename must say how to substitute \${CLAUDE_PLUGIN_ROOT}"
+  fi
   assert_not_contains "$fm" "globs:" "$filename frontmatter must not use agy 'globs:'"
   assert_not_contains "$fm" "trigger:" "$filename frontmatter must not use agy 'trigger:'"
   assert_not_contains "$fm" "description:" "$filename frontmatter must not use agy 'description:'"

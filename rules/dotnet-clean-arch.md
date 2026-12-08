@@ -10,7 +10,7 @@ paths:
 
 # .NET (C# / XAML) Clean Architecture & Engineering Contract
 
-Apply these rules whenever inspecting, authoring, or reviewing `.NET`, `C#`, `XAML`, or MSBuild project/package files.
+Apply these rules whenever inspecting, authoring, or reviewing `.NET`, `C#`, `XAML`, or MSBuild project/package files. Your shell lacks `${CLAUDE_PLUGIN_ROOT}`: replace `"${CLAUDE_PLUGIN_ROOT}"/scripts` with the SessionStart `Harness scripts:` path.
 
 ## 1. Clean Architecture Layer Boundaries & Dependency Direction
 

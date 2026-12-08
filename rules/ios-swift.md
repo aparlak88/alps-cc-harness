@@ -7,7 +7,7 @@ paths:
 
 # iOS (Swift / SwiftUI) Clean Architecture & Engineering Contract
 
-Apply these rules whenever inspecting, authoring, or reviewing Swift source files, `Package.swift` manifests, or Xcode project configurations.
+Apply these rules whenever inspecting, authoring, or reviewing Swift source files, `Package.swift` manifests, or Xcode project configurations. Your shell lacks `${CLAUDE_PLUGIN_ROOT}`: replace `"${CLAUDE_PLUGIN_ROOT}"/scripts` with the SessionStart `Harness scripts:` path.
 
 ## 1. Local Swift Package Manager (SPM) Module Boundaries
 
