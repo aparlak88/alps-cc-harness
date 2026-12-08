@@ -2822,7 +2822,7 @@ print(harness_core._inline_review_files(ws, ["notes.md", ".env.local", "blob.bin
   assert_contains "$out" "(skipped: binary file)" "binary file must be skipped"
   assert_not_contains "$out" "LEAKED_CONTENT" "symlinked/absolute paths outside the workspace must not be inlined"
   [ "$(grep -c '(skipped: outside workspace)' <<< "$out")" = "3" ] || { echo "expected 3 outside-workspace placeholders" >&2; return 1; }
-  assert_contains "$out" "inline cap" "oversized file must be skipped before reading"
+  assert_contains "$out" "(skipped: oversized file," "oversized file must be skipped before reading"
   rm -rf "$outside"
 }
 

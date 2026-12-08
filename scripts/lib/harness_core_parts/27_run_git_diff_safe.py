@@ -105,6 +105,9 @@ INLINE_SECRET_NAME_GLOBS = (
 )
 
 
+INLINE_OVERSIZE_MARKER = "(skipped: oversized file,"
+
+
 def _inline_review_file_body(workspace_real: str, fp: Path) -> str:
     """Return one file's inlinable text, or a ``(skipped: ...)`` placeholder; never reads outside the workspace."""
     real = os.path.realpath(str(fp))
@@ -118,7 +121,7 @@ def _inline_review_file_body(workspace_real: str, fp: Path) -> str:
             return "(file not present in the working tree)\n"
         size = os.path.getsize(real)
         if size > OPENROUTER_MAX_PROMPT_BYTES:
-            return f"(skipped: {size} bytes, over the {OPENROUTER_MAX_PROMPT_BYTES}-byte inline cap)\n"
+            return f"{INLINE_OVERSIZE_MARKER} {size} bytes, over the {OPENROUTER_MAX_PROMPT_BYTES}-byte inline cap)\n"
         with open(real, "rb") as fh:
             data = fh.read(OPENROUTER_MAX_PROMPT_BYTES + 1)
     except OSError:
@@ -367,6 +370,12 @@ def run_openrouter_review(prompt: str, kind: str, timeout_sec: int) -> tuple[boo
         )
 
     prompt_bytes = len(prompt.encode("utf-8"))
+    if INLINE_OVERSIZE_MARKER in prompt:
+        # A review that cannot see a file in scope fails closed rather than passing without it.
+        return _fail(
+            f"An inlined review file is over the {OPENROUTER_MAX_PROMPT_BYTES}-byte OpenRouter prompt limit; "
+            "narrow the review scope (--target / --allow-file) or use agy."
+        )
     if prompt_bytes > OPENROUTER_MAX_PROMPT_BYTES:
         return _fail(
             f"Inlined review content is {prompt_bytes} bytes, over the {OPENROUTER_MAX_PROMPT_BYTES}-byte OpenRouter prompt limit; "
