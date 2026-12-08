@@ -79,10 +79,10 @@ public sealed class ArchitectureTests
   - Use `csharp_references` and `csharp_definition` before changing public contracts, and use `csharp_rename` for symbol renames across projects instead of brittle regex replacements.
   - When touching `.xaml` files, run `xaml_validate` and `xaml_find_binding_errors` (plus `xaml_bindings` / `xaml_resources`) to catch broken `DataType`/`Binding` paths before runtime.
 - **Central Package Management & Context7:** Respect `Directory.Packages.props` / `*.csproj` locked versions; verify any package addition via `dependency-versions` + `context7` + `stamp-gate.sh context7` first.
-- **Quiet Build & Test Execution:** Always wrap `dotnet build` and `dotnet test` in `./scripts/run-quiet.sh`:
-  - `./scripts/run-quiet.sh dotnet-build -- dotnet build --nologo`
-  - `./scripts/run-quiet.sh dotnet-test -- dotnet test --no-build --nologo`
-- **Conditional XAML UI Audit (`impeccable`):** When `impeccable` is installed and `.xaml` views change, verify `P0=0`, `P1=0` UI/accessibility compliance alongside `xaml_validate` and run `./scripts/stamp-gate.sh ui --verdict PASS --p0 0 --p1 0` before PR/merge.
+- **Quiet Build & Test Execution:** Always wrap `dotnet build` and `dotnet test` in `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh`:
+  - `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh dotnet-build -- dotnet build --nologo`
+  - `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh dotnet-test -- dotnet test --no-build --nologo`
+- **Conditional XAML UI Audit (`impeccable`):** When `impeccable` is installed and `.xaml` views change, verify `P0=0`, `P1=0` UI/accessibility compliance alongside `xaml_validate` and run `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh ui --verdict PASS --p0 0 --p1 0` before PR/merge.
 
 ## 4. Production Code Documentation Contract (English `XMLDoc`)
 

@@ -304,7 +304,7 @@ def _openrouter_config_error(kind: str) -> Optional[dict[str, Any]]:
                 "kind": kind,
                 "provider": "openrouter",
                 "missingEnv": name,
-                "reason": f"{name} is not set; the OpenRouter fallback needs {env_name} and OPENROUTER_API_KEY in .claude/settings.json env.",
+                "reason": f"{name} is not set; the OpenRouter fallback needs {env_name} in .claude/settings.json env and OPENROUTER_API_KEY in .claude/settings.local.json env (or the shell environment).",
             }
     return None
 

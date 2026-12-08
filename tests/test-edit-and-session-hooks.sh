@@ -39,6 +39,7 @@ test_session_start_injects_status_and_respects_harness_ignore() {
   assert_contains "$msg" "lessons.md: missing" "Must report lessons missing"
   assert_contains "$msg" "Graphify Status: missing" "Must report graphify status"
   assert_contains "$msg" "run-quiet.sh" "Must mention run-quiet protocol"
+  assert_contains "$msg" "Harness scripts: $(cd "$REPO_ROOT" && pwd -P)/scripts" "Must state the absolute plugin scripts dir"
   assert_contains "$msg" "jev" "Must mention jev protocol"
 
   # 2. Present canon files and graphify

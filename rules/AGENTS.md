@@ -4,7 +4,7 @@ Wraps `superpowers` with `hooks.json` gates, `jev` calibration, Clean Architectu
 
 ## 1. Session Intake, `jev` Routing & Two-Phase `opusplan` (`harness-orchestrator`)
 - Classify via `jev_classify` (`act_above: 0.80`):
-  - `quick_fix`: `./scripts/stamp-gate.sh quick-fix` (`track.json` exempts Pre-PR & Walkthrough; late registration triggers `ask`); skip Spec, micro `allowedFiles`, surgical TDD.
+  - `quick_fix`: `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh quick-fix` (`track.json` exempts Pre-PR & Walkthrough; late registration triggers `ask`); skip Spec, micro `allowedFiles`, surgical TDD.
   - `bug_investigation`: `superpowers:systematic-debugging` -> root-cause plan -> TDD (+ `docs/canon/lessons.md`).
   - `small_change`: Plan (`<= 5` tasks; skip Spec unless trade-offs exist) -> SDD/inline TDD.
   - `full_project`: `superpowers:brainstorming` -> Spec -> `superpowers:writing-plans` -> SDD/inline execution.
@@ -12,7 +12,7 @@ Wraps `superpowers` with `hooks.json` gates, `jev` calibration, Clean Architectu
 - **Two-Phase `opusplan` (Opus Planner in plan mode ↔ Sonnet Executor):**
   - **Planner:** `jev_classify`, research, `jev_check` (`ADR` options), `context7`, `AskUserQuestion`; hand off via `ExitPlanMode` + `Re-plan if:`.
   - **Executor:** Branch/worktree, Spec/Plan/code, `stamp-gate.sh`, `run-quiet.sh`, PR gates; `EnterPlanMode` on failures/gaps.
-- **Zero-Fallback:** `jev` (`TYPESAFE_API_KEY`) is mandatory; if unreachable, **STOP** and run `./scripts/harness-doctor.sh`.
+- **Zero-Fallback:** `jev` (`TYPESAFE_API_KEY`) is mandatory; if unreachable, **STOP** and run `"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh`.
 
 ## 2. Branch & Worktree Isolation
 - Never edit/commit/merge/push on `main`/`master`/`trunk` (`pre-edit-guard.sh` & `pre-command-guard.sh` deny); switch to `superpowers:using-git-worktrees` or `feat/*`/`fix/*` first.
@@ -37,7 +37,7 @@ Wraps `superpowers` with `hooks.json` gates, `jev` calibration, Clean Architectu
 ## 7. Hybrid `jev`, Model/Effort Routing & `Workflow`
 - **Tiers:** `Agent` `model` and `Workflow` script `model:` accept `inherit|haiku|sonnet|opus`. Any other model is denied; an unsupported parent resolves `inherit` to `opus`.
 - **Fixed** (`subagent_type`/`--type` `alps-cc-harness:<name>`): `security-reviewer` (on-demand) -> `inherit`|`opus` (`MAX`); `pr-auditor` -> `inherit`|`opus` (`HIGH`/`XHIGH`/`MAX`); `canon-auditor` (on-demand) -> `opus`.
-- **Dynamic (`general-purpose`, `Explore`, `Plan`, `canon-auditor` [on-demand], custom):** Score via `jev_classify`/`jev_score` (`>= 0.75`) and register `./scripts/stamp-gate.sh dispatch --role "<Role>" --type "<TypeName>" --tier "<tier>" [--effort LOW|MEDIUM|HIGH|XHIGH|MAX]` (effort -> `low|medium|high|xhigh|max`):
+- **Dynamic (`general-purpose`, `Explore`, `Plan`, `canon-auditor` [on-demand], custom):** Score via `jev_classify`/`jev_score` (`>= 0.75`) and register `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh dispatch --role "<Role>" --type "<TypeName>" --tier "<tier>" [--effort LOW|MEDIUM|HIGH|XHIGH|MAX]` (effort -> `low|medium|high|xhigh|max`):
 
   | Tier | opus / custom parent | sonnet parent | opusplan parent | haiku / unset parent |
   |---|---|---|---|---|
@@ -45,11 +45,11 @@ Wraps `superpowers` with `hooks.json` gates, `jev` calibration, Clean Architectu
   | `bounded_execution` (`MEDIUM`/`XHIGH`) | `opus` | `inherit` | `inherit` | `sonnet` |
   | `multi_module_integration` (`HIGH`; `canon-auditor` floor) | `inherit` | `opus` | `opus` | `opus` |
   | `critical_architecture_or_audit` (`MAX`) | `inherit` | `opus` | `opus` | `opus` |
-- **`hooks/hooks.json` Guard (`Agent|Workflow`):** Enforces the model/effort lock through `updatedInput`, denies unsupported models, and denies `Workflow` scripts whose `model:` is not an allowed tier.
+- **`hooks/hooks.json` Guard (`Agent|Workflow`):** Locks model/effort via `updatedInput`; denies disallowed models.
 
 ## 8. Context Window Shield (`run-quiet.sh` & `mobile-logs.sh`)
-- Wrap noisy build/test/lint in `./scripts/run-quiet.sh <label> -- <cmd...>` (1-line summary; log `.harness/logs/last.log`).
-- Replace `adb logcat` / `xcrun simctl ... log stream` with `./scripts/mobile-logs.sh --platform ios|android`.
+- Wrap noisy build/test/lint in `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh <label> -- <cmd...>` (1-line summary; log `.harness/logs/last.log`).
+- Replace `adb logcat` / `xcrun simctl ... log stream` with `"${CLAUDE_PLUGIN_ROOT}"/scripts/mobile-logs.sh --platform ios|android`.
 
 ## 9. Bilingual & Mandatory Glossary Standard
 - **English Code:** Code, identifiers, docstrings (`XMLDoc`, `TSDoc`, `Swift DocC`, `KDoc`), and fitness checks (`REMEDIATION: ...`) MUST be English matching `docs/canon/glossary.md` (tests exempt).
@@ -59,13 +59,13 @@ Wraps `superpowers` with `hooks.json` gates, `jev` calibration, Clean Architectu
 - **External CLI (`stamp-gate.sh review --kind spec-plan|pre-pr`):** Primary `agy -p` with Gemini (`spec-plan`/`pre-pr`: `gemini-4-carbon-high`; `tdd`: `gemini-4-neon-medium`), 2-round `full`->`regression`. On `exit 42`, report `reason`, ask the user via `AskUserQuestion` whether to continue via OpenRouter; on yes re-run the same command with `--provider openrouter` (model from `HARNESS_OPENROUTER_MODEL_SPEC_PLAN`/`_PRE_PR`/`_TDD`, key `OPENROUTER_API_KEY`; the harness never picks a model), on no STOP and report. Manual `PASS`/`--reset-rounds`/`--circuit-breaker-override`/`--llm-report` triggers `ask`.
 - **Before `gh pr create` (`pre-pr-readiness`):** Skip (2)–(4) when `track.json == "quick_fix"`; else post-freeze order:
   1. `run-quiet.sh` build/test/fitness (+ `playwright-e2e`/`mobile-logs.sh`).
-  1b. Mutation gate (TDD green -> mutation -> Pre-PR): `./scripts/stamp-gate.sh mutation --auto-stamp [--threshold N]` -> `mutation.json` (`codeTreeSha`; `pass` or `skipped`+reason; `quick_fix` exempt). `FAIL` -> 1 test-fix round; 2nd `FAIL`/3 errors -> `exit 43` (STOP). `needs_llm` -> 5-10 mutants via `--llm-report` (`ask`). Single-HTML (`index.html` inline `<script>`): `SRC_EXT` stamps `skipped`; add `os.tmpdir()` `tests/mutation-fitness.test.*`.
-  1c. Retro (`harness-retro`): `./scripts/stamp-gate.sh retro [--last N] [--out FILE]` prints PROPOSED changes only; NEVER auto-edit `hooks.json`/guards/rules; `AskUserQuestion` first, then branch + PR.
+  1b. Mutation gate (TDD green -> mutation -> Pre-PR): `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh mutation --auto-stamp [--threshold N]` -> `mutation.json` (`codeTreeSha`; `pass` or `skipped`+reason; `quick_fix` exempt). `FAIL` -> 1 test-fix round; 2nd `FAIL`/3 errors -> `exit 43` (STOP). `needs_llm` -> 5-10 mutants via `--llm-report` (`ask`). Single-HTML (`index.html` inline `<script>`): `SRC_EXT` stamps `skipped`; add `os.tmpdir()` `tests/mutation-fitness.test.*`.
+  1c. Retro (`harness-retro`): `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh retro [--last N] [--out FILE]` prints PROPOSED changes only; NEVER auto-edit `hooks.json`/guards/rules; `AskUserQuestion` first, then branch + PR.
   2. Conditional UI: if UI changed & `impeccable` installed, `stamp-gate.sh ui` -> `ui-pass.json` (`DO_NOT_TRACK=1`, `IMPECCABLE_LIVE_COPY_AGENT=chat|off`).
-  3. Unified 2-round Pre-PR: `./scripts/stamp-gate.sh review --kind pre-pr --auto-stamp` (Canon/Clean Arch, 7-Surface Security, TDD). Round 1 `PASS` -> `pr-review-pass.json`; `FAIL` -> 1 batch fix + commit -> Round 2 regression-only; Round 2 `FAIL`/3 errors -> `exit 43` (STOP & ask user).
-  4. Post-freeze: prune resolved `docs/parking-lot.md`, write `docs/walkthroughs/YYYY-MM-DD-<topic>.md` (local only, never committed) (`>= 2` `mermaid`, `## Dosya Bazlı Değişiklik Analizi` *Ne*/*Neden* per diff file, glossary; `codeTreeSha` unchanged).
+  3. Unified 2-round Pre-PR: `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --auto-stamp` (Canon/Clean Arch, 7-Surface Security, TDD). Round 1 `PASS` -> `pr-review-pass.json`; `FAIL` -> 1 batch fix + commit -> Round 2 regression-only; Round 2 `FAIL`/3 errors -> `exit 43` (STOP & ask user).
+  4. Post-freeze: prune resolved `docs/parking-lot.md`, write `docs/walkthroughs/YYYY-MM-DD-<topic>.md` (`>= 2` `mermaid`, `## Dosya Bazlı Değişiklik Analizi` *Ne*/*Neden* per diff file, glossary; `codeTreeSha` unchanged).
   5. `stamp-gate.sh verify-pr-stamps` + clean `git status` -> `gh pr create`.
 - **Post-PR (`review-pr`):** `stop-gate.sh` holds exit until **single-pass** `pr-auditor` finishes (`quick_fix` Walkthrough `N/A`) & runs `stamp-gate.sh clear-pr-audit` (<= 1 fix commit + `git push`; no re-loop).
 
 ## 11. Local-Only Harness Outputs
-- `docs/superpowers/specs/`, `docs/superpowers/plans/`, `docs/walkthroughs/`, `docs/canon/`, `docs/parking-lot.md` and `.harness/` are never `git add`ed or committed (`pre-command-guard.sh` denies it); they live only in the working tree.
+- `docs/superpowers/specs/`, `docs/superpowers/plans/`, `docs/walkthroughs/`, `docs/canon/`, `docs/parking-lot.md` and `.harness/` are never `git add`ed or committed (`pre-command-guard.sh` denies it).

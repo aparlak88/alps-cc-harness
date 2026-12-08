@@ -17,25 +17,25 @@ Geliştirici ortamını test etmek için çalışma alanı kökünde `harness-do
 
 ```bash
 # İnsan tarafından okunabilir renkli terminal çıktısı
-./scripts/harness-doctor.sh
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh
 
 # Makine tarafından okunabilir JSON çıktısı
-./scripts/harness-doctor.sh --json
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --json
 
 # Belirli bir çalışma alanını hedeflemek için
-./scripts/harness-doctor.sh --workspace /yol/proje
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --workspace /yol/proje
 
 # Eksik düzeltmeleri önizle (değişiklik yapmaz)
-./scripts/harness-doctor.sh --fix --dry-run
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --dry-run
 
 # Eksik eklentileri (proje kapsamında), .gitignore satırlarını ve proje kurallarını onay sormadan düzelt
-./scripts/harness-doctor.sh --fix --yes
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --yes
 
 # Yalnızca bir grubu düzelt: plugins | gitignore | rules
-./scripts/harness-doctor.sh --fix --only plugins --yes
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only plugins --yes
 
 # Eşdeğer setup-deps alt komutu
-./scripts/harness-doctor.sh setup-deps --yes
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh setup-deps --yes
 ```
 
 ---
@@ -97,18 +97,18 @@ Geliştirici ortamını test etmek için çalışma alanı kökünde `harness-do
 - **Eksik Eklenti Bağımlılıkları (Otomatik veya Manuel):**
   ```bash
   # Tek komutla idempotent otomatik onarım (önerilen): eksik marketplace'leri ekler, eklentileri proje kapsamında kurar
-  ./scripts/harness-doctor.sh --fix --only plugins --yes
+  "${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only plugins --yes
 
   # Manuel kurulum komutları
   claude plugin marketplace add anthropics/claude-plugins-official
   claude plugin marketplace add anthropics/knowledge-work-plugins
   claude plugin install superpowers@claude-plugins-official --scope project
   ```
-- **Eksik OpenRouter Yapılandırması:** `OPENROUTER_API_KEY` ve üç `HARNESS_OPENROUTER_MODEL_*` değişkenini ortamda veya projenin `.claude/settings.json` `env` bloğunda tanımlayın. Harness hiçbir zaman kendi başına model seçmez.
+- **Eksik OpenRouter Yapılandırması:** Üç `HARNESS_OPENROUTER_MODEL_*` değişkenini ortamda veya projenin `.claude/settings.json` `env` bloğunda, `OPENROUTER_API_KEY` anahtarını ise kabuk ortamında veya `.claude/settings.local.json` `env` bloğunda tanımlayın. Harness hiçbir zaman kendi başına model seçmez.
 - **Eksik `.gitignore` Satırları / Proje Kuralları:**
   ```bash
-  ./scripts/harness-doctor.sh --fix --only gitignore --yes
-  ./scripts/harness-doctor.sh --fix --only rules --yes
+  "${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only gitignore --yes
+  "${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only rules --yes
   ```
 
-Tüm düzeltmeleri uyguladıktan sonra `./scripts/harness-doctor.sh` komutunu yeniden çalıştırarak çıkış kodunun `0` olduğunu doğrulayın.
+Tüm düzeltmeleri uyguladıktan sonra `"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh` komutunu yeniden çalıştırarak çıkış kodunun `0` olduğunu doğrulayın.

@@ -69,11 +69,11 @@ class ArchitectureFitnessTest {
 
 - **Never Run Unbounded `adb logcat`:** `pre-command-guard.sh` denies raw `adb logcat` without `-d` to prevent terminal hangs and system-wide logcat noise.
 - **PID-Scoped Crash & ANR Diagnostics:** Always inspect app runtime logs, `AndroidRuntime` `FATAL EXCEPTION` crashes, ANR traces, and emulator screenshots via:
-  - `./scripts/mobile-logs.sh --platform android --package <application.id>`
-  - Use the `Android CLI` plugin when installed for SDK/AVD tooling guidance, and wrap all Gradle verification tasks in `./scripts/run-quiet.sh`:
-  - `./scripts/run-quiet.sh gradle-test -- ./gradlew testDebugUnitTest`
-  - `./scripts/run-quiet.sh gradle-check -- ./gradlew lintDebug check`
-- **Conditional Native UI Audit (`impeccable`):** When `impeccable` is installed and Jetpack Compose `features`/`ui` or `res/layout/*.xml` files change, maintain `PRODUCT.md` (`android`) for Material 3 review (`P0=0`, `P1=0`) and run `./scripts/stamp-gate.sh ui --verdict PASS --p0 0 --p1 0` before PR/merge.
+  - `"${CLAUDE_PLUGIN_ROOT}"/scripts/mobile-logs.sh --platform android --package <application.id>`
+  - Use the `Android CLI` plugin when installed for SDK/AVD tooling guidance, and wrap all Gradle verification tasks in `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh`:
+  - `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh gradle-test -- ./gradlew testDebugUnitTest`
+  - `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh gradle-check -- ./gradlew lintDebug check`
+- **Conditional Native UI Audit (`impeccable`):** When `impeccable` is installed and Jetpack Compose `features`/`ui` or `res/layout/*.xml` files change, maintain `PRODUCT.md` (`android`) for Material 3 review (`P0=0`, `P1=0`) and run `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh ui --verdict PASS --p0 0 --p1 0` before PR/merge.
 
 ## 4. Production Code Documentation Contract (English `KDoc`)
 

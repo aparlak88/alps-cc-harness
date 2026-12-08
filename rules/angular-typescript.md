@@ -59,11 +59,11 @@ Enforce module/layer boundaries at lint/test time using `@softarc/sheriff` (`she
   3. **Zero-Console-Error E2E Shield:** Base `@playwright/test` fixtures must attach `page.on('pageerror')`, unexpected `console.error`, and `response.status() >= 500` listeners that fail the test with an English `REMEDIATION:` message even if the UI renders visually.
 - **Visual Craft & Conditional Slop Gate (`impeccable` vs. Runtime Diagnostics):**
   - Keep responsibilities separated: use `impeccable` (`shape`, `critique`, `polish`, `detect`) for visual hierarchy, typography, accessibility, and AI-slop elimination; use `@playwright/mcp` + `Chrome DevTools` for zero-console-error, network, and LCP/memory diagnostics.
-  - When `impeccable` is installed and Web UI files (`.html`, `.css`, `.scss`, `.tsx`, `.component.ts`) change, pass `./scripts/stamp-gate.sh ui --verdict PASS --p0 0 --p1 0` before PR/merge (prefix any `impeccable live` run with `DO_NOT_TRACK=1 IMPECCABLE_LIVE_COPY_AGENT=chat`).
-- **Quiet Verification:** Wrap builds, lints, and tests in `./scripts/run-quiet.sh`:
-  - `./scripts/run-quiet.sh ng-build -- npx ng build`
-  - `./scripts/run-quiet.sh ng-test -- npm test -- --watch=false`
-  - `./scripts/run-quiet.sh pw-e2e -- npx playwright test`
+  - When `impeccable` is installed and Web UI files (`.html`, `.css`, `.scss`, `.tsx`, `.component.ts`) change, pass `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh ui --verdict PASS --p0 0 --p1 0` before PR/merge (prefix any `impeccable live` run with `DO_NOT_TRACK=1 IMPECCABLE_LIVE_COPY_AGENT=chat`).
+- **Quiet Verification:** Wrap builds, lints, and tests in `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh`:
+  - `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh ng-build -- npx ng build`
+  - `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh ng-test -- npm test -- --watch=false`
+  - `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh pw-e2e -- npx playwright test`
 
 ## 4. Production Code Documentation Contract (English `TSDoc`)
 

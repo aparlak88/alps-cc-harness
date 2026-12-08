@@ -61,7 +61,7 @@ Claude Code `Agent` aracı ve `Workflow` betiklerindeki `agent({model: ...})` ç
 Her dinamik `Agent` çağrısından önce, işin karmaşıklığına göre `stamp-gate.sh dispatch` çalıştırarak yönlendirme kararını kaydedin (`--role`, `Agent` çağrısının `description` alanıyla; `--type`, `subagent_type` alanıyla aynı olmalıdır):
 
 ```bash
-./scripts/stamp-gate.sh dispatch \
+"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh dispatch \
   --role "<Alt Ajan Rolü>" \
   --type "general-purpose" \
   --tier "trivial_lookup|bounded_execution|multi_module_integration|critical_architecture_or_audit" \
@@ -146,7 +146,7 @@ Spec/Plan onayı öncesi ve PR öncesi birleşik denetimler birincil olarak `agy
 ### `exit 42` (`agy` Erişilemez) Durumunda OpenRouter Fallback Protokolü
 1. `agy` CLI kurulu değilse veya hata/zaman aşımı verirse komut **sessiz fallback yapmaz**; `reason` ve `fallback` içeren JSON dönüp `exit 42` ile çıkar (tur hakkı yakmaz).
 2. Ana ajan `reason` değerini kullanıcıya bildirir ve `AskUserQuestion` ile aynı incelemenin OpenRouter üzerinden sürdürülüp sürdürülmeyeceğini sorar (zamanlayıcı kurulmaz):
-   - **Evet:** Aynı komutu `--provider openrouter` ekleyerek yeniden çalıştırın (ör. `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --provider openrouter --auto-stamp`; TDD için `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind tdd --provider openrouter --auto-stamp`). Model harness tarafından seçilmez: projenin `.claude/settings.json` `env` alanındaki `HARNESS_OPENROUTER_MODEL_SPEC_PLAN` / `HARNESS_OPENROUTER_MODEL_PRE_PR` / `HARNESS_OPENROUTER_MODEL_TDD` ve `OPENROUTER_API_KEY` kullanılır; eksik değişken yine `exit 42` ile adı belirtilerek bildirilir.
+   - **Evet:** Aynı komutu `--provider openrouter` ekleyerek yeniden çalıştırın (ör. `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --provider openrouter --auto-stamp`; TDD için `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind tdd --provider openrouter --auto-stamp`). Model harness tarafından seçilmez: projenin `.claude/settings.json` `env` alanındaki `HARNESS_OPENROUTER_MODEL_SPEC_PLAN` / `HARNESS_OPENROUTER_MODEL_PRE_PR` / `HARNESS_OPENROUTER_MODEL_TDD` ile `.claude/settings.local.json` `env` alanındaki (veya kabuk ortamındaki) `OPENROUTER_API_KEY` kullanılır; eksik değişken yine `exit 42` ile adı belirtilerek bildirilir.
    - **Hayır:** DURUN ve durumu kullanıcıya raporlayın.
 
 ### 2 Turlu Devre Kesici (`exit 43`) ve `ask` Koruması

@@ -616,6 +616,7 @@ def build_session_start_payload(
     lines = [
         "[Alps CC Harness - Active Session Context]",
         f"- Active Git Branch: {branch}",
+        f"- Harness scripts: {PLUGIN_ROOT}/scripts",
         f"- Active Session Model: {parent_model_display} (family: {parent_family})",
         "- Canon Status:",
         f"  - glossary.md: {canon_glossary}",
@@ -626,7 +627,7 @@ def build_session_start_payload(
         "- Protocols:",
         "  - Use jev_classify, jev_check, and jev_ask for intent, architecture trade-offs, and verification.",
         "  - Parent-aware Gemini 4 / Orchestrator subagent & workflow routing is enforced by pre-subagent-guard.sh (keeps Neon/Carbon/Opus audits on inherit; escalates Orchestrator/Hydrogen/Sonnet/frontier_low audits to frontier pro).",
-        "  - Wrap high-output shell commands with scripts/run-quiet.sh.",
+        f"  - Wrap high-output shell commands with {PLUGIN_ROOT}/scripts/run-quiet.sh.",
         "  - All documentation must conclude with a ## Teknik Terimler Sözlüğü or ## Technical Glossary section.",
     ]
 
@@ -644,7 +645,7 @@ def build_session_start_payload(
 
     if missing_bins:
         lines.append(
-            f"[WARNING] Missing required tool(s): {' '.join(missing_bins)}. Run scripts/harness-doctor.sh to diagnose and resolve environment prerequisites."
+            f"[WARNING] Missing required tool(s): {' '.join(missing_bins)}. Run {PLUGIN_ROOT}/scripts/harness-doctor.sh to diagnose and resolve environment prerequisites."
         )
 
     # Read fallback disk caches if caller did not supply pre-loaded dictionaries
@@ -665,7 +666,7 @@ def build_session_start_payload(
             names = ", ".join(str(c.get("name")) for c in failing if isinstance(c, dict) and c.get("name"))
             if names:
                 lines.append(
-                    f"[DAEMON HEALTH WARNING] Cached harness-doctor failures detected ({names}). Run scripts/harness-doctor.sh for exact Fix commands."
+                    f"[DAEMON HEALTH WARNING] Cached harness-doctor failures detected ({names}). Run {PLUGIN_ROOT}/scripts/harness-doctor.sh for exact Fix commands."
                 )
 
     if ui_ws["hasAnyUi"] and not imp["installed"]:

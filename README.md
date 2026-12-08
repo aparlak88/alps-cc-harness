@@ -86,7 +86,7 @@ Harness kurulumundan önce geliştirme makinenizde aşağıdaki araçların ve e
      - `engineering@knowledge-work-plugins`
 3. **Impeccable (Opsiyonel — UI/Frontend Projeleri İçin Önerilen):**
    - `npx impeccable install --scope=global` (kuruluysa ve dalda UI dosyası değişirse `ui-pass.json` sert PR/merge kapısı otomatik devreye girer; saf backend projelerinde tamamen pasiftir).
-   - > **Tek Komutla Otomatik Kurulum:** Eksik marketplace kaynaklarını ve tüm eklenti bağımlılıklarını proje kapsamında idempotent biçimde kurmak için `./scripts/harness-doctor.sh --fix --only plugins --dry-run` ile önizleme yapıp `./scripts/harness-doctor.sh --fix --only plugins --yes` çalıştırabilirsiniz.
+   - > **Tek Komutla Otomatik Kurulum:** Eksik marketplace kaynaklarını ve tüm eklenti bağımlılıklarını proje kapsamında idempotent biçimde kurmak için `"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only plugins --dry-run` ile önizleme yapıp `"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only plugins --yes` çalıştırabilirsiniz.
 
 ---
 
@@ -143,9 +143,9 @@ Eklenti kök dizinindeki `.mcp.json` dosyası, harness'a özgü zorunlu `jev` ve
    chmod 700 ~/.config/typesafe/run-jev-mcp.sh
    ```
 
-### OpenRouter Yedek İnceleme Yapılandırması (`.claude/settings.json` `env` Bloğu)
+### OpenRouter Yedek İnceleme Yapılandırması (`.claude/settings.json` ve `.claude/settings.local.json` `env` Blokları)
 
-Birincil harici inceleme aracı olan `agy -p` erişilemediğinde (`exit 42`) kullanıcı onayıyla devreye giren OpenRouter yedeği için harness **asla kendi başına model seçmez**. API anahtarı ve üç inceleme modelinin tamamı süreç ortamında veya projenin `.claude/settings.json` dosyasındaki `env` bloğunda kullanıcı tarafından tanımlanmalıdır:
+Birincil harici inceleme aracı olan `agy -p` erişilemediğinde (`exit 42`) kullanıcı onayıyla devreye giren OpenRouter yedeği için harness **asla kendi başına model seçmez**. Üç inceleme modeli, paylaşılan proje ayar dosyası `.claude/settings.json` içindeki `env` bloğunda tanımlanır:
 
 ```json
 {
@@ -153,10 +153,19 @@ Birincil harici inceleme aracı olan `agy -p` erişilemediğinde (`exit 42`) kul
     "alps-cc-harness@alps-cc-harness": true
   },
   "env": {
-    "OPENROUTER_API_KEY": "<YOUR_OPENROUTER_API_KEY>",
     "HARNESS_OPENROUTER_MODEL_SPEC_PLAN": "<VENDOR/SPEC_PLAN_MODEL_ID>",
     "HARNESS_OPENROUTER_MODEL_PRE_PR": "<VENDOR/PRE_PR_MODEL_ID>",
     "HARNESS_OPENROUTER_MODEL_TDD": "<VENDOR/TDD_MODEL_ID>"
+  }
+}
+```
+
+API anahtarı ise git'e girmeyen yerel `.claude/settings.local.json` dosyasının `env` bloğuna (veya kabuk ortamına) yazılır:
+
+```json
+{
+  "env": {
+    "OPENROUTER_API_KEY": "<YOUR_OPENROUTER_API_KEY>"
   }
 }
 ```
@@ -170,35 +179,35 @@ Birincil harici inceleme aracı olan `agy -p` erişilemediğinde (`exit 42`) kul
 
 ## 6. Ortam Doğrulaması (`harness-doctor`)
 
-Kurulumu tamamladıktan sonra proje kapsamını, eklenti bağımlılıklarını, `.mcp.json` sunucularını, OpenRouter değişkenlerini, `.gitignore` kapsamını ve proje kurallarını doğrulamak için `harness-doctor` çalıştırın:
+Kurulumu tamamladıktan sonra proje kapsamını, eklenti bağımlılıklarını, `.mcp.json` sunucularını, OpenRouter değişkenlerini, `.gitignore` kapsamını ve proje kurallarını doğrulamak için `harness-doctor` çalıştırın. Betikler projede değil, eklentinin kurulu olduğu dizindedir: `${CLAUDE_PLUGIN_ROOT}` bu dizini gösterir ve her oturumun `SessionStart` bağlamındaki `Harness scripts:` satırı mutlak yolu verir (kendi terminalinizde bu yolu kullanın):
 
 ```bash
 # İnsan tarafından okunabilir renkli terminal çıktısı
-./scripts/harness-doctor.sh
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh
 
 # Belirli bir proje çalışma alanını dışarıdan denetlemek için
-./scripts/harness-doctor.sh --workspace /yol/proje
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --workspace /yol/proje
 
 # Makine tarafından okunabilir JSON çıktısı
-./scripts/harness-doctor.sh --json
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --json
 ```
 
 Eksik eklenti bağımlılıklarını (proje kapsamında), harness çıktıları için zorunlu `.gitignore` satırlarını ve proje kurallarını (`.claude/rules/`) idempotent biçimde onarmak için:
 
 ```bash
 # Yalnızca uygulanacak düzeltmeleri önizle (değişiklik yapmaz)
-./scripts/harness-doctor.sh --fix --dry-run
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --dry-run
 
 # Tüm grupları (plugins, gitignore, rules) onay sormadan onar
-./scripts/harness-doctor.sh --fix --yes
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --yes
 
 # Yalnızca tek bir grubu onar: plugins | gitignore | rules
-./scripts/harness-doctor.sh --fix --only plugins --yes
-./scripts/harness-doctor.sh --fix --only gitignore --yes
-./scripts/harness-doctor.sh --fix --only rules --yes
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only plugins --yes
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only gitignore --yes
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only rules --yes
 
 # Eklenti bağımlılıkları için eşdeğer alt komut kullanımı
-./scripts/harness-doctor.sh setup-deps --yes
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh setup-deps --yes
 ```
 
 - **Proje Kurallarının Kopyalanması (`.claude/rules/`):** Claude Code eklentileri kural dosyalarını doğrudan dağıtamadığından `--fix` (veya `--fix --only rules`), eklentideki `rules/*.md` dosyalarını (`AGENTS.md`, `android-kotlin.md`, `angular-typescript.md`, `dotnet-clean-arch.md`, `ios-swift.md`) projenin `.claude/rules/` dizinine kopyalar. Eksik dosya varsa `FAIL`, yerel kopya eklentideki sürümden farklıysa `WARN` üretilir; mevcut farklı dosyalar asla ezilmez.

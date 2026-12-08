@@ -80,7 +80,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
             "reason": (
                 f"Alt ajan çağrısı reddedildi ('{type_name}'): description (Role) alanı boş olamaz. "
                 f"Önce görev karmaşıklığını jev_classify / jev_score ile sınıflandırın ve "
-                f"'scripts/stamp-gate.sh dispatch --role <Role> --type \"{type_name}\" --tier <katman>' komutunu çalıştırın."
+                f"'{PLUGIN_ROOT}/scripts/stamp-gate.sh dispatch --role <Role> --type \"{type_name}\" --tier <katman>' komutunu çalıştırın."
             ),
         }
 
@@ -103,7 +103,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
                 "reason": (
                     f"Alt ajan çağrısı reddedildi: '{role}' kaydı '{mismatch_type}' tipi için oluşturulmuş, "
                     f"ancak '{type_name}' çağrıldı. jev_classify / jev_score sonrası "
-                    f"'scripts/stamp-gate.sh dispatch --role \"{role}\" --type \"{type_name}\" --tier <katman>' komutunu çalıştırın."
+                    f"'{PLUGIN_ROOT}/scripts/stamp-gate.sh dispatch --role \"{role}\" --type \"{type_name}\" --tier <katman>' komutunu çalıştırın."
                 ),
             }
         if invalid_entry:
@@ -112,7 +112,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
                 "reason": (
                     f"Alt ajan çağrısı reddedildi ('{type_name}' / Role: '{role}'): "
                     "subagent-dispatch.json kaydı geçersiz model veya effortProfile içeriyor. "
-                    f"'scripts/stamp-gate.sh dispatch --role \"{role}\" --type \"{type_name}\" --tier <katman>' ile kaydı yenileyin."
+                    f"'{PLUGIN_ROOT}/scripts/stamp-gate.sh dispatch --role \"{role}\" --type \"{type_name}\" --tier <katman>' ile kaydı yenileyin."
                 ),
             }
         if saw_consumed:
@@ -122,7 +122,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
                     f"Alt ajan çağrısı reddedildi ('{type_name}' / Role: '{role}'): "
                     f"subagent-dispatch.json içindeki '{role}' kaydı zaten tüketildi (consumed == true). "
                     f"Yeni çağrı için jev_classify / jev_score sonrası "
-                    f"'scripts/stamp-gate.sh dispatch --role \"{role}\" --type \"{type_name}\" --tier <katman>' komutunu çalıştırın."
+                    f"'{PLUGIN_ROOT}/scripts/stamp-gate.sh dispatch --role \"{role}\" --type \"{type_name}\" --tier <katman>' komutunu çalıştırın."
                 ),
             }
         return {
@@ -130,7 +130,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
             "reason": (
                 f"Alt ajan çağrısı reddedildi ('{type_name}' / Role: '{role}'): "
                 "subagent-dispatch.json içinde kayıt bulunamadı. Önce görev karmaşıklığını jev_classify / jev_score "
-                f"ile sınıflandırın ve 'scripts/stamp-gate.sh dispatch --role \"{role}\" --type \"{type_name}\" --tier <katman>' komutunu çalıştırın."
+                f"ile sınıflandırın ve '{PLUGIN_ROOT}/scripts/stamp-gate.sh dispatch --role \"{role}\" --type \"{type_name}\" --tier <katman>' komutunu çalıştırın."
             ),
         }
 
