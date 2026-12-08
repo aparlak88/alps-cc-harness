@@ -200,16 +200,15 @@ def evaluate_pre_edit(
     hook_input: dict[str, Any],
     on_worktree_resolved: Optional[Callable[[Path], None]] = None,
 ) -> dict[str, Any]:
-    """Evaluate write_file / edit_file PreToolUse rules deterministically across linked worktrees."""
+    """Evaluate Write / Edit PreToolUse rules deterministically across linked worktrees."""
     if is_harness_ignored(workspace):
         return {"decision": "allow"}
 
-    tool_call = hook_input.get("toolCall") if isinstance(hook_input.get("toolCall"), dict) else {}
-    tool_name = str(tool_call.get("name") or "")
-    args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
-    file_path = str(args.get("Path") or "")
+    tool_name = hook_tool_name(hook_input)
+    tool_input = hook_tool_input(hook_input)
+    file_path = str(tool_input.get("file_path") or "")
 
-    if tool_name not in ("write_file", "edit_file") or not file_path:
+    if tool_name not in ("Write", "Edit") or not file_path:
         return {"decision": "allow"}
 
     initial_cwd = _resolve_initial_cwd(workspace, hook_input)
@@ -293,11 +292,8 @@ def evaluate_pre_edit(
     if rel_path == ".superpowers" or rel_path.startswith(".superpowers/"):
         return {"decision": "allow"}
 
-    append_val = args.get("Append", False)
-    is_append = str(append_val).lower() == "true" if not isinstance(append_val, bool) else append_val
-    content = str(args.get("Content") or "")
-    replacement = str(args.get("Replacement") or "")
-    text_to_check = content if tool_name == "write_file" else replacement
+    content = str(tool_input.get("content") or "")
+    text_to_check = content if tool_name == "Write" else str(tool_input.get("new_string") or "")
 
     if rel_path == ".impeccable" or rel_path.startswith(".impeccable/"):
         if PRIVATE_KEY_RE.search(text_to_check):
@@ -322,7 +318,7 @@ def evaluate_pre_edit(
             }
 
     # Rule 2: Technical Glossary gate on documentation creation
-    if tool_name == "write_file" and not is_append:
+    if tool_name == "Write":
         is_doc = (rel_path == "README.md") or (rel_path.startswith("docs/") and rel_path.endswith(".md"))
         if rel_path in ("docs/canon/glossary.md", "docs/parking-lot.md"):
             is_doc = False

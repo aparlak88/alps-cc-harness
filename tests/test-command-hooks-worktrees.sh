@@ -25,37 +25,37 @@ test_cross_worktree_cd_and_git_C_resolution() {
   # 1. cd <wt_admin> && npm install uses wt_admin context7 state, not main_repo
   local p_pkg_wt p_pkg_main out_pkg_deny out_pkg_allow out_pkg_main
   p_pkg_wt=$(jq -nc --arg ws "$main_repo" --arg cmd "cd \"$wt_admin\" && npm install left-pad" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   p_pkg_main=$(jq -nc --arg ws "$main_repo" --arg cmd "cd \"$main_repo\" && npm install left-pad" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
 
   out_pkg_deny=$(printf '%s' "$p_pkg_wt" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pkg_deny" ".decision" "deny" "Unverified package install in sibling worktree must be denied"
+  assert_json_field "$out_pkg_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Unverified package install in sibling worktree must be denied"
 
   "$STAMP_GATE" context7 --workspace "$wt_admin" --package "left-pad" --version "1.3.0" --source "locked"
   out_pkg_allow=$(printf '%s' "$p_pkg_wt" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pkg_allow" ".decision" "allow" "Package verified in wt_admin must allow cd <wt_admin> && npm install"
+  assert_json_field "$out_pkg_allow" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Package verified in wt_admin must allow cd <wt_admin> && npm install"
 
   out_pkg_main=$(printf '%s' "$p_pkg_main" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pkg_main" ".decision" "deny" "main_repo without context7 stamp must still deny npm install"
+  assert_json_field "$out_pkg_main" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "main_repo without context7 stamp must still deny npm install"
 
   # 2. git -C <wt_admin> push & cd <wt_admin> && git push vs git -C <main_repo> push & subshell CWD isolation
   local out_push_wt out_cd_push_wt out_push_main out_subshell_push
   out_push_wt=$(jq -nc --arg ws "$main_repo" --arg cmd "git -C \"$wt_admin\" push" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_push_wt" ".decision" "allow" "git -C <wt_admin> push on feat/admin must be allowed"
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_push_wt" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "git -C <wt_admin> push on feat/admin must be allowed"
 
   out_cd_push_wt=$(jq -nc --arg ws "$main_repo" --arg cmd "cd \"$wt_admin\" && git push" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_cd_push_wt" ".decision" "allow" "cd <wt_admin> && git push on feat/admin must be allowed"
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_cd_push_wt" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "cd <wt_admin> && git push on feat/admin must be allowed"
 
   out_push_main=$(jq -nc --arg ws "$main_repo" --arg cmd "git -C \"$main_repo\" push" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_push_main" ".decision" "deny" "git -C <main_repo> push on main must be denied"
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_push_main" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "git -C <main_repo> push on main must be denied"
 
   out_subshell_push=$(jq -nc --arg ws "$main_repo" --arg cmd "(cd \"$wt_admin\" && echo ok) && git push" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_subshell_push" ".decision" "deny" "Subshell cd must not leak CWD to subsequent git push on main"
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_subshell_push" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Subshell cd must not leak CWD to subsequent git push on main"
 }
 
 test_gitignored_local_walkthrough_pr_and_local_merge_gates() {
@@ -87,13 +87,13 @@ EOF
 
   local p_pr_create
   p_pr_create=$(jq -nc --arg ws "$repo" --arg cmd "gh pr create --fill" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
 
   # 1. No local walkthrough yet -> deny
   local out_missing
   out_missing=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_missing" ".decision" "deny" "Missing gitignored local walkthrough must deny"
-  assert_contains "$(printf '%s' "$out_missing" | jq -r '.reason')" "walkthrough"
+  assert_json_field "$out_missing" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Missing gitignored local walkthrough must deny"
+  assert_contains "$(printf '%s' "$out_missing" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "walkthrough"
 
   # 2. Older invalid walkthrough (only 1 mermaid) -> deny with mermaid error
   mkdir -p "$repo/docs/walkthroughs"
@@ -107,8 +107,8 @@ flowchart LR
 EOF
   local out_old_bad
   out_old_bad=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_old_bad" ".decision" "deny" "Invalid local gitignored walkthrough must deny"
-  assert_contains "$(printf '%s' "$out_old_bad" | jq -r '.reason')" "Mermaid"
+  assert_json_field "$out_old_bad" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Invalid local gitignored walkthrough must deny"
+  assert_contains "$(printf '%s' "$out_old_bad" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "Mermaid"
 
   # 3. Newer walkthrough (mtime strictly newer) with 2 mermaids + full Ne/Neden BUT missing glossary -> deny mentioning glossary
   cat << 'EOF' > "$repo/docs/walkthroughs/02-new.md"
@@ -140,8 +140,8 @@ os.utime(new_p, (now, now))
 
   local out_no_glossary
   out_no_glossary=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_no_glossary" ".decision" "deny" "Gitignored walkthrough without glossary must deny"
-  assert_contains "$(printf '%s' "$out_no_glossary" | jq -r '.reason')" "Glossary"
+  assert_json_field "$out_no_glossary" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Gitignored walkthrough without glossary must deny"
+  assert_contains "$(printf '%s' "$out_no_glossary" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "Glossary"
 
   # 4. Add glossary to newer walkthrough (keep 01-old.md invalid!) -> gh pr create AND local git merge must allow!
   cat << 'EOF' >> "$repo/docs/walkthroughs/02-new.md"
@@ -157,13 +157,13 @@ EOF
 
   local out_pr_ok
   out_pr_ok=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pr_ok" ".decision" "allow" "Newest valid gitignored walkthrough must allow gh pr create"
+  assert_json_field "$out_pr_ok" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Newest valid gitignored walkthrough must allow gh pr create"
 
   git -C "$repo" checkout main --quiet
   local out_merge_ok
   out_merge_ok=$(jq -nc --arg ws "$repo" --arg cmd "git merge feat/gitignore-wt" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_merge_ok" ".decision" "allow" "Valid gitignored walkthrough must also allow local git merge"
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_merge_ok" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Valid gitignored walkthrough must also allow local git merge"
 }
 
 test_detached_linked_worktree_context7_survives_commit() {
@@ -184,22 +184,22 @@ test_detached_linked_worktree_context7_survives_commit() {
 
   local p_pkg p_pkg_cross p_unstamped
   p_pkg=$(jq -nc --arg ws "$wt_detached" --arg cmd "npm install zod@^3.24.0" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   p_pkg_cross=$(jq -nc --arg ws "$main_repo" --arg cmd "cd \"$wt_detached\" && npm install zod@^3.24.0" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   p_unstamped=$(jq -nc --arg ws "$wt_detached" --arg cmd "npm install express" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
 
   # 1. Before stamp -> deny
   local out_deny
   out_deny=$(printf '%s' "$p_pkg" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_deny" ".decision" "deny" "Unverified npm install in detached linked worktree must deny"
+  assert_json_field "$out_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Unverified npm install in detached linked worktree must deny"
 
   # 2. Stamp context7 -> allow before commit
   "$STAMP_GATE" context7 --workspace "$wt_detached" --package "zod" --version "3.24.0" --source "greenfield-latest"
   local out_allow_before
   out_allow_before=$(printf '%s' "$p_pkg" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_allow_before" ".decision" "allow" "Stamped npm install must allow before commit"
+  assert_json_field "$out_allow_before" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Stamped npm install must allow before commit"
 
   # 3. Make a commit on detached HEAD in the linked worktree -> context7 stamp must remain active
   echo "export const worker = true;" > "$wt_detached/worker.ts"
@@ -208,13 +208,13 @@ test_detached_linked_worktree_context7_survives_commit() {
 
   local out_allow_after out_allow_cross out_unstamped
   out_allow_after=$(printf '%s' "$p_pkg" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_allow_after" ".decision" "allow" "Stamped npm install in detached linked worktree must stay allowed after commit"
+  assert_json_field "$out_allow_after" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Stamped npm install in detached linked worktree must stay allowed after commit"
 
   out_allow_cross=$(printf '%s' "$p_pkg_cross" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_allow_cross" ".decision" "allow" "Cross-worktree cd into detached linked worktree must see preserved context7 stamp after commit"
+  assert_json_field "$out_allow_cross" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Cross-worktree cd into detached linked worktree must see preserved context7 stamp after commit"
 
   out_unstamped=$(printf '%s' "$p_unstamped" | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_unstamped" ".decision" "deny" "Unstamped package must still be denied after commit"
+  assert_json_field "$out_unstamped" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Unstamped package must still be denied after commit"
 }
 
 test_hook_input_cwd_resolves_sibling_worktree_without_cd() {
@@ -225,6 +225,7 @@ test_hook_input_cwd_resolves_sibling_worktree_without_cd() {
 
   local main_repo wt_parent wt_feat wt_detached
   main_repo=$(make_temp_repo)
+  export CLAUDE_PROJECT_DIR="$main_repo"
   cat << 'EOF' > "$main_repo/README.md"
 # Repo
 
@@ -248,52 +249,52 @@ EOF
   # 1. git push without cd when HOOK_INPUT.cwd is wt_feat -> allow (while cwd=main_repo denies)
   local out_push_wt out_push_main out_push_explicit_c out_push_bad_cwd
   out_push_wt=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_feat" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "run_command", args: {CommandLine: "git push"}}}' \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "git push"}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_push_wt" ".decision" "allow" "git push with HOOK_INPUT.cwd in sibling worktree must allow"
+  assert_json_field "$out_push_wt" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "git push with HOOK_INPUT.cwd in sibling worktree must allow"
 
   out_push_main=$(jq -nc --arg ws "$main_repo" --arg cwd "$main_repo" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "run_command", args: {CommandLine: "git push"}}}' \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "git push"}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_push_main" ".decision" "deny" "git push with HOOK_INPUT.cwd in main_repo must deny"
+  assert_json_field "$out_push_main" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "git push with HOOK_INPUT.cwd in main_repo must deny"
 
   out_push_explicit_c=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_feat" --arg cmd "git -C \"$main_repo\" push" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_push_explicit_c" ".decision" "deny" "Explicit git -C main_repo must override HOOK_INPUT.cwd"
+  assert_json_field "$out_push_explicit_c" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Explicit git -C main_repo must override HOOK_INPUT.cwd"
 
   out_push_bad_cwd=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_parent/does-not-exist" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "run_command", args: {CommandLine: "git push"}}}' \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "git push"}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_push_bad_cwd" ".decision" "deny" "Invalid HOOK_INPUT.cwd must fall back safely to workspace"
+  assert_json_field "$out_push_bad_cwd" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Invalid HOOK_INPUT.cwd must fall back safely to workspace"
 
   # 2. npm install without cd resolves context7 state in HOOK_INPUT.cwd worktree (including detached-wt-*)
   local out_npm_deny out_npm_allow out_npm_main out_det_deny out_det_allow
   out_npm_deny=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_feat" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "run_command", args: {CommandLine: "npm install zod@^3.24.0"}}}' \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "npm install zod@^3.24.0"}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_npm_deny" ".decision" "deny" "Unstamped npm install in cwd sibling worktree must deny"
+  assert_json_field "$out_npm_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Unstamped npm install in cwd sibling worktree must deny"
 
   "$STAMP_GATE" context7 --workspace "$wt_feat" --package "zod" --version "3.24.0" --source "locked"
   out_npm_allow=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_feat" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "run_command", args: {CommandLine: "npm install zod@^3.24.0"}}}' \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "npm install zod@^3.24.0"}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_npm_allow" ".decision" "allow" "Stamped npm install in cwd sibling worktree must allow without cd"
+  assert_json_field "$out_npm_allow" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Stamped npm install in cwd sibling worktree must allow without cd"
 
   out_npm_main=$(jq -nc --arg ws "$main_repo" --arg cwd "$main_repo" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "run_command", args: {CommandLine: "npm install zod@^3.24.0"}}}' \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "npm install zod@^3.24.0"}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_npm_main" ".decision" "deny" "main_repo remains unstamped when HOOK_INPUT.cwd is main_repo"
+  assert_json_field "$out_npm_main" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "main_repo remains unstamped when HOOK_INPUT.cwd is main_repo"
 
   out_det_deny=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_detached" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "run_command", args: {CommandLine: "npm install zod@^3.24.0"}}}' \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "npm install zod@^3.24.0"}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_det_deny" ".decision" "deny" "Detached sibling worktree via cwd must deny before stamp"
+  assert_json_field "$out_det_deny" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Detached sibling worktree via cwd must deny before stamp"
   "$STAMP_GATE" context7 --workspace "$wt_detached" --package "zod" --version "3.24.0" --source "locked"
   out_det_allow=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_detached" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "run_command", args: {CommandLine: "npm install zod@^3.24.0"}}}' \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "npm install zod@^3.24.0"}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_det_allow" ".decision" "allow" "Detached sibling worktree via cwd must allow after stamp"
+  assert_json_field "$out_det_allow" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Detached sibling worktree via cwd must allow after stamp"
 
   # 3. gh pr create without cd resolves wt_feat PR checks + post-command writes pr-audit-pending.json into wt_feat
   mkdir -p "$wt_feat/src" "$wt_feat/docs/walkthroughs"
@@ -330,18 +331,18 @@ EOF
 
   local out_pr_wt out_post_pr pending_wt
   out_pr_wt=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_feat" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "run_command", args: {CommandLine: "gh pr create --fill"}}}' \
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "gh pr create --fill"}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pr_wt" ".decision" "allow" "gh pr create with HOOK_INPUT.cwd in wt_feat must allow without cd"
+  assert_json_field "$out_pr_wt" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "gh pr create with HOOK_INPUT.cwd in wt_feat must allow without cd"
 
   out_post_pr=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_feat" \
-    '{workspacePaths: [$ws], cwd: $cwd, conversationId: "conv-cwd", toolCall: {name: "run_command", args: {CommandLine: "gh pr create --fill"}}, toolOutput: {output: "https://github.com/example/swarm-cwd/pull/7"}}' \
+    '{cwd: $cwd, session_id: "conv-cwd", tool_name: "Bash", tool_input: {command: "gh pr create --fill"}, tool_response: {stdout: "https://github.com/example/swarm-cwd/pull/7"}}' \
     | "$POST_COMMAND_HOOKS")
   assert_eq "{}" "$out_post_pr" "post-command-hooks.sh must output {}"
   pending_wt="$wt_feat/.harness/state/feat-cwd-worker/pr-audit-pending.json"
   [ -f "$pending_wt" ] || { echo "Expected pr-audit-pending.json in $pending_wt" >&2; return 1; }
   [ ! -f "$main_repo/.harness/state/main/pr-audit-pending.json" ] || { echo "main_repo must not receive wt_feat pr-audit-pending.json" >&2; return 1; }
-  assert_json_field "$pending_wt" ".conversationId" "conv-cwd"
+  assert_json_field "$pending_wt" ".sessionId" "conv-cwd"
 }
 
 test_virtual_branch_and_pushd_state_tracking() {
@@ -351,6 +352,8 @@ test_virtual_branch_and_pushd_state_tracking() {
   local parent_dir bare_remote repo other_repo
   parent_dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-vbranch.XXXXXX")
   echo "$parent_dir" >> "$_HARNESS_TEMP_TRACKER"
+  enable_harness_plugin "$parent_dir"
+  export CLAUDE_PROJECT_DIR="$parent_dir"
 
   bare_remote="$parent_dir/remote.git"
   git init --bare --quiet -b main "$bare_remote"
@@ -441,10 +444,10 @@ test_virtual_branch_and_pushd_state_tracking() {
     deny_cmd="${entry%:::*}"
     expected_reason="${entry##*:::}"
     out=$(jq -nc --arg ws "$repo" --arg cmd "$deny_cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
       | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out" ".decision" "deny" "Virtual branch / pushd guard must deny: $deny_cmd"
-    actual_reason=$(printf '%s' "$out" | jq -r '.reason // ""')
+    assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Virtual branch / pushd guard must deny: $deny_cmd"
+    actual_reason=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')
     assert_contains "$actual_reason" "$expected_reason" "Virtual branch deny reason mismatch for: $deny_cmd"
   done
 
@@ -468,10 +471,10 @@ test_virtual_branch_and_pushd_state_tracking() {
     "bash -c 'git checkout nonexistent' || git push"
   do
     out=$(jq -nc --arg ws "$other_repo" --arg cmd "$main_deny_cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
       | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out" ".decision" "deny" "Conditional/failing checkout on main must stay denied: $main_deny_cmd"
-    main_reason=$(printf '%s' "$out" | jq -r '.reason // ""')
+    assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Conditional/failing checkout on main must stay denied: $main_deny_cmd"
+    main_reason=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')
     if [[ "$main_reason" != *"Direct push to main/master"* && "$main_reason" != *"Direct git merge into main/master"* ]]; then
       echo "Expected main/master guard reason for '$main_deny_cmd', got: $main_reason" >&2
       return 1
@@ -498,9 +501,9 @@ test_virtual_branch_and_pushd_state_tracking() {
     "( pushd ../other-repo ) && git push"
   do
     out=$(jq -nc --arg ws "$repo" --arg cmd "$allow_cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
       | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out" ".decision" "allow" "File checkout / feature branch / popd must be allowed: $allow_cmd"
+    assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "File checkout / feature branch / popd must be allowed: $allow_cmd"
   done
 
   # 3. Override semantics starting directly on main (other_repo starts on main) -> bare git push exercises is_protected_branch
@@ -510,9 +513,9 @@ test_virtual_branch_and_pushd_state_tracking() {
     "git checkout -B feat/ok2 && git push"
   do
     out=$(jq -nc --arg ws "$other_repo" --arg cmd "$main_allow_cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
       | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out" ".decision" "allow" "Switching off main to feature branch must override main in virtual_branches: $main_allow_cmd"
+    assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Switching off main to feature branch must override main in virtual_branches: $main_allow_cmd"
   done
 }
 

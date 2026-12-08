@@ -172,12 +172,10 @@ def evaluate_pre_command(
     if is_harness_ignored(workspace):
         return {"decision": "allow"}
 
-    tool_call = hook_input.get("toolCall") if isinstance(hook_input.get("toolCall"), dict) else {}
-    if str(tool_call.get("name") or "") != "run_command":
+    if hook_tool_name(hook_input) != "Bash":
         return {"decision": "allow"}
 
-    args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
-    cmd_line = str(args.get("CommandLine") or "")
+    cmd_line = str(hook_tool_input(hook_input).get("command") or "")
     if not cmd_line:
         return {"decision": "allow"}
 
@@ -343,20 +341,10 @@ def evaluate_post_command(
     if is_harness_ignored(workspace):
         return {}
 
-    tool_call = hook_input.get("toolCall") if isinstance(hook_input.get("toolCall"), dict) else {}
-    if str(tool_call.get("name") or "") != "run_command":
+    if hook_tool_name(hook_input) != "Bash":
         return {}
 
-    has_error = hook_input.get("error")
-    if not has_error and isinstance(hook_input.get("toolOutput"), dict):
-        has_error = hook_input["toolOutput"].get("error")
-    if not has_error:
-        has_error = hook_input.get("toolError")
-    if has_error:
-        return {}
-
-    args = tool_call.get("args") if isinstance(tool_call.get("args"), dict) else {}
-    cmd_line = str(args.get("CommandLine") or "")
+    cmd_line = str(hook_tool_input(hook_input).get("command") or "")
     if not cmd_line:
         return {}
 
@@ -372,7 +360,7 @@ def evaluate_post_command(
 
     _, base_common_dir = get_git_repo_identity(workspace)
     ws_resolve_memo: dict[str, Path] = {}
-    conv_id = str(hook_input.get("conversationId") or "").strip()
+    session_id = hook_session_id(hook_input)
     trigger_fn = on_graphify_trigger or (lambda ws, _reason: run_sync_graphify(ws))
 
     for seg, seg_cwd in segments_with_cwd:
@@ -384,16 +372,11 @@ def evaluate_post_command(
             if _is_gh_pr_create(seg):
                 seg_ws = _resolve_segment_workspace(workspace, base_common_dir, seg_cwd, ws_resolve_memo)
                 if not (seg_ws != workspace and is_harness_ignored(seg_ws)):
-                    tool_output = hook_input.get("toolOutput")
-                    if isinstance(tool_output, dict):
-                        if "output" in tool_output and tool_output["output"] is not None:
-                            raw_out = str(tool_output["output"])
-                        else:
-                            raw_out = json.dumps(tool_output)
-                    elif tool_output is not None:
-                        raw_out = str(tool_output)
+                    tool_response = hook_input.get("tool_response")
+                    if isinstance(tool_response, dict):
+                        raw_out = str(tool_response.get("stdout") or "")
                     else:
-                        raw_out = str(hook_input.get("output") or "")
+                        raw_out = str(tool_response or "")
                     m_url = re.search(r"https?://[^ ]+/pull/[0-9]+", raw_out)
                     pr_url = m_url.group(0) if m_url else raw_out.replace("\n", "").rstrip()
                     state_dir = get_state_dir(seg_ws)
@@ -402,8 +385,8 @@ def evaluate_post_command(
                         "stopRetries": 0,
                         "auditDispatched": False,
                     }
-                    if conv_id:
-                        pending_payload["conversationId"] = conv_id
+                    if session_id:
+                        pending_payload["sessionId"] = session_id
                     with locked_state_file(state_dir, "pr-audit-pending"):
                         atomic_write_json(state_dir, "pr-audit-pending.json", pending_payload)
                     if on_worktree_touched is not None:

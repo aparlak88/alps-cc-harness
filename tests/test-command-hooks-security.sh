@@ -11,10 +11,16 @@ test_shell_wrapper_and_api_bypass_vectors_denied() {
   [ -x "$PRE_COMMAND_GUARD" ] || { echo "pre-command-guard.sh missing or not executable: $PRE_COMMAND_GUARD" >&2; return 1; }
   export HARNESS_DISABLE_DAEMON=1
 
-  local bare_remote repo main_repo
+  local bare_remote repo main_repo project_dir
   bare_remote=$(mktemp -d "${TMPDIR:-/tmp}/harness-bare-bypass.XXXXXX")
   echo "$bare_remote" >> "$_HARNESS_TEMP_TRACKER"
   git init --bare --quiet -b main "$bare_remote"
+
+  # Every fixture repo lives under one project root so the plugin governs each of them
+  project_dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-bypass-proj.XXXXXX")
+  echo "$project_dir" >> "$_HARNESS_TEMP_TRACKER"
+  enable_harness_plugin "$project_dir"
+  export CLAUDE_PROJECT_DIR="$project_dir" TMPDIR="$project_dir"
 
   repo=$(make_temp_repo)
   echo "init" > "$repo/README.md"
@@ -599,11 +605,11 @@ test_shell_wrapper_and_api_bypass_vectors_denied() {
     deny_cmd="${entry%:::*}"
     expected_reason="${entry##*:::}"
     out=$(jq -nc --arg ws "$repo" --arg cmd "$deny_cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
       | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out" ".decision" "deny" "Bypass vector must be denied: $deny_cmd"
+    assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Bypass vector must be denied: $deny_cmd"
     local actual_reason
-    actual_reason=$(printf '%s' "$out" | jq -r '.reason // ""')
+    actual_reason=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')
     if [[ "$expected_reason" == *"|||"* ]]; then
       local pat1="${expected_reason%%|||*}" pat2="${expected_reason#*|||}"
       if [[ "$actual_reason" != *"$pat1"* && "$actual_reason" != *"$pat2"* ]]; then
@@ -617,10 +623,10 @@ test_shell_wrapper_and_api_bypass_vectors_denied() {
 
   # 2. Shell -ec wrapping local merge on main with remote
   out=$(jq -nc --arg ws "$main_repo" --arg cmd "/bin/bash -ec 'git merge feat/x'" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out" ".decision" "deny" "/bin/bash -ec 'git merge feat/x' on main with remote must be denied"
-  assert_contains "$(printf '%s' "$out" | jq -r '.reason // ""')" "Direct git merge into main/master" "Shell -ec merge must fail for merge guard reason"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "/bin/bash -ec 'git merge feat/x' on main with remote must be denied"
+  assert_contains "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" "Direct git merge into main/master" "Shell -ec merge must fail for merge guard reason"
 
   # 2b. Local-only repo (no remote) merge -S / --gpg-sign / --ff-only must NOT skip walkthrough merge gate
   local local_merge_repo local_m_cmd local_m_out
@@ -639,10 +645,10 @@ test_shell_wrapper_and_api_bypass_vectors_denied() {
     "git merge --ff-only feat/m"
   do
     local_m_out=$(jq -nc --arg ws "$local_merge_repo" --arg cmd "$local_m_cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
       | "$PRE_COMMAND_GUARD")
-    assert_json_field "$local_m_out" ".decision" "deny" "Local-only merge flag must not bypass walkthrough gate: $local_m_cmd"
-    assert_contains "$(printf '%s' "$local_m_out" | jq -r '.reason // ""')" "walkthrough"
+    assert_json_field "$local_m_out" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Local-only merge flag must not bypass walkthrough gate: $local_m_cmd"
+    assert_contains "$(printf '%s' "$local_m_out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" "walkthrough"
   done
 
   # 3. False-positive allow guards (depth=3 boundary, host spoofing, quoted args, read-only ops)
@@ -704,9 +710,9 @@ test_shell_wrapper_and_api_bypass_vectors_denied() {
     'bash -c "bash -c '\''bash -c \"git status\"'\''"'
   do
     out=$(jq -nc --arg ws "$repo" --arg cmd "$allow_cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
       | "$PRE_COMMAND_GUARD")
-    assert_json_field "$out" ".decision" "allow" "Benign/read-only/depth-3 command must be allowed: $allow_cmd"
+    assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Benign/read-only/depth-3 command must be allowed: $allow_cmd"
   done
 }
 
@@ -726,6 +732,7 @@ test_reference_transaction_git_hook_blocks_local_main_and_chains_user_hook() {
   git init --quiet -b main "$repo" 2>/dev/null || (git init --quiet "$repo" && git -C "$repo" checkout -b main --quiet)
   git -C "$repo" config user.name "Harness Test"
   git -C "$repo" config user.email "harness@test.local"
+  enable_harness_plugin "$repo"
   echo "init" > "$repo/README.md"
   git -C "$repo" add README.md
   git -C "$repo" commit -m "chore: init" --quiet
@@ -740,7 +747,7 @@ test_reference_transaction_git_hook_blocks_local_main_and_chains_user_hook() {
   git -C "$repo" checkout main --quiet
 
   # 1. session-start installs executable reference-transaction hook in common git dir
-  jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$repo" '{cwd: $ws}' | "$session_start" >/dev/null
   local common_dir hook_path
   common_dir=$(cd "$repo" && git rev-parse --git-common-dir)
   case "$common_dir" in
@@ -757,7 +764,7 @@ test_reference_transaction_git_hook_blocks_local_main_and_chains_user_hook() {
   local before_hook after_hook inode_before inode_after
   before_hook=$(cat "$hook_path")
   inode_before=$(python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_ino)' "$hook_path")
-  jq -nc --arg ws "$wt" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$wt" '{cwd: $ws}' | "$session_start" >/dev/null
   after_hook=$(cat "$hook_path")
   inode_after=$(python3 -c 'import os, sys; print(os.stat(sys.argv[1]).st_ino)' "$hook_path")
   assert_eq "$before_hook" "$after_hook" "Linked worktree session-start must be idempotent on common hook"
@@ -803,7 +810,7 @@ test_reference_transaction_git_hook_blocks_local_main_and_chains_user_hook() {
   git -C "$master_repo" commit -m "init master" --quiet
   git -C "$master_repo" remote add upstream "$bare_remote"
   git -C "$master_repo" push -u upstream master --quiet
-  jq -nc --arg ws "$master_repo" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$master_repo" '{cwd: $ws}' | "$session_start" >/dev/null
   set +e
   master_err=$(git -C "$master_repo" commit --allow-empty --no-verify -m "block master via upstream" 2>&1 >/dev/null)
   rc_master=$?
@@ -826,7 +833,7 @@ test_reference_transaction_git_hook_blocks_local_main_and_chains_user_hook() {
   git -C "$non_origin_repo" branch -M main
   git -C "$non_origin_repo" remote add upstream "$bare_remote"
   git -C "$non_origin_repo" fetch upstream --quiet
-  jq -nc --arg ws "$non_origin_repo" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$non_origin_repo" '{cwd: $ws}' | "$session_start" >/dev/null
   set +e
   non_orig_err=$(git -C "$non_origin_repo" commit --allow-empty --no-verify -m "block main via non-origin remote" 2>&1 >/dev/null)
   rc_non_orig=$?
@@ -878,7 +885,7 @@ test_reference_transaction_git_hook_blocks_local_main_and_chains_user_hook() {
   git -C "$del_ref_repo" remote add origin "$bare_remote"
   git -C "$del_ref_repo" fetch origin --quiet
   git -C "$del_ref_repo" checkout -B main origin/main --quiet
-  jq -nc --arg ws "$del_ref_repo" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$del_ref_repo" '{cwd: $ws}' | "$session_start" >/dev/null
   git -C "$del_ref_repo" update-ref -d refs/remotes/origin/main
   set +e
   del_ref_err=$(git -C "$del_ref_repo" commit --allow-empty --no-verify -m "after deleting remote ref" 2>&1 >/dev/null)
@@ -891,7 +898,7 @@ test_reference_transaction_git_hook_blocks_local_main_and_chains_user_hook() {
   local unpushed_repo
   unpushed_repo=$(make_temp_repo)
   git -C "$unpushed_repo" remote add origin "$bare_remote"
-  jq -nc --arg ws "$unpushed_repo" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$unpushed_repo" '{cwd: $ws}' | "$session_start" >/dev/null
   echo "first" > "$unpushed_repo/first.txt"
   git -C "$unpushed_repo" add first.txt
   git -C "$unpushed_repo" commit -m "initial before first push" --quiet
@@ -903,7 +910,7 @@ test_reference_transaction_git_hook_blocks_local_main_and_chains_user_hook() {
   git -C "$ff_non_orig" config user.email "harness@test.local"
   git -C "$ff_non_orig" remote rename origin upstream
   git -C "$ff_non_orig" branch --unset-upstream main
-  jq -nc --arg ws "$ff_non_orig" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$ff_non_orig" '{cwd: $ws}' | "$session_start" >/dev/null
 
   clone2="$root_dir/clone2"
   git clone --quiet "$bare_remote" "$clone2"
@@ -932,7 +939,7 @@ test_reference_transaction_git_hook_blocks_local_main_and_chains_user_hook() {
   git -C "$local_repo" add f.txt
   git -C "$local_repo" commit -m "feat: local" --quiet
   git -C "$local_repo" checkout main --quiet
-  jq -nc --arg ws "$local_repo" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$local_repo" '{cwd: $ws}' | "$session_start" >/dev/null
   git -C "$local_repo" commit --allow-empty -m "local main commit" --quiet
   git -C "$local_repo" merge --no-edit feat/local --quiet
 
@@ -954,13 +961,13 @@ printf '%s|%s\n' "\${1:-}" "\$first_line" >> "$marker_u1"
 exit 0
 EOF
   chmod +x "$hook_u1"
-  jq -nc --arg ws "$repo_u1" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$repo_u1" '{cwd: $ws}' | "$session_start" >/dev/null
   [ ! -e "${hook_u1}.user" ] || { echo "Must NEVER create reference-transaction.user" >&2; return 1; }
   assert_contains "$(cat "$hook_u1")" "ALPS-CC-HARNESS-USER-CHAIN" "Chained hook must carry user-chain marker"
   # Idempotent second call must not duplicate chain wrapper
   local chained_before chained_after
   chained_before=$(cat "$hook_u1")
-  jq -nc --arg ws "$repo_u1" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$repo_u1" '{cwd: $ws}' | "$session_start" >/dev/null
   chained_after=$(cat "$hook_u1")
   assert_eq "$chained_before" "$chained_after" "Second session-start on chained hook must be idempotent"
 
@@ -987,7 +994,7 @@ EOF
 exit 7
 EOF
   chmod +x "$hook_u2"
-  jq -nc --arg ws "$repo_u2" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$repo_u2" '{cwd: $ws}' | "$session_start" >/dev/null
   [ ! -e "${hook_u2}.user" ] || { echo "Must NEVER create reference-transaction.user" >&2; return 1; }
   set +e
   (cd "$repo_u2" && printf '0000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/main\n' | "$hook_u2" prepared)
@@ -1010,7 +1017,7 @@ false
 echo SHOULD_NOT_RUN > "$marker_sete"
 EOF
   chmod +x "$hook_sete"
-  jq -nc --arg ws "$repo_sete" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$repo_sete" '{cwd: $ws}' | "$session_start" >/dev/null
   set +e
   out_sete=$(cd "$repo_sete" && printf '0000000000000000000000000000000000000000 1111111111111111111111111111111111111111 refs/heads/main\n' | "$hook_sete" prepared 2>&1)
   rc_sete=$?
@@ -1029,17 +1036,17 @@ sys.exit(0)
 EOF
   chmod +x "$hook_py"
   py_orig=$(cat "$hook_py")
-  jq -nc --arg ws "$repo_py" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$repo_py" '{cwd: $ws}' | "$session_start" >/dev/null
   py_after=$(cat "$hook_py")
   assert_eq "$py_orig" "$py_after" "Non-POSIX python3 user hook must remain untouched"
   [ ! -e "${hook_py}.user" ] || { echo "Must NEVER create reference-transaction.user" >&2; return 1; }
 
-  # 7. .harness-ignore skips hook installation
+  # 7. Plugin not enabled at project scope skips hook installation
   local repo_ign
   repo_ign=$(make_temp_repo)
-  touch "$repo_ign/.harness-ignore"
-  jq -nc --arg ws "$repo_ign" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
-  [ ! -e "$repo_ign/.git/hooks/reference-transaction" ] || { echo ".harness-ignore repo must not receive reference-transaction hook" >&2; return 1; }
+  rm -rf "$repo_ign/.claude"
+  jq -nc --arg ws "$repo_ign" '{cwd: $ws}' | "$session_start" >/dev/null
+  [ ! -e "$repo_ign/.git/hooks/reference-transaction" ] || { echo "Unenabled repo must not receive reference-transaction hook" >&2; return 1; }
 
   # 8. Fail-closed git remote error & born-HEAD / SHA-256 zero-OID boundary checks
   local mock_remote_bin real_git_for_ref rc_rem_err=0 rem_err_out=""
@@ -1079,7 +1086,7 @@ EOF
   local unborn_sha256_repo
   unborn_sha256_repo=$(make_temp_repo)
   git -C "$unborn_sha256_repo" remote add origin "$bare_remote"
-  jq -nc --arg ws "$unborn_sha256_repo" '{workspacePaths: [$ws]}' | "$session_start" >/dev/null
+  jq -nc --arg ws "$unborn_sha256_repo" '{cwd: $ws}' | "$session_start" >/dev/null
   (cd "$unborn_sha256_repo" && printf '0000000000000000000000000000000000000000000000000000000000000000 1111111111111111111111111111111111111111111111111111111111111111 refs/heads/main\n' | "$unborn_sha256_repo/.git/hooks/reference-transaction" prepared)
 }
 
@@ -1099,20 +1106,26 @@ import harness_core
 with tempfile.TemporaryDirectory() as tmp:
     base = Path(tmp)
 
+    def enable_plugin(d: Path) -> None:
+        (d / ".claude").mkdir()
+        (d / ".claude" / "settings.json").write_text('{"enabledPlugins":{"alps-cc-harness@alps-cc-harness":true}}', encoding="utf-8")
+
     # 1. not_git
     non_git = base / "non_git"
     non_git.mkdir()
+    enable_plugin(non_git)
     assert harness_core.ensure_reference_transaction_hook(non_git) == "not_git"
 
-    def make_repo(name: str) -> Path:
+    def make_repo(name: str, enabled: bool = True) -> Path:
         r = base / name
         r.mkdir()
         subprocess.run(["git", "init", "--quiet", str(r)], check=True)
+        if enabled:
+            enable_plugin(r)
         return r
 
-    # 2. ignored
-    ign = make_repo("ign")
-    (ign / ".harness-ignore").write_text("", encoding="utf-8")
+    # 2. ignored (plugin not enabled at project scope)
+    ign = make_repo("ign", enabled=False)
     assert harness_core.ensure_reference_transaction_hook(ign) == "ignored"
 
     # 3. installed -> unchanged (with chmod repair on 0644) -> updated (preserving surrounding comments)
@@ -1418,33 +1431,33 @@ EOF
   git -C "$repo" checkout main --quiet
   printf 'timeout-remote' > "$fail_flag"
   out=$(PATH="$shim_dir:$PATH" HARNESS_GIT_TIMEOUT_SEC=1 jq -nc --arg ws "$repo" --arg cmd "git push" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | PATH="$shim_dir:$PATH" HARNESS_GIT_TIMEOUT_SEC=1 "$PRE_COMMAND_GUARD")
-  assert_json_field "$out" ".decision" "deny" "Timeout on git remote check must deny git push"
-  assert_contains "$(printf '%s' "$out" | jq -r '.reason // ""')" "Unable to verify git remotes"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Timeout on git remote check must deny git push"
+  assert_contains "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" "Unable to verify git remotes"
 
   printf 'fail-remote' > "$fail_flag"
   out=$(jq -nc --arg ws "$repo" --arg cmd "git merge feat/fail" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | PATH="$shim_dir:$PATH" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out" ".decision" "deny" "Failure on git remote check must deny git merge"
-  assert_contains "$(printf '%s' "$out" | jq -r '.reason // ""')" "Unable to verify git remotes"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Failure on git remote check must deny git merge"
+  assert_contains "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" "Unable to verify git remotes"
 
   git -C "$repo" checkout feat/fail --quiet
   out=$(jq -nc --arg ws "$repo" --arg cmd "git push origin main" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | PATH="$shim_dir:$PATH" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out" ".decision" "deny" "Failure on git remote check must deny explicit git push origin main from feature branch"
-  assert_contains "$(printf '%s' "$out" | jq -r '.reason // ""')" "Unable to verify git remotes"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "Failure on git remote check must deny explicit git push origin main from feature branch"
+  assert_contains "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" "Unable to verify git remotes"
   git -C "$repo" checkout main --quiet
 
   # 2. Merge diff failure -> fail closed
   printf 'fail-diff' > "$fail_flag"
   out=$(jq -nc --arg ws "$repo" --arg cmd "git merge feat/fail" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | PATH="$shim_dir:$PATH" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out" ".decision" "deny" "git diff failure during local merge must deny"
-  assert_contains "$(printf '%s' "$out" | jq -r '.reason // ""')" "unable to inspect branch diff"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "git diff failure during local merge must deny"
+  assert_contains "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" "unable to inspect branch diff"
 
   # 3. PR create on branch with unresolvable base branch (no main/master) -> deny
   rm -f "$fail_flag"
@@ -1455,26 +1468,26 @@ EOF
   git -C "$nobase_repo" add x.txt
   git -C "$nobase_repo" commit -m "feat: nobase" --quiet
   out=$(jq -nc --arg ws "$nobase_repo" --arg cmd "gh pr create --fill" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | "$PRE_COMMAND_GUARD")
-  assert_json_field "$out" ".decision" "deny" "gh pr create without base branch must deny"
-  assert_contains "$(printf '%s' "$out" | jq -r '.reason // ""')" "cannot resolve base branch"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "gh pr create without base branch must deny"
+  assert_contains "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" "cannot resolve base branch"
 
   # 4. PR create on git status failure and git diff failure -> deny
   git -C "$repo" checkout "feat/fail" --quiet
   printf 'fail-status' > "$fail_flag"
   out=$(jq -nc --arg ws "$repo" --arg cmd "gh pr create --fill" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | PATH="$shim_dir:$PATH" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out" ".decision" "deny" "git status failure in gh pr create must deny"
-  assert_contains "$(printf '%s' "$out" | jq -r '.reason // ""')" "unable to verify working tree status"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "git status failure in gh pr create must deny"
+  assert_contains "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" "unable to verify working tree status"
 
   printf 'fail-diff' > "$fail_flag"
   out=$(jq -nc --arg ws "$repo" --arg cmd "gh pr create --fill" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | PATH="$shim_dir:$PATH" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out" ".decision" "deny" "git diff failure in gh pr create must deny"
-  assert_contains "$(printf '%s' "$out" | jq -r '.reason // ""')" "unable to inspect PR diff"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "git diff failure in gh pr create must deny"
+  assert_contains "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" "unable to inspect PR diff"
 
   # 5. PR create with stamps present + allowedFiles check when allowedFiles git diff fails -> deny
   rm -f "$fail_flag"
@@ -1483,10 +1496,10 @@ EOF
   rm -f "$diff_count_file"
   printf 'fail-allowed-diff' > "$fail_flag"
   out=$(jq -nc --arg ws "$repo" --arg cmd "gh pr create --fill" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}' \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}' \
     | PATH="$shim_dir:$PATH" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out" ".decision" "deny" "allowedFiles git diff failure must deny"
-  assert_contains "$(printf '%s' "$out" | jq -r '.reason // ""')" "unable to verify allowedFiles scope"
+  assert_json_field "$out" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "allowedFiles git diff failure must deny"
+  assert_contains "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" "unable to verify allowedFiles scope"
 }
 
 run_tests "$@"
