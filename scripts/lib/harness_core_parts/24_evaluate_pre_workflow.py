@@ -338,17 +338,13 @@ def evaluate_stop_gate(
     workspace: Path,
     hook_input: dict[str, Any],
 ) -> dict[str, Any]:
-    """Evaluate Stop hook gate scoped by worktree and ``conversationId``."""
+    """Evaluate Stop hook gate scoped by worktree and the ``session_id`` that opened the PR."""
     if is_harness_ignored(workspace):
         return {}
     if not isinstance(hook_input, dict):
         return {}
 
-    term_reason = str(hook_input.get("terminationReason") or "")
-    cur_conv = str(hook_input.get("conversationId") or "").strip()
-
-    if term_reason != "NO_TOOL_CALL":
-        return {}
+    cur_conv = hook_session_id(hook_input)
 
     candidates = _ordered_candidate_worktrees(workspace)
     passes = (True, False) if cur_conv else (False,)
@@ -368,8 +364,9 @@ def evaluate_stop_gate(
                 data = read_json_file(pending_file)
                 if not isinstance(data, dict):
                     continue
-                matches, exact = _conversation_matches(data, cur_conv)
-                if not matches:
+                rec_conv = str(data.get("sessionId") or "").strip()
+                exact = bool(rec_conv and cur_conv)
+                if exact and rec_conv != cur_conv:
                     continue
                 if exact:
                     saw_exact_match = True

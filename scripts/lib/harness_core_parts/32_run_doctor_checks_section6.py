@@ -682,7 +682,10 @@ def build_session_start_payload(
         pass
 
     branch = get_branch_name(workspace)
-    parent_model = str(hook_input.get("modelName") or "")
+    parent_model = read_parent_model(hook_input, workspace)
+    session_id = hook_session_id(hook_input)
+    if session_id:
+        write_parent_session(workspace, session_id, parent_model)
     parent_family = classify_parent_model(parent_model)
     parent_model_display = parent_model or "unspecified"
 
@@ -719,12 +722,6 @@ def build_session_start_payload(
         "  - Wrap high-output shell commands with scripts/run-quiet.sh.",
         "  - All documentation must conclude with a ## Teknik Terimler Sözlüğü or ## Technical Glossary section.",
     ]
-
-    if is_deprecated_parent_model(parent_model):
-        lines.append(
-            f"[MODEL DEPRECATION WARNING] Active model '{parent_model_display}' retires on 2026-11-30. "
-            "Migrate to Gemini 4 Neon, Gemini 4 Carbon, Gemini 4 Hydrogen, Claude 5.5, or Orchestrator (Neon/Carbon)."
-        )
 
     live_head = get_head_oid(workspace)
     if branch in ("main", "master") and live_head != "UNBORN":
@@ -790,8 +787,8 @@ def build_session_start_payload(
                 "Stop automatic loops, present remaining findings to the user, and await explicit approval before override or reset."
             )
         if tree_state.get("prAuditPending"):
-            cur_conv = str(hook_input.get("conversationId") or "").strip()
-            pending_conv = str(tree_state.get("prAuditConversationId") or "").strip()
+            cur_conv = hook_session_id(hook_input)
+            pending_conv = str(tree_state.get("prAuditSessionId") or "").strip()
             if not cur_conv or not pending_conv or cur_conv == pending_conv:
                 lines.append("[DAEMON PR NOTICE] Post-PR audit is still pending (pr-audit-pending.json active); run review-pr.")
 
@@ -818,11 +815,6 @@ def build_session_start_payload(
                 lines.append(f"[DAEMON MOBILE CRASH] Recent iOS crash detected ({report_name}): {summary_preview}")
         except Exception:
             pass
-
-    if _has_explicit_swarm_slash_command(str(hook_input.get("lastUserInput") or "")):
-        lines.append(
-            f"[SWARM UNSUPPORTED] {SWARM_UNSUPPORTED_REASON} Standart Faz 2 (jev_classify) iş akışı üzerinden ilerleyin."
-        )
 
     return {"additionalContext": "\n".join(lines)}
 

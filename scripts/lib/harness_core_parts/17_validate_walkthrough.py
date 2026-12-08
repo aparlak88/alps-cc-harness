@@ -483,5 +483,5 @@ def compute_tree_and_stamp_state(workspace: Path, existing_cache: Optional[dict[
         "mutationStampValid": mut_status == "fresh",
         "mutationStampSha": mut_sha,
         "prAuditPending": isinstance(pending_data, dict),
-        "prAuditConversationId": str(pending_data.get("conversationId") or "") if isinstance(pending_data, dict) else "",
+        "prAuditSessionId": str(pending_data.get("sessionId") or "") if isinstance(pending_data, dict) else "",
     }

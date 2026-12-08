@@ -7,7 +7,6 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-helpers.sh"
 
 PRE_SUBAGENT_GUARD="$REPO_ROOT/scripts/hooks/pre-subagent-guard.sh"
 STOP_GATE="$REPO_ROOT/scripts/hooks/stop-gate.sh"
-POST_COMMAND_HOOKS="$REPO_ROOT/scripts/hooks/post-command-hooks.sh"
 STAMP_GATE="$REPO_ROOT/scripts/stamp-gate.sh"
 
 EXPECTED_LOW="[EFFORT_PROFILE: LOW — Hedef odaklı çalış; en fazla 3 okuma turu yap, spekülatif dallanma yapma, yanıtı kısa tut.]"
@@ -714,190 +713,78 @@ test_multiline_prompt_with_quotes_backticks_and_dollar_preserved_idempotently() 
     }
 }
 
-test_stop_gate_blocks_twice_then_releases_and_clears() {
-  [ -x "$STOP_GATE" ] || { echo "stop-gate.sh missing or not executable: $STOP_GATE" >&2; return 1; }
-
-  local repo
-  repo=$(make_temp_repo)
-
-  local stop_no_tool
-  stop_no_tool=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], terminationReason: "NO_TOOL_CALL"}')
-
-  # 1. No pr-audit-pending.json -> returns {}
-  local out_initial
-  out_initial=$(printf '%s\n' "$stop_no_tool" | "$STOP_GATE" | jq -c .)
-  assert_eq "{}" "$out_initial" "Stop gate without pending PR audit must return {}"
-
-  # 2. Trigger post-command-hooks.sh with gh pr create to write pr-audit-pending.json
-  local pr_create_payload
-  pr_create_payload=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    toolCall: {
-      name: "run_command",
-      args: {CommandLine: "gh pr create --fill"}
-    },
-    toolOutput: {output: "https://github.com/alps/harness/pull/15\n"}
-  }')
-  printf '%s\n' "$pr_create_payload" | "$POST_COMMAND_HOOKS" >/dev/null
-  assert_json_field "$repo/.harness/state/main/pr-audit-pending.json" ".stopRetries" "0" "Initial stopRetries must be 0"
-  assert_json_field "$repo/.harness/state/main/pr-audit-pending.json" ".auditDispatched" "false" "Initial auditDispatched must be false"
-
-  # 3. Non-NO_TOOL_CALL terminationReason returns {} without incrementing stopRetries
-  local stop_other
-  stop_other=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], terminationReason: "USER_ABORT"}')
-  local out_other
-  out_other=$(printf '%s\n' "$stop_other" | "$STOP_GATE" | jq -c .)
-  assert_eq "{}" "$out_other" "Non-NO_TOOL_CALL terminationReason must return {}"
-  assert_json_field "$repo/.harness/state/main/pr-audit-pending.json" ".stopRetries" "0" "stopRetries must stay 0 on USER_ABORT"
-
-  # 4. 1st NO_TOOL_CALL -> continue (stopRetries becomes 1, auditDispatched stays false)
-  local out_try1
-  out_try1=$(printf '%s\n' "$stop_no_tool" | "$STOP_GATE")
-  assert_json_field "$out_try1" ".decision" "continue" "1st NO_TOOL_CALL must return continue"
-  assert_json_field "$out_try1" ".reason" "$EXPECTED_STOP_REASON" "1st NO_TOOL_CALL reason must match contract"
-  assert_json_field "$repo/.harness/state/main/pr-audit-pending.json" ".stopRetries" "1" "stopRetries must increment to 1"
-  assert_json_field "$repo/.harness/state/main/pr-audit-pending.json" ".auditDispatched" "false" "auditDispatched must remain false after 1st NO_TOOL_CALL"
-  assert_json_field "$repo/.harness/state/main/pr-audit-pending.json" ".prUrl" "https://github.com/alps/harness/pull/15" "prUrl must be preserved"
-
-  # 5. 2nd NO_TOOL_CALL -> continue (stopRetries becomes 2, auditDispatched stays false)
-  local out_try2
-  out_try2=$(printf '%s\n' "$stop_no_tool" | "$STOP_GATE")
-  assert_json_field "$out_try2" ".decision" "continue" "2nd NO_TOOL_CALL must return continue"
-  assert_json_field "$out_try2" ".reason" "$EXPECTED_STOP_REASON" "2nd NO_TOOL_CALL reason must match contract"
-  assert_json_field "$repo/.harness/state/main/pr-audit-pending.json" ".stopRetries" "2" "stopRetries must increment to 2"
-  assert_json_field "$repo/.harness/state/main/pr-audit-pending.json" ".auditDispatched" "false" "auditDispatched must remain false after 2nd NO_TOOL_CALL"
-
-  # 6. 3rd NO_TOOL_CALL -> {} (escape hatch at stopRetries >= 2)
-  local out_try3
-  out_try3=$(printf '%s\n' "$stop_no_tool" | "$STOP_GATE" | jq -c .)
-  assert_eq "{}" "$out_try3" "3rd NO_TOOL_CALL must return {} to prevent infinite loop"
-
-  # 7. Re-create pending PR audit and clear via stamp-gate.sh clear-pr-audit -> 1st NO_TOOL_CALL returns {}
-  printf '%s\n' "$pr_create_payload" | "$POST_COMMAND_HOOKS" >/dev/null
-  assert_json_field "$repo/.harness/state/main/pr-audit-pending.json" ".stopRetries" "0" "Re-seeded stopRetries is 0"
-
-  "$STAMP_GATE" clear-pr-audit --workspace "$repo"
-  local out_after_clear
-  out_after_clear=$(printf '%s\n' "$stop_no_tool" | "$STOP_GATE" | jq -c .)
-  assert_eq "{}" "$out_after_clear" "After clear-pr-audit, 1st NO_TOOL_CALL must return {}"
+# Seed pr-audit-pending.json the way post-command-hooks.sh writes it after `gh pr create`.
+seed_pr_audit_pending() {
+  local state_dir="$1" session_id="$2" dispatched="${3:-false}"
+  mkdir -p "$state_dir"
+  jq -nc --arg sid "$session_id" --argjson disp "$dispatched" \
+    '{prUrl: "https://github.com/alps/harness/pull/15", sessionId: $sid, auditDispatched: $disp, stopRetries: 0}' \
+    > "$state_dir/pr-audit-pending.json"
 }
 
-test_stop_gate_allows_async_wait_when_pr_auditor_dispatched() {
-  [ -x "$PRE_SUBAGENT_GUARD" ] || { echo "pre-subagent-guard.sh missing or not executable: $PRE_SUBAGENT_GUARD" >&2; return 1; }
+test_stop_gate_blocks_twice_then_releases_and_clears() {
   [ -x "$STOP_GATE" ] || { echo "stop-gate.sh missing or not executable: $STOP_GATE" >&2; return 1; }
+  export HARNESS_DISABLE_DAEMON=1
 
   local repo
   repo=$(make_temp_repo)
   local pending_file="$repo/.harness/state/main/pr-audit-pending.json"
-  local stop_no_tool
-  stop_no_tool=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], terminationReason: "NO_TOOL_CALL"}')
 
-  # 1. Trigger post-command-hooks.sh on gh pr create -> stopRetries=0, auditDispatched=false
-  local pr_create_payload
-  pr_create_payload=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    toolCall: {
-      name: "run_command",
-      args: {CommandLine: "gh pr create --fill"}
-    },
-    toolOutput: {output: "https://github.com/alps/harness/pull/77\n"}
-  }')
-  printf '%s\n' "$pr_create_payload" | "$POST_COMMAND_HOOKS" >/dev/null
-  assert_json_field "$pending_file" ".stopRetries" "0" "Initial stopRetries must be 0"
-  assert_json_field "$pending_file" ".auditDispatched" "false" "Initial auditDispatched must be false"
+  local stop_in
+  stop_in=$(jq -nc --arg ws "$repo" '{cwd: $ws, session_id: "sess-pr", hook_event_name: "Stop", stop_hook_active: false}')
 
-  # 2. Dispatching pr-auditor flips auditDispatched=true while preserving stopRetries and prUrl
-  local p_pr_auditor
-  p_pr_auditor=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    toolCall: {
-      name: "invoke_subagent",
-      args: {
-        TypeName: "pr-auditor",
-        Role: "PR #77 Auditor",
-        Prompt: "Audit PR #77."
-      }
-    }
-  }')
-  local out_pr_auditor
-  out_pr_auditor=$(printf '%s\n' "$p_pr_auditor" | "$PRE_SUBAGENT_GUARD")
-  assert_json_field "$out_pr_auditor" ".decision" "allow" "pr-auditor invocation must be allowed"
-  assert_json_field "$pending_file" ".auditDispatched" "true" "pr-auditor invocation must set auditDispatched=true"
-  assert_json_field "$pending_file" ".stopRetries" "0" "stopRetries must remain 0 after pr-auditor dispatch"
-  assert_json_field "$pending_file" ".prUrl" "https://github.com/alps/harness/pull/77" "prUrl must be preserved"
+  # 1. No pr-audit-pending.json -> returns {}
+  local out_initial
+  out_initial=$(printf '%s\n' "$stop_in" | "$STOP_GATE" | jq -c .)
+  assert_eq "{}" "$out_initial" "Stop gate without pending PR audit must return {}"
 
-  # 3. 1st NO_TOOL_CALL immediately returns {} without touching stopRetries
+  # 2. Pending opened by sess-pr: 1st Stop -> block (stopRetries becomes 1)
+  seed_pr_audit_pending "$repo/.harness/state/main" "sess-pr"
+  local out_try1
+  out_try1=$(printf '%s\n' "$stop_in" | "$STOP_GATE")
+  assert_json_field "$out_try1" ".decision" "block" "1st Stop must return block"
+  assert_json_field "$out_try1" ".reason" "$EXPECTED_STOP_REASON" "1st Stop reason must match contract"
+  assert_json_field "$pending_file" ".stopRetries" "1" "stopRetries must increment to 1"
+  assert_json_field "$pending_file" ".auditDispatched" "false" "auditDispatched must remain false"
+  assert_json_field "$pending_file" ".prUrl" "https://github.com/alps/harness/pull/15" "prUrl must be preserved"
+
+  # 3. stop_hook_active:true does not change the decision (2nd Stop -> block, stopRetries 2)
+  local stop_active out_try2
+  stop_active=$(jq -nc --arg ws "$repo" '{cwd: $ws, session_id: "sess-pr", hook_event_name: "Stop", stop_hook_active: true}')
+  out_try2=$(printf '%s\n' "$stop_active" | "$STOP_GATE")
+  assert_json_field "$out_try2" ".decision" "block" "stop_hook_active:true must not change the decision"
+  assert_json_field "$out_try2" ".reason" "$EXPECTED_STOP_REASON" "2nd Stop reason must match contract"
+  assert_json_field "$pending_file" ".stopRetries" "2" "stopRetries must increment to 2"
+
+  # 4. 3rd Stop -> {} (escape hatch at stopRetries >= 2)
+  local out_try3
+  out_try3=$(printf '%s\n' "$stop_in" | "$STOP_GATE" | jq -c .)
+  assert_eq "{}" "$out_try3" "3rd Stop must return {} to prevent infinite loop"
+
+  # 5. Re-seeded pending cleared via stamp-gate.sh clear-pr-audit -> Stop returns {}
+  seed_pr_audit_pending "$repo/.harness/state/main" "sess-pr"
+  "$STAMP_GATE" clear-pr-audit --workspace "$repo"
+  local out_after_clear
+  out_after_clear=$(printf '%s\n' "$stop_in" | "$STOP_GATE" | jq -c .)
+  assert_eq "{}" "$out_after_clear" "After clear-pr-audit, Stop must return {}"
+}
+
+test_stop_gate_allows_async_wait_when_pr_auditor_dispatched() {
+  [ -x "$STOP_GATE" ] || { echo "stop-gate.sh missing or not executable: $STOP_GATE" >&2; return 1; }
+  export HARNESS_DISABLE_DAEMON=1
+
+  local repo
+  repo=$(make_temp_repo)
+  local pending_file="$repo/.harness/state/main/pr-audit-pending.json"
+
+  # pr-auditor already dispatched (auditDispatched=true) -> Stop returns {} without touching stopRetries
+  seed_pr_audit_pending "$repo/.harness/state/main" "sess-pr" true
   local out_async_wait
-  out_async_wait=$(printf '%s\n' "$stop_no_tool" | "$STOP_GATE" | jq -c .)
+  out_async_wait=$(jq -nc --arg ws "$repo" '{cwd: $ws, session_id: "sess-pr"}' | "$STOP_GATE" | jq -c .)
   assert_eq "{}" "$out_async_wait" "stop-gate must return {} immediately while pr-auditor is dispatched"
   assert_json_field "$pending_file" ".stopRetries" "0" "stopRetries must not increment when auditDispatched=true"
 
-  # 4. Re-seed pending state; test unrelated self, unregistered self PR audit, and dispatched self PR audit
-  printf '%s\n' "$pr_create_payload" | "$POST_COMMAND_HOOKS" >/dev/null
-  assert_json_field "$pending_file" ".auditDispatched" "false" "Re-seeded auditDispatched must be false"
-
-  # (a) Unrelated self worker must NOT set auditDispatched=true (even if prompt mentions pr-audit-pending or clear-pr-audit)
-  "$STAMP_GATE" dispatch --role "Formatter Worker" --type "self" --tier "bounded_execution" --workspace "$repo"
-  local p_unrelated_self
-  p_unrelated_self=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    toolCall: {
-      name: "invoke_subagent",
-      args: {
-        TypeName: "self",
-        Role: "Formatter Worker",
-        Prompt: "Format files and check pr-audit-pending / clear-pr-audit docs."
-      }
-    }
-  }')
-  local out_unrelated
-  out_unrelated=$(printf '%s\n' "$p_unrelated_self" | "$PRE_SUBAGENT_GUARD")
-  assert_json_field "$out_unrelated" ".decision" "allow" "Dispatched unrelated self worker must be allowed"
-  assert_json_field "$pending_file" ".auditDispatched" "false" "Unrelated self worker mentioning pr-audit-pending must leave auditDispatched=false"
-
-  # (b) Unregistered self PR audit must be denied and must NOT set auditDispatched=true
-  local p_unreg_self_pr
-  p_unreg_self_pr=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    toolCall: {
-      name: "invoke_subagent",
-      args: {
-        TypeName: "self",
-        Role: "PR Auditor",
-        Prompt: "Execute review-pr and clear-pr-audit."
-      }
-    }
-  }')
-  local out_unreg_self_pr
-  out_unreg_self_pr=$(printf '%s\n' "$p_unreg_self_pr" | "$PRE_SUBAGENT_GUARD")
-  assert_json_field "$out_unreg_self_pr" ".decision" "deny" "Unregistered self PR auditor must be denied"
-  assert_json_field "$pending_file" ".auditDispatched" "false" "Denied self PR auditor must leave auditDispatched=false"
-
-  # (c) Dispatched self PR auditor sets auditDispatched=true and allows immediate {} stop
-  "$STAMP_GATE" dispatch --role "Async PR Auditor" --type "self" --tier "critical_architecture_or_audit" --workspace "$repo"
-  local p_dispatched_self_pr
-  p_dispatched_self_pr=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    toolCall: {
-      name: "invoke_subagent",
-      args: {
-        TypeName: "self",
-        Role: "Async PR Auditor",
-        Prompt: "Execute review-pr and clear-pr-audit."
-      }
-    }
-  }')
-  local out_dispatched_self_pr
-  out_dispatched_self_pr=$(printf '%s\n' "$p_dispatched_self_pr" | "$PRE_SUBAGENT_GUARD")
-  assert_json_field "$out_dispatched_self_pr" ".decision" "allow" "Dispatched self PR auditor must be allowed"
-  assert_json_field "$pending_file" ".auditDispatched" "true" "Dispatched self PR auditor must set auditDispatched=true"
-
-  local out_async_self_wait
-  out_async_self_wait=$(printf '%s\n' "$stop_no_tool" | "$STOP_GATE" | jq -c .)
-  assert_eq "{}" "$out_async_self_wait" "stop-gate must return {} immediately after self PR auditor dispatch"
-  assert_json_field "$pending_file" ".stopRetries" "0" "stopRetries must stay 0 after self PR auditor dispatch"
-
-  # 5. clear-pr-audit removes pr-audit-pending.json cleanly
+  # clear-pr-audit removes pr-audit-pending.json cleanly
   "$STAMP_GATE" clear-pr-audit --workspace "$repo"
   [ ! -f "$pending_file" ] || { echo "clear-pr-audit must remove pr-audit-pending.json" >&2; return 1; }
 }
@@ -1059,7 +946,8 @@ PYEOF
   assert_json_field "$wt_ios/.harness/state/feat-ios/subagent-dispatch.json" '.entries["Shared Implementer"].consumed' "true"
 }
 
-test_conversation_id_isolated_pr_audit_and_stop_gate() {
+test_session_id_isolated_pr_audit_and_stop_gate() {
+  export HARNESS_DISABLE_DAEMON=1
   local main_repo wt_parent wt_backend
   main_repo=$(make_temp_repo)
   echo "init" > "$main_repo/README.md"
@@ -1070,58 +958,33 @@ test_conversation_id_isolated_pr_audit_and_stop_gate() {
   echo "$wt_parent" >> "$_HARNESS_TEMP_TRACKER"
   wt_backend="$wt_parent/kedo-backend"
   git -C "$main_repo" worktree add "$wt_backend" -b "feat/backend" --quiet
+  enable_harness_plugin "$wt_backend"
 
-  # 1. post-command on cd <wt_backend> && gh pr create saves pr-audit-pending.json in wt_backend with conversationId
-  local p_post_pr pending_be
-  p_post_pr=$(jq -nc --arg ws "$main_repo" --arg cmd "cd \"$wt_backend\" && gh pr create --fill" '{
-    workspacePaths: [$ws],
-    conversationId: "conv-backend",
-    toolCall: {name: "run_command", args: {CommandLine: $cmd}},
-    toolOutput: {output: "https://github.com/org/kedo/pull/88"}
-  }')
-  printf '%s\n' "$p_post_pr" | "$POST_COMMAND_HOOKS" >/dev/null
+  # 1. PR opened in wt_backend by sess-backend
+  local pending_be
   pending_be="$wt_backend/.harness/state/feat-backend/pr-audit-pending.json"
-  [ -f "$pending_be" ] || { echo "Expected pr-audit-pending.json in wt_backend" >&2; return 1; }
-  assert_json_field "$pending_be" ".conversationId" "conv-backend"
+  seed_pr_audit_pending "$wt_backend/.harness/state/feat-backend" "sess-backend"
 
-  # 2. Parallel sibling conversations are NOT blocked
-  local cid out_other
-  for cid in conv-admin conv-ios conv-android; do
-    out_other=$(jq -nc --arg ws "$main_repo" --arg cid "$cid" \
-      '{workspacePaths: [$ws], conversationId: $cid, terminationReason: "NO_TOOL_CALL"}' | "$STOP_GATE" | jq -c .)
-    assert_eq "{}" "$out_other" "Unrelated conversation '$cid' must not be blocked"
+  # 2. Parallel sibling sessions are NOT blocked
+  local sid out_other
+  for sid in sess-admin sess-ios sess-android; do
+    out_other=$(jq -nc --arg ws "$main_repo" --arg sid "$sid" '{cwd: $ws, session_id: $sid}' | "$STOP_GATE" | jq -c .)
+    assert_eq "{}" "$out_other" "Unrelated session '$sid' must not be blocked"
   done
   assert_json_field "$pending_be" ".stopRetries" "0"
 
-  # 3. Matching conversationId IS blocked
+  # 3. Matching session_id IS blocked
   local out_match
-  out_match=$(jq -nc --arg ws "$main_repo" \
-    '{workspacePaths: [$ws], conversationId: "conv-backend", terminationReason: "NO_TOOL_CALL"}' | "$STOP_GATE")
-  assert_json_field "$out_match" ".decision" "continue"
+  out_match=$(jq -nc --arg ws "$main_repo" '{cwd: $ws, session_id: "sess-backend"}' | "$STOP_GATE")
+  assert_json_field "$out_match" ".decision" "block"
+  assert_json_field "$out_match" ".reason" "$EXPECTED_STOP_REASON"
   assert_json_field "$pending_be" ".stopRetries" "1"
 
-  # 4. pr-auditor from a different conversation must not clear conv-backend's flag; matching conv-backend must set auditDispatched=true
-  local p_other_auditor p_match_auditor
-  p_other_auditor=$(jq -nc --arg ws "$main_repo" '{
-    workspacePaths: [$ws],
-    conversationId: "conv-other",
-    toolCall: {name: "invoke_subagent", args: {TypeName: "pr-auditor", Role: "Other PR Audit", Prompt: "Audit other."}}
-  }')
-  printf '%s\n' "$p_other_auditor" | "$PRE_SUBAGENT_GUARD" >/dev/null
-  assert_json_field "$pending_be" ".auditDispatched" "false" "Other conversation pr-auditor must not flip conv-backend auditDispatched"
-
-  p_match_auditor=$(jq -nc --arg ws "$main_repo" '{
-    workspacePaths: [$ws],
-    conversationId: "conv-backend",
-    toolCall: {name: "invoke_subagent", args: {TypeName: "pr-auditor", Role: "Backend PR Audit", Prompt: "Audit PR #88."}}
-  }')
-  printf '%s\n' "$p_match_auditor" | "$PRE_SUBAGENT_GUARD" >/dev/null
-  assert_json_field "$pending_be" ".auditDispatched" "true"
-
+  # 4. Once the audit is dispatched the matching session may stop
+  jq '.auditDispatched = true' "$pending_be" > "$pending_be.tmp" && mv "$pending_be.tmp" "$pending_be"
   local out_after_dispatch
-  out_after_dispatch=$(jq -nc --arg ws "$main_repo" \
-    '{workspacePaths: [$ws], conversationId: "conv-backend", terminationReason: "NO_TOOL_CALL"}' | "$STOP_GATE" | jq -c .)
-  assert_eq "{}" "$out_after_dispatch" "stop-gate must allow async wait after matching pr-auditor dispatch"
+  out_after_dispatch=$(jq -nc --arg ws "$main_repo" '{cwd: $ws, session_id: "sess-backend"}' | "$STOP_GATE" | jq -c .)
+  assert_eq "{}" "$out_after_dispatch" "stop-gate must allow async wait after pr-auditor dispatch"
 
   # 5. clear-pr-audit clears dispatched sibling pending file cleanly
   "$STAMP_GATE" clear-pr-audit --workspace "$main_repo"
@@ -1614,36 +1477,6 @@ agent(prompt="Scan", model=m)' \
     toolCall: {name: "run_workflow", args: {Description: "External path", ScriptPath: $sp}}
   }' | "$PRE_SUBAGENT_GUARD")
   assert_json_field "$out_wf_ext" ".decision" "deny" "run_workflow ScriptPath outside workspace denied"
-}
-
-test_stop_gate_ignores_error_termination_without_quota_state() {
-  export HARNESS_DISABLE_DAEMON=1
-  local repo
-  repo=$(make_temp_repo)
-
-  # 1. Quota-like ERROR termination returns {} and never creates .harness/state/swarm
-  local out_quota
-  out_quota=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    conversationId: "conv-err",
-    lastUserInput: "/swarm continue task",
-    modelName: "gemini-4-neon-high",
-    terminationReason: "ERROR",
-    error: "RESOURCE_EXHAUSTED: 5-hour quota exceeded. Resets at 2030-11-27T04:00:00Z"
-  }' | "$STOP_GATE" | jq -c .)
-  assert_eq "{}" "$out_quota" "Stop gate must return {} on quota ERROR"
-  [ ! -d "$repo/.harness/state/swarm" ] || { echo "Stop gate must not create .harness/state/swarm on ERROR" >&2; return 1; }
-
-  # 2. Non-quota ERROR termination also returns {} without creating .harness/state/swarm
-  local out_net
-  out_net=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    conversationId: "conv-err",
-    terminationReason: "ERROR",
-    error: "TCP connection reset by peer"
-  }' | "$STOP_GATE" | jq -c .)
-  assert_eq "{}" "$out_net" "Stop gate must return {} on non-quota ERROR"
-  [ ! -d "$repo/.harness/state/swarm" ] || { echo "Stop gate must not create .harness/state/swarm on ERROR" >&2; return 1; }
 }
 
 run_tests
