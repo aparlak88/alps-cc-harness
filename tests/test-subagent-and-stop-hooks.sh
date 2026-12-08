@@ -235,7 +235,8 @@ test_parent_model_routing_table() {
     done
   done
 
-  # Session id mismatch -> unset parent -> haiku/unset column
+  # Session id mismatch with no hook/env/settings model -> unset parent -> haiku/unset column
+  unset ANTHROPIC_MODEL
   seed_parent_session "$repo" "sess-other" "claude-opus-5-5"
   "$STAMP_GATE" dispatch --role "Unset Bounded" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
   out=$(agent_payload "$repo" "general-purpose" "Unset Bounded" "Do work." "" "sess-mine" | "$PRE_SUBAGENT_GUARD")
@@ -283,6 +284,35 @@ test_parent_model_survives_branch_and_worktree_switch() {
   "$STAMP_GATE" dispatch --role "Worktree Worker" --type "general-purpose" --tier "bounded_execution" --workspace "$wt"
   out=$(agent_payload "$wt" "general-purpose" "Worktree Worker" "Do work." "" "sess-switch" | "$PRE_SUBAGENT_GUARD")
   assert_json_field "$out" ".hookSpecificOutput.updatedInput.model" "opus" "Opus parent is found from a linked worktree (bounded -> opus)"
+}
+
+test_parent_model_fallback_and_invalid_tier() {
+  [ -x "$PRE_SUBAGENT_GUARD" ] || { echo "pre-subagent-guard.sh missing or not executable: $PRE_SUBAGENT_GUARD" >&2; return 1; }
+  export HARNESS_DISABLE_DAEMON=1
+  unset ANTHROPIC_MODEL
+
+  local repo out
+  repo=$(make_temp_repo)
+
+  # Resumed/evicted session: no parent-session.json entry -> fall back to the hook input model
+  "$STAMP_GATE" dispatch --role "Resumed Worker" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
+  out=$(agent_payload "$repo" "general-purpose" "Resumed Worker" "Do work." "" "sess-resumed" \
+    | jq -c '. + {model: "claude-opus-5-5"}' | "$PRE_SUBAGENT_GUARD")
+  assert_json_field "$out" ".hookSpecificOutput.updatedInput.model" "opus" "Missing session entry falls back to the hook input model (opus parent, bounded -> opus)"
+
+  # ... then to ANTHROPIC_MODEL
+  "$STAMP_GATE" dispatch --role "Env Worker" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
+  out=$(agent_payload "$repo" "general-purpose" "Env Worker" "Do work." "" "sess-resumed" | ANTHROPIC_MODEL=claude-opus-5-5 "$PRE_SUBAGENT_GUARD")
+  assert_json_field "$out" ".hookSpecificOutput.updatedInput.model" "opus" "Missing session entry falls back to ANTHROPIC_MODEL"
+
+  # A hand-edited tier outside the routing table is denied instead of crashing
+  "$STAMP_GATE" dispatch --role "Bad Tier" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
+  local df
+  df=$(find "$repo/.harness/state" -name subagent-dispatch.json | head -1)
+  jq '(.entries["Bad Tier"].tier) = "bogus_tier" | (.pendingQueues["Bad Tier"] // []) |= map(.tier = "bogus_tier")' "$df" > "$df.tmp" && mv "$df.tmp" "$df"
+  out=$(agent_payload "$repo" "general-purpose" "Bad Tier" "Do work." "" "sess-resumed" | "$PRE_SUBAGENT_GUARD")
+  assert_eq "deny" "$(hook_decision "$out")" "Unknown tier must be denied"
+  assert_contains "$out" "geçersiz tier" "Deny reason must name the invalid tier"
 }
 
 test_fable_parent_never_routes_fable() {

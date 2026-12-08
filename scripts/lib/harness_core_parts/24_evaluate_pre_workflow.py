@@ -42,7 +42,8 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
     args = hook_tool_input(hook_input)
 
     cur_conv = hook_session_id(hook_input)
-    parent_model = read_parent_session(workspace, cur_conv)
+    # Resumed sessions or entries evicted from parent-session.json fall back to the hook/env/settings model.
+    parent_model = read_parent_session(workspace, cur_conv) or read_parent_model(hook_input, workspace)
     parent_effort = detect_parent_effort_hint(read_effort_level(hook_input))
     type_name = str(args.get("subagent_type") or "")
     # Claude Code exposes plugin agents as ``<plugin>:<agent>`` (e.g. ``alps-cc-harness:pr-auditor``).
@@ -147,6 +148,16 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
             effective_tier = "multi_module_integration"
         if effort in ("LOW", "MEDIUM"):
             effort = "HIGH"
+
+    if effective_tier and effective_tier not in ROUTING_TABLE:
+        return {
+            "decision": "deny",
+            "reason": (
+                f"Alt ajan çağrısı reddedildi ('{type_name}' / Role: '{role}'): "
+                f"subagent-dispatch.json kaydı geçersiz tier ('{entry_tier}') içeriyor. "
+                f"`\"{PLUGIN_ROOT}/scripts/stamp-gate.sh\" dispatch --role \"{role}\" --type \"{type_name}\" --tier <katman>` ile kaydı yenileyin."
+            ),
+        }
 
     if effective_tier and (classify_parent_model(parent_model) != "unset" or effective_tier != entry_tier):
         model = resolve_subagent_model(parent_model, effective_tier, parent_effort)
