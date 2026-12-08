@@ -104,10 +104,10 @@ test_session_start_notice_names_stale_mutation_stamp() {
     prReviewStampStatus: "fresh", prReviewStampValid: true, prReviewStampSha: "abc",
     uiStampStatus: "missing", uiStampValid: false, uiStampSha: "",
     mutationStampStatus: "stale", mutationStampValid: false, mutationStampSha: "000",
-    prePrCircuitBreakerTripped: false, prAuditPending: false, prAuditConversationId: ""
+    prePrCircuitBreakerTripped: false, prAuditPending: false, prAuditSessionId: ""
   }' > "$r/.harness/cache/tree-state.json"
   local msg
-  msg=$(jq -nc --arg ws "$r" '{workspacePaths: [$ws]}' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  msg=$(jq -nc --arg ws "$r" '{cwd: $ws}' | "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext')
   assert_contains "$msg" "[DAEMON STAMP NOTICE]" "stale mutation stamp must emit stamp notice"
   assert_contains "$msg" "mutation" "notice must name mutation"
 }

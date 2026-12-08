@@ -24,13 +24,13 @@ test_session_start_injects_status_and_respects_harness_ignore() {
 
   # 1. Normal session start with missing canon and missing graphify
   local payload
-  payload=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}')
+  payload=$(jq -nc --arg ws "$repo" '{cwd: $ws}')
   local out
   out=$(printf '%s' "$payload" | "$SESSION_START")
 
   # Verify nested protojson schema: .injectSteps[0].systemMessage.systemMessage
   local msg
-  msg=$(printf '%s' "$out" | jq -r '.injectSteps[0].systemMessage.systemMessage // empty')
+  msg=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // empty')
   [ -n "$msg" ] || { echo "Expected nested .injectSteps[0].systemMessage.systemMessage to be non-empty, got: $out" >&2; return 1; }
 
   assert_contains "$msg" "feature/auth-service" "Must contain active branch name"
@@ -49,32 +49,32 @@ test_session_start_injects_status_and_respects_harness_ignore() {
   echo '{"nodes":[],"edges":[]}' > "$repo/graphify-out/graph.json"
 
   out=$(printf '%s' "$payload" | "$SESSION_START")
-  msg=$(printf '%s' "$out" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  msg=$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')
   assert_contains "$msg" "glossary.md: present" "Must report glossary present"
   assert_contains "$msg" "flows.md: present" "Must report flows present"
   assert_contains "$msg" "lessons.md: present" "Must report lessons present"
   assert_contains "$msg" "Graphify Status: present" "Must report graphify present"
 
-  # 2b. Active modelName in HOOK_INPUT is surfaced with classified Gemini 4 / Orchestrator family
+  # 2b. Active model in HOOK_INPUT is surfaced with classified Gemini 4 / Orchestrator family
   local model_payload model_out model_msg
-  model_payload=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], modelName: "gemini-4-carbon-high"}')
+  model_payload=$(jq -nc --arg ws "$repo" '{cwd: $ws, model: "gemini-4-carbon-high"}')
   model_out=$(printf '%s' "$model_payload" | "$SESSION_START")
-  model_msg=$(printf '%s' "$model_out" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  model_msg=$(printf '%s' "$model_out" | jq -r '.hookSpecificOutput.additionalContext')
   assert_contains "$model_msg" "Active Session Model: gemini-4-carbon-high (family: carbon)" "SessionStart must surface active modelName and family"
 
   # 3. Test missing CLI warning via HARNESS_CHECK_BINS
   local warned_out
   warned_out=$(printf '%s' "$payload" | HARNESS_CHECK_BINS="nonexistent_harness_binary_123" "$SESSION_START")
   local warned_msg
-  warned_msg=$(printf '%s' "$warned_out" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  warned_msg=$(printf '%s' "$warned_out" | jq -r '.hookSpecificOutput.additionalContext')
   assert_contains "$warned_msg" "nonexistent_harness_binary_123" "Must warn about missing required binary"
   assert_contains "$warned_msg" "harness-doctor.sh" "Must suggest harness-doctor.sh"
 
-  # 4. Respect .harness-ignore -> returns {}
-  touch "$repo/.harness-ignore"
+  # 4. Plugin not enabled for the project -> returns {}
+  printf '{}\n' > "$repo/.claude/settings.json"
   local ignored_out
   ignored_out=$(printf '%s' "$payload" | "$SESSION_START")
-  assert_eq "{}" "$ignored_out" "Must return {} immediately when .harness-ignore is present"
+  assert_eq "{}" "$ignored_out" "Must return {} immediately when the plugin is not enabled"
 }
 
 test_main_branch_blocks_src_edit_but_allows_spec_and_canon_draft() {
@@ -900,7 +900,7 @@ test_session_start_branch_guard_and_detached_head() {
 
   # 1. Unborn main -> no Swarm Worker Mode, no [BRANCH GUARD], no [DETACHED HEAD]
   local msg_unborn
-  msg_unborn=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  msg_unborn=$(jq -nc --arg ws "$repo" '{cwd: $ws}' | "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext')
   assert_not_contains "$msg_unborn" "Swarm Worker Mode" "SessionStart must not emit Swarm Worker Mode protocol"
   assert_not_contains "$msg_unborn" "[BRANCH GUARD]" "Unborn main must not emit [BRANCH GUARD]"
   assert_not_contains "$msg_unborn" "[DETACHED HEAD]" "Unborn main must not emit [DETACHED HEAD]"
@@ -910,7 +910,7 @@ test_session_start_branch_guard_and_detached_head() {
   git -C "$repo" add README.md
   git -C "$repo" commit -m "chore: init" --quiet
   local msg_main
-  msg_main=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  msg_main=$(jq -nc --arg ws "$repo" '{cwd: $ws}' | "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext')
   assert_not_contains "$msg_main" "Swarm Worker Mode"
   assert_contains "$msg_main" "[BRANCH GUARD]" "Committed main must emit [BRANCH GUARD]"
   assert_not_contains "$msg_main" "[DETACHED HEAD]"
@@ -918,7 +918,7 @@ test_session_start_branch_guard_and_detached_head() {
   # 3. Detached HEAD -> [DETACHED HEAD] present, no [BRANCH GUARD]
   git -C "$repo" checkout --detach --quiet
   local msg_detached
-  msg_detached=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  msg_detached=$(jq -nc --arg ws "$repo" '{cwd: $ws}' | "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext')
   assert_not_contains "$msg_detached" "Swarm Worker Mode"
   assert_contains "$msg_detached" "[DETACHED HEAD]" "Detached HEAD must emit [DETACHED HEAD]"
   assert_not_contains "$msg_detached" "[BRANCH GUARD]"
@@ -926,7 +926,7 @@ test_session_start_branch_guard_and_detached_head() {
   # 4. Feature branch -> neither [BRANCH GUARD] nor [DETACHED HEAD]
   git -C "$repo" checkout -b "feat/branch-session" --quiet
   local msg_feat
-  msg_feat=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  msg_feat=$(jq -nc --arg ws "$repo" '{cwd: $ws}' | "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext')
   assert_not_contains "$msg_feat" "Swarm Worker Mode"
   assert_not_contains "$msg_feat" "[BRANCH GUARD]" "Feature branch must not emit [BRANCH GUARD]"
   assert_not_contains "$msg_feat" "[DETACHED HEAD]" "Feature branch must not emit [DETACHED HEAD]"
@@ -935,7 +935,7 @@ test_session_start_branch_guard_and_detached_head() {
   local nongit_dir msg_nongit
   nongit_dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-nongit.XXXXXX")
   echo "$nongit_dir" >> "$_HARNESS_TEMP_TRACKER"
-  msg_nongit=$(jq -nc --arg ws "$nongit_dir" '{workspacePaths: [$ws]}' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  msg_nongit=$(jq -nc --arg ws "$nongit_dir" '{cwd: $ws}' | "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext')
   assert_not_contains "$msg_nongit" "Swarm Worker Mode"
   assert_not_contains "$msg_nongit" "[BRANCH GUARD]" "Non-git directory must not emit [BRANCH GUARD]"
   assert_not_contains "$msg_nongit" "[DETACHED HEAD]" "Non-git directory must not emit [DETACHED HEAD]"
@@ -984,126 +984,54 @@ test_impeccable_workspace_paths_and_session_start_ui_status() {
 
   # 3. SessionStart UI Gate status: dormant -> advisory -> active
   local msg_dormant msg_advisory msg_active
-  msg_dormant=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' \
+  msg_dormant=$(jq -nc --arg ws "$repo" '{cwd: $ws}' \
     | HARNESS_CONFIG_DIR="$mock_cfg" env -u HARNESS_IMPECCABLE_SKILL_DIR -u HARNESS_IMPECCABLE_BIN "$SESSION_START" \
-    | jq -r '.injectSteps[0].systemMessage.systemMessage')
+    | jq -r '.hookSpecificOutput.additionalContext')
   assert_contains "$msg_dormant" "Impeccable UI Gate: dormant"
   assert_not_contains "$msg_dormant" "[UI ADVISORY]"
 
   mkdir -p "$repo/src"
   echo "export const App = () => <main />;" > "$repo/src/App.tsx"
 
-  msg_advisory=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' \
+  msg_advisory=$(jq -nc --arg ws "$repo" '{cwd: $ws}' \
     | HARNESS_CONFIG_DIR="$mock_cfg" env -u HARNESS_IMPECCABLE_SKILL_DIR -u HARNESS_IMPECCABLE_BIN "$SESSION_START" \
-    | jq -r '.injectSteps[0].systemMessage.systemMessage')
+    | jq -r '.hookSpecificOutput.additionalContext')
   assert_contains "$msg_advisory" "Impeccable UI Gate: advisory"
   assert_contains "$msg_advisory" "[UI ADVISORY]"
 
-  msg_active=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' \
+  msg_active=$(jq -nc --arg ws "$repo" '{cwd: $ws}' \
     | HARNESS_CONFIG_DIR="$mock_cfg" HARNESS_IMPECCABLE_SKILL_DIR="$mock_skill" "$SESSION_START" \
-    | jq -r '.injectSteps[0].systemMessage.systemMessage')
+    | jq -r '.hookSpecificOutput.additionalContext')
   assert_contains "$msg_active" "Impeccable UI Gate: active"
   assert_not_contains "$msg_active" "[UI ADVISORY]"
 }
 
-test_session_start_model_deprecation_warnings() {
-  local repo
-  repo=$(make_temp_repo)
-
-  local m
-  for m in "gemini-4-argon-high" "Orchestrator (Argon)" "gemini-3.8-flash-low" "gpt-oss-120b-medium" "Claude 4.6 Sonnet"; do
-    local out msg
-    out=$(jq -nc --arg ws "$repo" --arg mn "$m" '{workspacePaths: [$ws], modelName: $mn}' | "$SESSION_START")
-    msg=$(printf '%s\n' "$out" | jq -r '.injectSteps[0].systemMessage.systemMessage')
-    assert_contains "$msg" "[MODEL DEPRECATION WARNING]" "SessionStart warns on deprecated model: $m"
-    assert_contains "$msg" "2026-11-30" "SessionStart includes retirement date for: $m"
-  done
-
-  for m in "Gemini 4 Neon (Extra)" "gemini-4-carbon-high" "gemini-4-hydrogen-xhigh" "Orchestrator (Neon)" "Claude Opus 5.5 (Thinking)"; do
-    local out_ok msg_ok
-    out_ok=$(jq -nc --arg ws "$repo" --arg mn "$m" '{workspacePaths: [$ws], modelName: $mn}' | "$SESSION_START")
-    msg_ok=$(printf '%s\n' "$out_ok" | jq -r '.injectSteps[0].systemMessage.systemMessage')
-    assert_not_contains "$msg_ok" "[MODEL DEPRECATION WARNING]" "SessionStart does not warn on active model: $m"
-  done
-}
-
-test_session_start_emits_swarm_unsupported_on_slash_swarm() {
+test_session_start_records_parent_model_without_deprecation_warning() {
   export HARNESS_DISABLE_DAEMON=1
   local repo
   repo=$(make_temp_repo)
 
-  echo "init" > "$repo/README.md"
-  git -C "$repo" add README.md
-  git -C "$repo" commit -m "chore: init" --quiet
-  git -C "$repo" checkout -b "feat/no-swarm" --quiet
+  local out msg
+  out=$(jq -nc --arg ws "$repo" '{cwd: $ws, session_id: "sess-model", model: "claude-opus-5-5"}' | "$SESSION_START")
+  msg=$(printf '%s\n' "$out" | jq -r '.hookSpecificOutput.additionalContext')
+  assert_json_field "$out" ".hookSpecificOutput.hookEventName" "SessionStart"
+  assert_contains "$msg" "Active Session Model: claude-opus-5-5 (family: claude_opus)" "SessionStart must surface the input model and family"
+  assert_not_contains "$msg" "[MODEL DEPRECATION WARNING]" "SessionStart must not emit deprecation warnings"
+  assert_not_contains "$msg" "[SWARM UNSUPPORTED]" "SessionStart must not emit swarm lines"
+  assert_not_contains "$msg" "Swarm Worker Mode" "SessionStart must not emit swarm lines"
+  assert_json_field "$repo/.harness/state/main/parent-session.json" ".sessionId" "sess-model" "parent-session.json must store the session id"
+  assert_json_field "$repo/.harness/state/main/parent-session.json" ".model" "claude-opus-5-5" "parent-session.json must store the input model"
 
-  # 1. Explicit /swarm slash command emits [SWARM UNSUPPORTED] and omits legacy Swarm lines
+  # /swarm in the prompt no longer produces any notice
   local msg_slash
-  msg_slash=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    conversationId: "conv-slash",
-    lastUserInput: "/swarm refactor auth module"
-  }' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
-  assert_contains "$msg_slash" "[SWARM UNSUPPORTED] Bu harness'ın kurulu olduğu projelerde swarm kullanımı desteklenmiyor."
-  assert_contains "$msg_slash" "Standart Faz 2 (jev_classify) iş akışı üzerinden ilerleyin."
-  assert_not_contains "$msg_slash" "Swarm Worker Mode"
-  assert_not_contains "$msg_slash" "SWARM COORDINATOR MODE"
-  assert_not_contains "$msg_slash" "SWARM QUOTA WAIT"
+  msg_slash=$(jq -nc --arg ws "$repo" '{cwd: $ws, session_id: "sess-model", lastUserInput: "/swarm refactor"}' | "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext')
+  assert_not_contains "$msg_slash" "SWARM"
 
-  # 2. Case-insensitive standalone /SWARM also triggers [SWARM UNSUPPORTED]
-  local msg_upper
-  msg_upper=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    lastUserInput: "/SWARM"
-  }' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
-  assert_contains "$msg_upper" "[SWARM UNSUPPORTED] Bu harness'ın kurulu olduğu projelerde swarm kullanımı desteklenmiyor."
-
-  # 3. Prose mentioning "swarm" or "/swarming" must NOT emit [SWARM UNSUPPORTED]
-  local msg_prose msg_swarming
-  msg_prose=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    lastUserInput: "Explain how swarm architecture works in general."
-  }' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
-  assert_not_contains "$msg_prose" "[SWARM UNSUPPORTED]"
-  assert_not_contains "$msg_prose" "Swarm Worker Mode"
-
-  msg_swarming=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    lastUserInput: "/swarming should never trigger notice"
-  }' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
-  assert_not_contains "$msg_swarming" "[SWARM UNSUPPORTED]"
-
-  # 4. Pre-edit guard no longer enforces Coordinator-Only on /swarm or legacy swarm state files
-  mkdir -p "$repo/.harness/state/swarm"
-  printf '{"coordinators":{"conv-slash":{"active":true}}}\n' > "$repo/.harness/state/swarm/swarm-coordinator.json"
-  printf '{"status":"waiting","window":"5h","resumeAt":"2030-01-01T00:00:00Z"}\n' > "$repo/.harness/state/swarm/swarm-quota-wait.json"
-
-  local msg_legacy
-  msg_legacy=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    conversationId: "conv-slash"
-  }' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
-  assert_not_contains "$msg_legacy" "Swarm Worker Mode"
-  assert_not_contains "$msg_legacy" "SWARM COORDINATOR MODE"
-  assert_not_contains "$msg_legacy" "SWARM QUOTA WAIT"
-
-  local out_edit
-  out_edit=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    conversationId: "conv-slash",
-    lastUserInput: "/swarm refactor auth module",
-    toolCall: {name: "write_file", args: {Path: "src/Normal.ts", Content: "export const ok = 1;"}}
-  }' | "$PRE_EDIT_GUARD")
-  assert_json_field "$out_edit" ".decision" "allow" "Feature branch write_file must not be blocked by removed Coordinator-Only guard"
-
-  # 5. .harness-ignore returns {} even when lastUserInput has /swarm
-  touch "$repo/.harness-ignore"
+  # plugin not enabled for the project returns {} even with a model present
+  printf '{}\n' > "$repo/.claude/settings.json"
   local out_ignored
-  out_ignored=$(jq -nc --arg ws "$repo" '{
-    workspacePaths: [$ws],
-    lastUserInput: "/swarm refactor auth module"
-  }' | "$SESSION_START" | jq -c .)
-  assert_eq "{}" "$out_ignored" ".harness-ignore must suppress SessionStart output"
+  out_ignored=$(jq -nc --arg ws "$repo" '{cwd: $ws, session_id: "sess-model", model: "claude-opus-5-5"}' | "$SESSION_START" | jq -c .)
+  assert_eq "{}" "$out_ignored" "SessionStart must emit {} when the plugin is not enabled"
 }
 
 test_pre_edit_denies_protected_harness_state_files_across_worktrees() {
@@ -1226,11 +1154,11 @@ test_session_start_pr_review_stale_notice_quick_fix_suppression_and_circuit_brea
     uiStampSha: "",
     prePrCircuitBreakerTripped: false,
     prAuditPending: false,
-    prAuditConversationId: ""
+    prAuditSessionId: ""
   }' > "$cache_dir/tree-state.json"
 
   local msg_stale
-  msg_stale=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  msg_stale=$(jq -nc --arg ws "$repo" '{cwd: $ws}' | "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext')
   assert_contains "$msg_stale" "[DAEMON STAMP NOTICE]" "Stale pr-review-pass must emit [DAEMON STAMP NOTICE]"
   assert_contains "$msg_stale" "pr-review-pass" "Stale notice must name pr-review-pass"
   assert_not_contains "$msg_stale" "canon-pass" "Removed canon-pass must not appear in SessionStart stale notice"
@@ -1255,11 +1183,11 @@ test_session_start_pr_review_stale_notice_quick_fix_suppression_and_circuit_brea
     uiStampSha: "000",
     prePrCircuitBreakerTripped: false,
     prAuditPending: false,
-    prAuditConversationId: ""
+    prAuditSessionId: ""
   }' > "$cache_dir/tree-state.json"
 
   local msg_qf
-  msg_qf=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  msg_qf=$(jq -nc --arg ws "$repo" '{cwd: $ws}' | "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext')
   assert_not_contains "$msg_qf" "[DAEMON STAMP NOTICE]" "quick_fix track must suppress stale stamp notice"
 
   # 3. prePrCircuitBreakerTripped == true emits [PRE-PR CIRCUIT BREAKER] notice
@@ -1279,11 +1207,11 @@ test_session_start_pr_review_stale_notice_quick_fix_suppression_and_circuit_brea
     uiStampSha: "",
     prePrCircuitBreakerTripped: true,
     prAuditPending: false,
-    prAuditConversationId: ""
+    prAuditSessionId: ""
   }' > "$cache_dir/tree-state.json"
 
   local msg_cb
-  msg_cb=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' | "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  msg_cb=$(jq -nc --arg ws "$repo" '{cwd: $ws}' | "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext')
   assert_contains "$msg_cb" "[PRE-PR CIRCUIT BREAKER]" "Tripped circuit breaker must emit [PRE-PR CIRCUIT BREAKER] notice"
 }
 
