@@ -1146,8 +1146,12 @@ class H(http.server.BaseHTTPRequestHandler):
             json.dump({"path": self.path, "auth": self.headers.get("Authorization", ""), "body": json.loads(body)}, f)
         with open(os.path.join(d, "reply.txt")) as f:
             content = f.read()
-        out = json.dumps({"choices": [{"message": {"role": "assistant", "content": content}}]}).encode()
-        self.send_response(200)
+        status = 500 if content.startswith("HTTP500") else 200
+        if status == 500:
+            out = json.dumps({"error": "upstream failed for " + self.headers.get("Authorization", "")}).encode()
+        else:
+            out = json.dumps({"choices": [{"message": {"role": "assistant", "content": content}}]}).encode()
+        self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(out)))
         self.end_headers()
@@ -1314,6 +1318,7 @@ EOF
   _TEST_TEMP_DIRS+=("$stub_dir")
   _start_openrouter_stub "$stub_dir"
   local or_env=(OPENROUTER_API_KEY="sk-or-secret-key" HARNESS_OPENROUTER_BASE_URL="http://127.0.0.1:$(cat "$stub_dir/port")/api/v1"
+    NO_PROXY="127.0.0.1${NO_PROXY:+,$NO_PROXY}" no_proxy="127.0.0.1${no_proxy:+,$no_proxy}"
     HARNESS_OPENROUTER_MODEL_SPEC_PLAN="vendor/spec-model" HARNESS_OPENROUTER_MODEL_PRE_PR="vendor/prepr-model" HARNESS_OPENROUTER_MODEL_TDD="vendor/tdd-model")
 
   rm -f "$state_dir/tdd-pass.json"
@@ -1358,6 +1363,17 @@ EOF
   assert_eq "43" "$rc_or_r2" "OpenRouter Round 2 FAIL must trip circuit breaker with exit 43"
   assert_json_field "$out_or_r2" ".round" "2"
   assert_json_field "$out_or_r2" ".completedRounds" "2"
+  # Upstream HTTP 500 -> exit 42 openrouter_unavailable, key never echoed
+  echo 'HTTP500' > "$stub_dir/reply.txt"
+  set +e
+  local out_or_500 rc_or_500=0
+  out_or_500=$(env "${or_env[@]}" "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider openrouter 2>/dev/null)
+  rc_or_500=$?
+  set -e
+  assert_eq "42" "$rc_or_500" "OpenRouter HTTP 500 must exit 42"
+  assert_json_field "$out_or_500" ".status" "openrouter_unavailable"
+  assert_contains "$(printf '%s' "$out_or_500" | jq -r '.reason')" "HTTP 500"
+  assert_not_contains "$out_or_500" "sk-or-secret-key"
   kill "$(cat "$stub_dir/pid")" 2>/dev/null || true
   "$STAMP_GATE" pr-review --reset-rounds --workspace "$repo" >/dev/null
   rm -f "$state_dir/tdd-pass.json"

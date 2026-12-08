@@ -277,28 +277,28 @@ def run_openrouter_review(prompt: str, kind: str, timeout_sec: int) -> tuple[boo
             REVIEW_AGY_UNAVAILABLE_EXIT,
         )
 
-    base = urllib.parse.urlsplit(os.environ.get("HARNESS_OPENROUTER_BASE_URL", "").strip() or "https://openrouter.ai/api/v1")
-    conn_cls = http.client.HTTPSConnection if base.scheme == "https" else http.client.HTTPConnection
+    import urllib.error
+    import urllib.request
+
+    base = (os.environ.get("HARNESS_OPENROUTER_BASE_URL", "").strip() or "https://openrouter.ai/api/v1").rstrip("/")
     body = json.dumps(
         {
             "model": model,
             "reasoning": {"effort": profile["openrouterEffort"]},
             "messages": [{"role": "user", "content": prompt}],
         }
-    )
+    ).encode("utf-8")
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    # urllib.request honours HTTPS_PROXY/NO_PROXY, which proxy-only sessions need.
+    req = urllib.request.Request(base + "/chat/completions", data=body, headers=headers, method="POST")
     try:
-        conn = conn_cls(base.netloc, timeout=timeout_sec)
-        try:
-            conn.request("POST", base.path.rstrip("/") + "/chat/completions", body=body, headers=headers)
-            resp = conn.getresponse()
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
-        finally:
-            conn.close()
-    except (OSError, http.client.HTTPException) as exc:
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        return _fail(f"OpenRouter HTTP {exc.code}: {err_body.strip()}")
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
         return _fail(f"OpenRouter request failed: {exc}")
-    if resp.status != 200:
-        return _fail(f"OpenRouter HTTP {resp.status}: {raw.strip()}")
     try:
         content = json.loads(raw)["choices"][0]["message"]["content"]
     except (ValueError, KeyError, IndexError, TypeError):
