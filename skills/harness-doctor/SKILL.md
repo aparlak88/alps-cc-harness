@@ -1,6 +1,6 @@
 ---
 name: harness-doctor
-description: "Geliştirme ortamı, sistem araçları, 8 zorunlu MCP sunucusu, TYPESAFE_API_KEY ve eklenti bağımlılıklarını tek komutla denetler; eksikliklerde sıfır gizli anahtar sızıntısıyla hazır onarım adımları sunar."
+description: "Geliştirme ortamı, sistem araçları, eklenti bağımlılıkları, harness MCP sunucuları, proje kapsamı, OpenRouter yapılandırması, .gitignore ve proje kuralları kontrollerini tek komutla denetler; eksikliklerde sıfır gizli anahtar sızıntısıyla hazır onarım adımları sunar."
 ---
 
 # Harness Doctor
@@ -25,10 +25,13 @@ Geliştirici ortamını test etmek için çalışma alanı kökünde `harness-do
 # Belirli bir çalışma alanını hedeflemek için
 ./scripts/harness-doctor.sh --workspace /yol/proje
 
-# Eksik eklenti bağımlılıklarını önizle (değişiklik yapmaz)
-./scripts/harness-doctor.sh --fix --only plugins --dry-run
+# Eksik düzeltmeleri önizle (değişiklik yapmaz)
+./scripts/harness-doctor.sh --fix --dry-run
 
-# Eksik eklenti bağımlılıklarını onay sormadan otomatik kur ve doktor kontrolünü yenile
+# Eksik eklentileri (proje kapsamında), .gitignore satırlarını ve proje kurallarını onay sormadan düzelt
+./scripts/harness-doctor.sh --fix --yes
+
+# Yalnızca bir grubu düzelt: plugins | gitignore | rules
 ./scripts/harness-doctor.sh --fix --only plugins --yes
 
 # Eşdeğer setup-deps alt komutu
@@ -39,30 +42,34 @@ Geliştirici ortamını test etmek için çalışma alanı kökünde `harness-do
 
 ## 2. Denetlenen Kontrol Grupları
 
-`harness-doctor` aşağıdaki 6 ana grupta toplam 20'den fazla parametreyi saniyeler içinde doğrular:
+`harness-doctor` aşağıdaki gruplarda kontrol yapar:
 
 1. **Sistem İkilileri & CLI Araçları:**
    - `git`, `jq`, `node` (`>= 20`), `python3`, `uv` ve `gh` CLI.
    - `gh auth status`: GitHub kimlik doğrulamasının geçerliliği.
-2. **Eklenti Bağımlılıkları:**
-   - `superpowers` (`v7.0.0`+).
-   - Zorunlu Marketplace eklentileri: `chrome-devtools-plugin`, `firebase`, `postman`, opsiyonel `android-cli-plugin`.
-3. **8 Zorunlu Global MCP Sunucusu (`~/.gemini/config/mcp_config.json`):**
-   - `jev`, `context7`, `csharp-lsp`, `typescript-lsp`, `playwright`, `graphify`, `revenuecat`, `filesystem`.
-   - Opsiyonel: macOS ve iOS projeleri için `XcodeBuildMCP`.
+2. **Eklenti Bağımlılıkları (`claude plugin list --json`; kullanılamazsa `enabledPlugins` ayarlarına düşer):**
+   - Zorunlu: `superpowers`, `chrome-devtools-mcp`, `firebase`, `postman`, `playwright`, `context7`, `code-review`, `pr-review-toolkit`, `security-guidance`, `revenuecat`, `typescript-lsp`, `csharp-lsp` (hepsi `@claude-plugins-official`) ve `engineering@knowledge-work-plugins`.
+   - Eksik eklenti için hazır komut: `claude plugin install <id> --scope project`.
+3. **Harness MCP Sunucuları (eklentinin `.mcp.json` dosyası):**
+   - Zorunlu: `jev`, `graphify`. Opsiyonel: macOS ve iOS projeleri için `XcodeBuildMCP`.
 4. **`jev` ve `TYPESAFE_API_KEY` Hazırlığı (Sıfır Gizlilik Sızıntısı):**
-   - `TYPESAFE_API_KEY` ortam değişkeni veya `~/.config/typesafe/key` dosyasının mevcudiyeti.
-   - Anahtar değerini **asla ekrana veya günlüklere basmaz**; yalnızca `[OK] present` veya `[FAIL] missing` raporlar.
+   - `TYPESAFE_API_KEY` ortam değişkeni, `~/.config/typesafe/key` dosyası veya `jev` sarmalayıcı betiğinin mevcudiyeti.
+   - Anahtar değerini **asla ekrana veya günlüklere basmaz**; yalnızca `present` veya `missing` raporlar.
 5. **Platform LSP & Mobil Teşhis Araçları:**
-   - `csharp-ls` ve `csharp-lsp-mcp` ikilileri.
-   - `graphify` erişilebilirliği.
-   - Projede iOS (`.swift`, `Package.swift`) veya Android (`.kt`, `build.gradle.kts`) dosyaları varsa `xcrun simctl` ve `adb` hazırlığı.
-6. **Aktif Çalışma Alanı ve Sidecar Sağlığı:**
-   - Kurulum modu (Global veya Proje Bazlı).
-   - `.gitignore` veya `.git/info/exclude` içinde `.harness/` kaydı.
+   - `csharp-ls` ikilisi ve `graphify` erişilebilirliği.
+   - iOS (`.swift`, `Package.swift`) veya Android (`.kt`, `build.gradle.kts`) projelerinde `xcrun simctl` ve `adb` hazırlığı.
+   - `android_cli`: `android` ikilisi `PATH` üzerinde değilse `[WARN]` (önerilen; Claude Code eklentisi yoktur).
+6. **Aktif Çalışma Alanı ve Daemon Sağlığı:**
+   - Git `reference-transaction` kancası ve `core.hooksPath` bütünlüğü.
    - `docs/canon/{glossary,flows,lessons}.md` ve `graphify-out/graph.json` mevcudiyeti.
-   - `impeccable_ui`: Çalışma alanında Web/Native UI yüzeyi varsa ve Impeccable kuruluysa `[OK]` (sert UI kapısı etkin), UI yüzeyi olup Impeccable yoksa `[WARN]` (`Fix: npx impeccable install --scope=global`; `doctor` çıkış kodunu bozmaz), UI yüzeyi yoksa `[INFO]` (pasif).
-   - `harness_daemon`: `sidecars/harness-daemon/sidecar.json` manifesto bütünlüğü ve canlı Unix socket `/health` durumu (`[OK]` çalışıyor, `[INFO]` yedek soğuk fallback aktif). Proje bazlı `.agents/plugins/` kurulumlarında kancalar (`HARNESS_AUTO_START_DAEMON=1`) soket yokken daemon'ı arka planda otomatik başlatır.
+   - `impeccable_ui`: UI yüzeyi varsa ve Impeccable kuruluysa `[OK]`, kurulu değilse `[WARN]` (`Fix: npx impeccable install --scope=global`; çıkış kodunu bozmaz), UI yüzeyi yoksa `[INFO]`.
+   - `harness_daemon`: `sidecars/harness-daemon/daemon.py` varlığı ve canlı Unix socket `/health` durumu (`[OK]` çalışıyor, `[INFO]` soğuk fallback aktif). Kancalar (`HARNESS_AUTO_START_DAEMON=1`) soket yokken daemon'ı arka planda otomatik başlatır.
+7. **Proje Kapsamı (`project_scope`, FAIL):** Eklenti yalnızca kullanıcı kapsamında etkinse veya projede etkin değilse FAIL; harness yalnızca projenin `.claude/settings.json` (veya `settings.local.json`) dosyasındaki `enabledPlugins` ile çalışır.
+8. **OpenRouter Yedeği (FAIL):**
+   - `openrouter_key`: `OPENROUTER_API_KEY` mevcut mu (değer asla basılmaz).
+   - `openrouter_models`: `HARNESS_OPENROUTER_MODEL_SPEC_PLAN`, `HARNESS_OPENROUTER_MODEL_PRE_PR`, `HARNESS_OPENROUTER_MODEL_TDD` değişkenlerinin üçü de dolu mu. Değerler süreç ortamından veya projenin `.claude/settings.json` `env` bloğundan okunur.
+9. **Harness Çıktıları `.gitignore` (`harness_outputs_gitignored`, FAIL):** `docs/superpowers/specs/`, `docs/superpowers/plans/`, `docs/walkthroughs/`, `docs/canon/`, `docs/parking-lot.md` ve `.harness/` git dışında olmalıdır. `--fix` eksik satırları projenin `.gitignore` dosyasına ekler.
+10. **Proje Kuralları (`rules_installed`):** Eklentinin `rules/*.md` dosyaları projenin `.claude/rules/` dizininde bulunmalıdır; eksikse FAIL, içerik farklıysa WARN. `--fix` eksik dosyaları birebir kopyalar, mevcut (farklı) kopyaları ezmez.
 
 ---
 
@@ -89,15 +96,19 @@ Geliştirici ortamını test etmek için çalışma alanı kökünde `harness-do
   ```
 - **Eksik Eklenti Bağımlılıkları (Otomatik veya Manuel):**
   ```bash
-  # Tek komutla idempotent otomatik onarım (önerilen)
+  # Tek komutla idempotent otomatik onarım (önerilen): eksik marketplace'leri ekler, eklentileri proje kapsamında kurar
   ./scripts/harness-doctor.sh --fix --only plugins --yes
 
   # Manuel kurulum komutları
-  git clone https://github.com/obra/superpowers.git ~/.gemini/config/plugins/superpowers
-  agy plugin install chrome-devtools-plugin@antigravity-plugins-official
-  agy plugin install firebase@antigravity-plugins-official
-  agy plugin install postman@antigravity-plugins-partners
+  claude plugin marketplace add anthropics/claude-plugins-official
+  claude plugin marketplace add anthropics/knowledge-work-plugins
+  claude plugin install superpowers@claude-plugins-official --scope project
   ```
-  > Bir Marketplace eklentisi oturum veya UI onayı gerektirdiği için CLI üzerinden kurulamazsa Antigravity IDE **Plugins Manager** üzerinden ilgili katalog ID'si (`antigravity-plugins-official/plugin/chrome-devtools-plugin`, `antigravity-plugins-official/plugin/firebase`, `antigravity-plugins-partners/plugin/postman`) ile manuel kurun.
+- **Eksik OpenRouter Yapılandırması:** `OPENROUTER_API_KEY` ve üç `HARNESS_OPENROUTER_MODEL_*` değişkenini ortamda veya projenin `.claude/settings.json` `env` bloğunda tanımlayın. Harness hiçbir zaman kendi başına model seçmez.
+- **Eksik `.gitignore` Satırları / Proje Kuralları:**
+  ```bash
+  ./scripts/harness-doctor.sh --fix --only gitignore --yes
+  ./scripts/harness-doctor.sh --fix --only rules --yes
+  ```
 
 Tüm düzeltmeleri uyguladıktan sonra `./scripts/harness-doctor.sh` komutunu yeniden çalıştırarak çıkış kodunun `0` olduğunu doğrulayın.

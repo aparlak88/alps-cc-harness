@@ -278,632 +278,254 @@ EOF
   chmod +x "$bin_dir/uv"
 }
 
+# Build a healthy Claude Code doctor environment for repo $1: stub gh/uv/claude, isolated HOME, git-ignored
+# harness outputs, installed rules, OpenRouter variables. Exports what the doctor reads (tests run in isolated subshells).
+_doctor_env() {
+  local repo="$1" bin="$1/doctor-bin" stub="$1/claude-stub"
+  mkdir -p "$bin" "$stub" "$repo/home/.claude" "$repo/.claude/rules"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$bin/gh"
+  chmod +x "$bin/gh"
+  _write_mock_uv "$bin"
+  cat <<'EOF' > "$bin/claude"
+#!/usr/bin/env bash
+d="${CLAUDE_STUB_DIR:?}"
+case "$1 $2 ${3:-}" in
+  "plugin list --json") cat "$d/plugins.json" ;;
+  "plugin marketplace list") cat "$d/marketplaces.json" ;;
+  "plugin marketplace add")
+    echo "$*" >> "$d/calls.log"
+    jq --arg n "${4##*/}" '. + [{name: $n}]' "$d/marketplaces.json" > "$d/m.tmp" && mv "$d/m.tmp" "$d/marketplaces.json" ;;
+  "plugin install "*)
+    echo "$*" >> "$d/calls.log"
+    if [ "$3" = "${CLAUDE_STUB_FAIL_ID:-}" ]; then echo "Error: install failed for $3" >&2; exit 1; fi
+    jq --arg id "$3" '. + [{id: $id, enabled: true}]' "$d/plugins.json" > "$d/p.tmp" && mv "$d/p.tmp" "$d/plugins.json" ;;
+  *) exit 1 ;;
+esac
+EOF
+  chmod +x "$bin/claude"
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness_core; print("\n".join(d["id"] for d in harness_core.PLUGIN_DEPENDENCIES))' "$REPO_ROOT/scripts/lib" \
+    | jq -R '{id: ., enabled: true, scope: "project"}' | jq -s . > "$stub/plugins.json"
+  echo '[{"name":"claude-plugins-official"},{"name":"knowledge-work-plugins"}]' > "$stub/marketplaces.json"
+  : > "$stub/calls.log"
+  printf 'docs/\n.harness/\n' >> "$repo/.git/info/exclude"
+  cp "$REPO_ROOT"/rules/*.md "$repo/.claude/rules/"
+  export HOME="$repo/home" HARNESS_CONFIG_DIR="$repo/home/.claude" CLAUDE_STUB_DIR="$stub"
+  export HARNESS_CLAUDE_BIN="$bin/claude" HARNESS_GH_BIN="$bin/gh" PATH="$bin:$PATH"
+  export TYPESAFE_API_KEY="test_key" OPENROUTER_API_KEY="or_secret_key_5151"
+  export HARNESS_OPENROUTER_MODEL_SPEC_PLAN="vendor/spec" HARNESS_OPENROUTER_MODEL_PRE_PR="vendor/pre" HARNESS_OPENROUTER_MODEL_TDD="vendor/tdd"
+}
+
+_doctor_json() {
+  "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$1" --json
+}
+
 test_harness_doctor_json_and_zero_secret_leakage() {
   local tmp_repo
   tmp_repo="$(make_temp_repo)"
+  _doctor_env "$tmp_repo"
+  export TYPESAFE_API_KEY="ts_live_secret_98765"
 
-  local mock_config_dir="$tmp_repo/gemini-config"
-  local mock_bin_dir="$tmp_repo/doctor-bin"
-  mkdir -p "$mock_config_dir/plugins/superpowers" "$mock_bin_dir"
-
-  # Setup mock plugins
-  cat <<'EOF' > "$mock_config_dir/plugins.json"
-{
-  "plugins": [
-    {"name": "superpowers"},
-    {"name": "firebase"},
-    {"name": "postman"},
-    {"name": "chrome-devtools-plugin"}
-  ]
-}
-EOF
-
-  # Setup mock 8 mandatory MCP servers in mcp_config.json
-  cat <<'EOF' > "$mock_config_dir/mcp_config.json"
-{
-  "mcpServers": {
-    "jev": {"command": "jev-mcp-keychain"},
-    "context7": {"command": "npx", "args": ["-y", "@upstash/context7-mcp"]},
-    "csharp-lsp": {"command": "csharp-lsp-mcp"},
-    "typescript-lsp": {"command": "typescript-language-server", "args": ["--stdio"]},
-    "playwright": {"command": "npx", "args": ["-y", "@playwright/mcp"]},
-    "graphify": {"command": "graphify"},
-    "revenuecat": {"command": "npx", "args": ["-y", "@revenuecat/mcp"]},
-    "filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem"]}
-  }
-}
-EOF
-
-  # Setup mock gh binary that reports authenticated
-  cat <<'EOF' > "$mock_bin_dir/gh"
-#!/usr/bin/env bash
-if [ "$1" = "auth" ] && [ "$2" = "status" ]; then
-  echo "Logged in to github.com account alps-user"
-  exit 0
-fi
-exit 0
-EOF
-  chmod +x "$mock_bin_dir/gh"
-  _write_mock_uv "$mock_bin_dir"
-
-  local secret_key="ts_live_secret_98765"
-
-  # Run doctor in text mode with secret key
-  local text_out
-  text_out=$(TYPESAFE_API_KEY="$secret_key" \
-             HARNESS_CONFIG_DIR="$mock_config_dir" \
-             HARNESS_GH_BIN="$mock_bin_dir/gh" \
-             PATH="$mock_bin_dir:$PATH" \
-             "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo")
-  local rc_text=$?
+  local text_out rc_text=0
+  text_out=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo") || rc_text=$?
   assert_eq "0" "$rc_text" "Doctor should exit 0 on fully healthy environment"
+  assert_not_contains "$text_out" "ts_live" "TYPESAFE_API_KEY must never be printed"
+  assert_not_contains "$text_out" "or_secret_key_5151" "OPENROUTER_API_KEY must never be printed"
+  assert_contains "$text_out" "present" "Key status must be reported as present"
 
-  # ZERO-SECRET-LEAKAGE: Check secret is NEVER printed in text output
-  assert_not_contains "$text_out" "$secret_key" "TYPESAFE_API_KEY secret string must never be printed"
-  assert_not_contains "$text_out" "ts_live" "Prefix of secret must not be leaked"
-  assert_not_contains "$text_out" "98765" "Suffix of secret must not be leaked"
-  assert_contains "$text_out" "present" "TYPESAFE_API_KEY status must be reported as present"
-
-  # Run doctor in --json mode
-  local json_out
-  json_out=$(TYPESAFE_API_KEY="$secret_key" \
-             HARNESS_CONFIG_DIR="$mock_config_dir" \
-             HARNESS_GH_BIN="$mock_bin_dir/gh" \
-             PATH="$mock_bin_dir:$PATH" \
-             "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json)
-  local rc_json=$?
+  local json_out rc_json=0
+  json_out=$(_doctor_json "$tmp_repo") || rc_json=$?
   assert_eq "0" "$rc_json" "Doctor --json should exit 0 on healthy environment"
-
-  # ZERO-SECRET-LEAKAGE: Check secret is NEVER printed in JSON output
-  assert_not_contains "$json_out" "$secret_key" "TYPESAFE_API_KEY secret string must never be in JSON output"
-  assert_not_contains "$json_out" "ts_live" "Prefix must not be leaked in JSON"
-
-  # Validate JSON structure
+  assert_not_contains "$json_out" "ts_live" "TYPESAFE_API_KEY must never be in JSON output"
+  assert_not_contains "$json_out" "or_secret_key_5151" "OPENROUTER_API_KEY must never be in JSON output"
   assert_json_field "$json_out" ".healthy" "true"
   assert_json_field "$json_out" '.checks[] | select(.name=="typesafe_api_key") | .key_status' "present"
   assert_json_field "$json_out" '.checks[] | select(.name=="jev") | .status' "OK"
+  assert_json_field "$json_out" '.checks[] | select(.name=="graphify") | select(.group=="mcp") | .status' "OK"
+  assert_json_field "$json_out" '.checks[] | select(.name=="filesystem") | .name' ""
 
-  # Test failure when mandatory MCP is missing
-  local broken_config_dir="$tmp_repo/broken-config"
-  mkdir -p "$broken_config_dir/plugins/superpowers"
-  cp "$mock_config_dir/plugins.json" "$broken_config_dir/plugins.json"
-  # Omit playwright from mcpServers
-  cat <<'EOF' > "$broken_config_dir/mcp_config.json"
-{
-  "mcpServers": {
-    "jev": {"command": "jev-mcp-keychain"},
-    "context7": {"command": "npx"},
-    "csharp-lsp": {"command": "csharp-lsp"},
-    "typescript-lsp": {"command": "ts"},
-    "graphify": {"command": "graphify"},
-    "revenuecat": {"command": "rc"},
-    "filesystem": {"command": "fs"}
-  }
-}
-EOF
+  local missing_json rc_missing=0
+  missing_json=$(env -u TYPESAFE_API_KEY HARNESS_TYPESAFE_KEY_FILE="$tmp_repo/nonexistent-key" \
+                 "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_missing=$?
+  assert_eq "1" "$rc_missing" "Doctor must exit 1 when TYPESAFE_API_KEY is missing"
+  assert_json_field "$missing_json" '.checks[] | select(.name=="typesafe_api_key") | .status' "FAIL"
+  assert_json_field "$missing_json" '.checks[] | select(.name=="typesafe_api_key") | .key_status' "missing"
 
-  set +e
-  local fail_out
-  fail_out=$(TYPESAFE_API_KEY="$secret_key" \
-             HARNESS_CONFIG_DIR="$broken_config_dir" \
-             HARNESS_GH_BIN="$mock_bin_dir/gh" \
-             PATH="$mock_bin_dir:$PATH" \
-             "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo")
-  local rc_fail=$?
-  set -e
-
-  assert_eq "1" "$rc_fail" "Doctor must exit 1 when a mandatory MCP server is missing"
-  assert_contains "$fail_out" "FAIL" "Doctor output must contain FAIL status"
-  assert_contains "$fail_out" "playwright" "Missing MCP name must be identified"
-  assert_contains "$fail_out" "Fix:" "Remediation command Fix: must be provided"
-
-  # Test failure when TYPESAFE_API_KEY is missing (unset in env, non-existent key file, jev MCP has no keychain/wrapper)
-  local missing_key_config_dir="$tmp_repo/missing-key-config"
-  mkdir -p "$missing_key_config_dir/plugins/superpowers"
-  cp "$mock_config_dir/plugins.json" "$missing_key_config_dir/plugins.json"
-  cat <<'EOF' > "$missing_key_config_dir/mcp_config.json"
-{
-  "mcpServers": {
-    "jev": {"command": "npx", "args": ["-y", "jev-mcp"]},
-    "context7": {"command": "npx"},
-    "csharp-lsp": {"command": "csharp-lsp"},
-    "typescript-lsp": {"command": "ts"},
-    "playwright": {"command": "pw"},
-    "graphify": {"command": "graphify"},
-    "revenuecat": {"command": "rc"},
-    "filesystem": {"command": "fs"}
-  }
-}
-EOF
-
-  set +e
-  local missing_key_json
-  missing_key_json=$(env -u TYPESAFE_API_KEY \
-                     HARNESS_CONFIG_DIR="$missing_key_config_dir" \
-                     HARNESS_TYPESAFE_KEY_FILE="$tmp_repo/nonexistent-key" \
-                     HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                     PATH="$mock_bin_dir:$PATH" \
-                     "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json)
-  local rc_missing_json=$?
-  set -e
-
-  assert_eq "1" "$rc_missing_json" "Doctor --json must exit 1 when TYPESAFE_API_KEY is missing"
-  assert_json_field "$missing_key_json" ".healthy" "false"
-  assert_json_field "$missing_key_json" '.checks[] | select(.name=="typesafe_api_key") | .status' "FAIL"
-  assert_json_field "$missing_key_json" '.checks[] | select(.name=="typesafe_api_key") | .key_status' "missing"
-
-  # Test missing key in text mode and verify Fix: prefix on remediation
-  set +e
-  local missing_key_text
-  missing_key_text=$(env -u TYPESAFE_API_KEY \
-                     HARNESS_CONFIG_DIR="$missing_key_config_dir" \
-                     HARNESS_TYPESAFE_KEY_FILE="$tmp_repo/nonexistent-key" \
-                     HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                     PATH="$mock_bin_dir:$PATH" \
-                     "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo")
-  local rc_missing_text=$?
-  set -e
-
-  assert_eq "1" "$rc_missing_text" "Doctor text mode must exit 1 when TYPESAFE_API_KEY is missing"
-  assert_contains "$missing_key_text" "[FAIL] typesafe_api_key: TYPESAFE_API_KEY is missing"
-  assert_contains "$missing_key_text" "Fix: export TYPESAFE_API_KEY="
-
-  # Test that whitespace-only key file is also rejected as missing
-  local whitespace_key_file="$tmp_repo/whitespace-key"
-  printf "   \n\t  \n" > "$whitespace_key_file"
-
-  set +e
-  local whitespace_out
-  whitespace_out=$(env -u TYPESAFE_API_KEY \
-                   HARNESS_CONFIG_DIR="$missing_key_config_dir" \
-                   HARNESS_TYPESAFE_KEY_FILE="$whitespace_key_file" \
-                   HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                   PATH="$mock_bin_dir:$PATH" \
-                   "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json)
-  local rc_whitespace=$?
-  set -e
-
-  assert_eq "1" "$rc_whitespace" "Whitespace-only key file must result in exit 1"
-  assert_json_field "$whitespace_out" '.checks[] | select(.name=="typesafe_api_key") | .status' "FAIL"
-  assert_json_field "$whitespace_out" '.checks[] | select(.name=="typesafe_api_key") | .key_status' "missing"
-
-  # Test Group 1 remediation strings consistently start with 'Fix: '
-  set +e
   local missing_gh_out
-  missing_gh_out=$(TYPESAFE_API_KEY="$secret_key" \
-                   HARNESS_CONFIG_DIR="$mock_config_dir" \
-                   HARNESS_GH_BIN="/nonexistent/gh" \
-                   PATH="$mock_bin_dir:$PATH" \
-                   "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo")
-  set -e
-  assert_contains "$missing_gh_out" "Fix: brew install gh" "Group 1 CLI remediation must start with Fix:"
+  missing_gh_out=$(HARNESS_GH_BIN="/nonexistent/gh" "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" || true)
+  assert_contains "$missing_gh_out" "Fix: brew install gh" "CLI remediation must start with Fix:"
 }
 
 test_harness_doctor_mobile_workspace_detection() {
   local tmp_repo
   tmp_repo="$(make_temp_repo)"
-
-  local mock_config_dir="$tmp_repo/gemini-config"
-  mkdir -p "$mock_config_dir/plugins/superpowers"
-  cat <<'EOF' > "$mock_config_dir/plugins.json"
-{
-  "plugins": [{"name": "superpowers"}, {"name": "firebase"}, {"name": "postman"}, {"name": "chrome-devtools-plugin"}]
-}
-EOF
-  cat <<'EOF' > "$mock_config_dir/mcp_config.json"
-{
-  "mcpServers": {
-    "jev": {}, "context7": {}, "csharp-lsp": {}, "typescript-lsp": {},
-    "playwright": {}, "graphify": {}, "revenuecat": {}, "filesystem": {}
-  }
-}
-EOF
-
-  local mock_bin_dir="$tmp_repo/doctor-bin"
-  mkdir -p "$mock_bin_dir"
-  cat <<'EOF' > "$mock_bin_dir/gh"
-#!/usr/bin/env bash
-exit 0
-EOF
-  chmod +x "$mock_bin_dir/gh"
-  _write_mock_uv "$mock_bin_dir"
-
-  # Create an iOS project file in workspace: xcrun missing must become FAIL
+  _doctor_env "$tmp_repo"
   mkdir -p "$tmp_repo/ios-app/App.xcodeproj"
 
-  set +e
-  local ios_fail_out
-  ios_fail_out=$(TYPESAFE_API_KEY="test_key" \
-                 HARNESS_CONFIG_DIR="$mock_config_dir" \
-                 HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                 HARNESS_XCRUN_BIN="/nonexistent/xcrun" \
-                 PATH="$mock_bin_dir:$PATH" \
-                 "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo")
-  local rc_ios=$?
-  set -e
-
+  local ios_fail_out rc_ios=0
+  ios_fail_out=$(HARNESS_XCRUN_BIN="/nonexistent/xcrun" "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo") || rc_ios=$?
   assert_eq "1" "$rc_ios" "Missing xcrun in iOS workspace must fail doctor"
   assert_contains "$ios_fail_out" "xcrun"
   assert_contains "$ios_fail_out" "Fix:"
-}
 
-test_harness_doctor_validates_subagent_frontmatter_and_forbids_call_mcp_tool() {
-  local tmp_repo
-  tmp_repo="$(make_temp_repo)"
-
-  local mock_config_dir="$tmp_repo/gemini-config"
-  local mock_bin_dir="$tmp_repo/doctor-bin"
-  mkdir -p "$mock_config_dir/plugins/superpowers" "$mock_bin_dir"
-  cat <<'EOF' > "$mock_config_dir/plugins.json"
-{
-  "plugins": [{"name": "superpowers"}, {"name": "firebase"}, {"name": "postman"}, {"name": "chrome-devtools-plugin"}]
-}
-EOF
-  cat <<'EOF' > "$mock_config_dir/mcp_config.json"
-{
-  "mcpServers": {
-    "jev": {}, "context7": {}, "csharp-lsp": {}, "typescript-lsp": {},
-    "playwright": {}, "graphify": {}, "revenuecat": {}, "filesystem": {}
-  }
-}
-EOF
-  cat <<'EOF' > "$mock_bin_dir/gh"
-#!/usr/bin/env bash
-exit 0
-EOF
-  chmod +x "$mock_bin_dir/gh"
-  _write_mock_uv "$mock_bin_dir"
-
-  # 1. Healthy baseline workspace includes subagent_frontmatter = OK
-  local ok_json
-  ok_json=$(TYPESAFE_API_KEY="test_key" \
-            HARNESS_CONFIG_DIR="$mock_config_dir" \
-            HARNESS_GH_BIN="$mock_bin_dir/gh" \
-            PATH="$mock_bin_dir:$PATH" \
-            "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json)
-  assert_json_field "$ok_json" ".healthy" "true"
-  assert_json_field "$ok_json" '.checks[] | select(.name=="subagent_frontmatter") | .status' "OK"
-
-  # 2. Invalid call_mcp_tool in workspace plugin agent frontmatter -> FAIL naming call_mcp_tool
-  local bad_ws="$tmp_repo/bad-ws-call-mcp"
-  mkdir -p "$bad_ws/.agents/plugins/alps-cc-harness/agents"
-  cat <<'EOF' > "$bad_ws/.agents/plugins/alps-cc-harness/agents/canon-auditor.md"
----
-name: canon-auditor
-description: "Bad agent"
-subagent: true
-mainAgent: false
-inheritMcp: true
-tools: [read_file, run_command, call_mcp_tool, send_message]
----
-# Bad Agent
-EOF
-
-  set +e
-  local bad_call_mcp_json
-  bad_call_mcp_json=$(TYPESAFE_API_KEY="test_key" \
-                      HARNESS_CONFIG_DIR="$mock_config_dir" \
-                      HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                      PATH="$mock_bin_dir:$PATH" \
-                      "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$bad_ws" --json)
-  local rc_bad1=$?
-  set -e
-  assert_eq "1" "$rc_bad1" "Doctor must fail when agent frontmatter lists call_mcp_tool"
-  assert_json_field "$bad_call_mcp_json" ".healthy" "false"
-  assert_json_field "$bad_call_mcp_json" '.checks[] | select(.name=="subagent_frontmatter") | .status' "FAIL"
-  local msg_bad1
-  msg_bad1=$(printf '%s\n' "$bad_call_mcp_json" | jq -r '.checks[] | select(.name=="subagent_frontmatter") | .message')
-  assert_contains "$msg_bad1" "call_mcp_tool" "subagent_frontmatter failure must mention call_mcp_tool"
-
-  # 3. Missing inheritMcp: true on canon-auditor.md -> FAIL naming inheritMcp
-  cat <<'EOF' > "$bad_ws/.agents/plugins/alps-cc-harness/agents/canon-auditor.md"
----
-name: canon-auditor
-description: "Missing inheritMcp"
-subagent: true
-mainAgent: false
-tools: [read_file, run_command, manage_task, send_message]
----
-# Missing inheritMcp
-EOF
-
-  set +e
-  local bad_inherit_json
-  bad_inherit_json=$(TYPESAFE_API_KEY="test_key" \
-                     HARNESS_CONFIG_DIR="$mock_config_dir" \
-                     HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                     PATH="$mock_bin_dir:$PATH" \
-                     "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$bad_ws" --json)
-  local rc_bad2=$?
-  set -e
-  assert_eq "1" "$rc_bad2" "Doctor must fail when auditor frontmatter omits inheritMcp: true"
-  assert_json_field "$bad_inherit_json" ".healthy" "false"
-  assert_json_field "$bad_inherit_json" '.checks[] | select(.name=="subagent_frontmatter") | .status' "FAIL"
-  local msg_bad2
-  msg_bad2=$(printf '%s\n' "$bad_inherit_json" | jq -r '.checks[] | select(.name=="subagent_frontmatter") | .message')
-  assert_contains "$msg_bad2" "inheritMcp" "subagent_frontmatter failure must mention inheritMcp"
-}
-
-test_harness_doctor_never_emits_swarm_install_advisory() {
-  local tmp_repo
-  tmp_repo="$(make_temp_repo)"
-
-  local mock_config_dir="$tmp_repo/gemini-config"
-  local mock_bin_dir="$tmp_repo/doctor-bin"
-  mkdir -p "$mock_config_dir/plugins/superpowers" "$mock_bin_dir"
-  cat <<'EOF' > "$mock_config_dir/plugins.json"
-{
-  "plugins": [{"name": "superpowers"}, {"name": "firebase"}, {"name": "postman"}, {"name": "chrome-devtools-plugin"}]
-}
-EOF
-  cat <<'EOF' > "$mock_config_dir/mcp_config.json"
-{
-  "mcpServers": {
-    "jev": {}, "context7": {}, "csharp-lsp": {}, "typescript-lsp": {},
-    "playwright": {}, "graphify": {}, "revenuecat": {}, "filesystem": {}
-  }
-}
-EOF
-  cat <<'EOF' > "$mock_bin_dir/gh"
-#!/usr/bin/env bash
-exit 0
-EOF
-  chmod +x "$mock_bin_dir/gh"
-  _write_mock_uv "$mock_bin_dir"
-
-  # 1. Global/standalone workspace without .agents/plugins or .agents/plugins.json must NOT emit swarm_install_advisory
-  local standalone_json
-  standalone_json=$(TYPESAFE_API_KEY="test_key" \
-                    HARNESS_CONFIG_DIR="$mock_config_dir" \
-                    HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                    PATH="$mock_bin_dir:$PATH" \
-                    "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json)
-  assert_json_field "$standalone_json" ".healthy" "true"
-  local advisory_absent
-  advisory_absent=$(printf '%s\n' "$standalone_json" | jq -r '.checks[] | select(.name=="swarm_install_advisory") | .name')
-  assert_eq "" "$advisory_absent" "swarm_install_advisory must not be emitted in standalone workspace"
-
-  # 2. Workspace with .agents/plugins directory must NOT emit swarm_install_advisory
-  local proj_ws
-  proj_ws="$(make_temp_repo)"
-  mkdir -p "$proj_ws/.agents/plugins/alps-cc-harness"
-
-  local proj_json rc_proj=0
-  proj_json=$(TYPESAFE_API_KEY="test_key" \
-              HARNESS_CONFIG_DIR="$mock_config_dir" \
-              HARNESS_GH_BIN="$mock_bin_dir/gh" \
-              PATH="$mock_bin_dir:$PATH" \
-              "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$proj_ws" --json) || rc_proj=$?
-  assert_eq "0" "$rc_proj" "Doctor must exit 0 for project-level plugin install"
-  assert_json_field "$proj_json" ".healthy" "true"
-  assert_json_field "$proj_json" '.checks[] | select(.name=="install_mode") | .status' "OK"
-  local proj_advisory
-  proj_advisory=$(printf '%s\n' "$proj_json" | jq -r '.checks[] | select(.name=="swarm_install_advisory") | .name')
-  assert_eq "" "$proj_advisory" "swarm_install_advisory must never be emitted for .agents/plugins"
-
-  local proj_text
-  proj_text=$(TYPESAFE_API_KEY="test_key" \
-              HARNESS_CONFIG_DIR="$mock_config_dir" \
-              HARNESS_GH_BIN="$mock_bin_dir/gh" \
-              PATH="$mock_bin_dir:$PATH" \
-              "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$proj_ws")
-  assert_not_contains "$proj_text" "swarm_install_advisory" "Doctor text output must never display swarm_install_advisory"
-
-  # 3. Workspace with .agents/plugins.json file must NOT emit swarm_install_advisory
-  local proj_json_ws
-  proj_json_ws="$(make_temp_repo)"
-  mkdir -p "$proj_json_ws/.agents"
-  cat <<'EOF' > "$proj_json_ws/.agents/plugins.json"
-{
-  "plugins": [{"name": "alps-cc-harness", "path": "./.agents/plugins/alps-cc-harness"}]
-}
-EOF
-  local pjson_out
-  pjson_out=$(TYPESAFE_API_KEY="test_key" \
-              HARNESS_CONFIG_DIR="$mock_config_dir" \
-              HARNESS_GH_BIN="$mock_bin_dir/gh" \
-              PATH="$mock_bin_dir:$PATH" \
-              "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$proj_json_ws" --json)
-  assert_json_field "$pjson_out" ".healthy" "true"
-  assert_json_field "$pjson_out" '.checks[] | select(.name=="install_mode") | .status' "OK"
-  local pjson_advisory
-  pjson_advisory=$(printf '%s\n' "$pjson_out" | jq -r '.checks[] | select(.name=="swarm_install_advisory") | .name')
-  assert_eq "" "$pjson_advisory" "swarm_install_advisory must never be emitted for .agents/plugins.json"
-
-  # 4. .harness-ignore workspace also never emits swarm_install_advisory
-  touch "$proj_json_ws/.harness-ignore"
-  local ignored_out
-  ignored_out=$(TYPESAFE_API_KEY="test_key" \
-                HARNESS_CONFIG_DIR="$mock_config_dir" \
-                HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                PATH="$mock_bin_dir:$PATH" \
-                "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$proj_json_ws" --json)
-  assert_json_field "$ignored_out" ".healthy" "true"
-  assert_json_field "$ignored_out" '.checks[] | select(.name=="install_mode") | .status' "INFO"
-  local ignored_advisory
-  ignored_advisory=$(printf '%s\n' "$ignored_out" | jq -r '.checks[] | select(.name=="swarm_install_advisory") | .name')
-  assert_eq "" "$ignored_advisory" "swarm_install_advisory must never be emitted under .harness-ignore"
+  local android_json
+  android_json=$(_doctor_json "$tmp_repo" || true)
+  assert_json_field "$android_json" '.checks[] | select(.name=="android_cli") | .status' "WARN"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp_repo/doctor-bin/android"
+  chmod +x "$tmp_repo/doctor-bin/android"
+  android_json=$(_doctor_json "$tmp_repo" || true)
+  assert_json_field "$android_json" '.checks[] | select(.name=="android_cli") | .status' "OK"
 }
 
 test_harness_doctor_impeccable_ui_states() {
-  local tmp_repo mock_cfg mock_bin_dir
+  local tmp_repo
   tmp_repo="$(make_temp_repo)"
-  mock_cfg="$tmp_repo/gemini-config"
-  mock_bin_dir="$tmp_repo/doctor-bin"
-  mkdir -p "$mock_cfg/plugins/superpowers" "$mock_bin_dir"
-  cat <<'EOF' > "$mock_cfg/plugins.json"
-{
-  "plugins": [{"name": "superpowers"}, {"name": "firebase"}, {"name": "postman"}, {"name": "chrome-devtools-plugin"}]
-}
-EOF
-  cat <<'EOF' > "$mock_cfg/mcp_config.json"
-{
-  "mcpServers": {
-    "jev": {}, "context7": {}, "csharp-lsp": {}, "typescript-lsp": {},
-    "playwright": {}, "graphify": {}, "revenuecat": {}, "filesystem": {}
-  }
-}
-EOF
-  cat <<'EOF' > "$mock_bin_dir/gh"
-#!/usr/bin/env bash
-exit 0
-EOF
-  chmod +x "$mock_bin_dir/gh"
-  _write_mock_uv "$mock_bin_dir"
+  _doctor_env "$tmp_repo"
+  unset HARNESS_IMPECCABLE_BIN HARNESS_IMPECCABLE_SKILL_DIR
 
-  # 1. Backend workspace without Impeccable -> impeccable_ui = INFO, healthy = true
   local backend_json
-  backend_json=$(TYPESAFE_API_KEY="test_key" \
-                 HARNESS_CONFIG_DIR="$mock_cfg" \
-                 HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                 PATH="$mock_bin_dir:$PATH" \
-                 env -u HARNESS_IMPECCABLE_BIN -u HARNESS_IMPECCABLE_SKILL_DIR \
-                 "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json)
+  backend_json=$(_doctor_json "$tmp_repo")
   assert_json_field "$backend_json" ".healthy" "true"
   assert_json_field "$backend_json" '.checks[] | select(.name=="impeccable_ui") | .status' "INFO"
 
-  # 2. UI workspace (src/App.tsx) without Impeccable -> impeccable_ui = WARN with Fix, healthy = true
   mkdir -p "$tmp_repo/src"
   echo "export const App = () => <main />;" > "$tmp_repo/src/App.tsx"
   local warn_json rc_warn=0
-  warn_json=$(TYPESAFE_API_KEY="test_key" \
-              HARNESS_CONFIG_DIR="$mock_cfg" \
-              HARNESS_GH_BIN="$mock_bin_dir/gh" \
-              PATH="$mock_bin_dir:$PATH" \
-              env -u HARNESS_IMPECCABLE_BIN -u HARNESS_IMPECCABLE_SKILL_DIR \
-              "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_warn=$?
+  warn_json=$(_doctor_json "$tmp_repo") || rc_warn=$?
   assert_eq "0" "$rc_warn" "Missing Impeccable on UI workspace must warn without failing doctor"
   assert_json_field "$warn_json" ".healthy" "true"
   assert_json_field "$warn_json" '.checks[] | select(.name=="impeccable_ui") | .status' "WARN"
   assert_contains "$(printf '%s\n' "$warn_json" | jq -r '.checks[] | select(.name=="impeccable_ui") | .fix')" "npx impeccable install --scope=global"
 
-  # 3. UI workspace with global skill installed -> impeccable_ui = OK, healthy = true
-  mkdir -p "$mock_cfg/skills/impeccable"
-  echo "# Impeccable" > "$mock_cfg/skills/impeccable/SKILL.md"
+  mkdir -p "$HARNESS_CONFIG_DIR/skills/impeccable"
+  echo "# Impeccable" > "$HARNESS_CONFIG_DIR/skills/impeccable/SKILL.md"
   local ok_json
-  ok_json=$(TYPESAFE_API_KEY="test_key" \
-            HARNESS_CONFIG_DIR="$mock_cfg" \
-            HARNESS_GH_BIN="$mock_bin_dir/gh" \
-            PATH="$mock_bin_dir:$PATH" \
-            env -u HARNESS_IMPECCABLE_BIN -u HARNESS_IMPECCABLE_SKILL_DIR \
-            "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json)
+  ok_json=$(_doctor_json "$tmp_repo")
   assert_json_field "$ok_json" ".healthy" "true"
   assert_json_field "$ok_json" '.checks[] | select(.name=="impeccable_ui") | .status' "OK"
 }
 
-test_harness_doctor_plugins_json_entries_schema_and_autodiscovery() {
-  local tmp_repo mock_cfg mock_bin_dir shared_plugins_dir
-  tmp_repo="$(make_temp_repo)"
-  mock_cfg="$tmp_repo/gemini-config"
-  mock_bin_dir="$tmp_repo/doctor-bin"
-  shared_plugins_dir="$tmp_repo/vendor/team-plugins"
-  mkdir -p "$mock_cfg" "$mock_bin_dir" \
-    "$shared_plugins_dir/superpowers" \
-    "$shared_plugins_dir/firebase" \
-    "$shared_plugins_dir/postman" \
-    "$tmp_repo/.agents/plugins/chrome-devtools-plugin"
+test_harness_doctor_plugin_list_detection() {
+  local tmp_repo
+  tmp_repo=$(make_temp_repo)
+  _doctor_env "$tmp_repo"
 
-  cat <<'EOF' > "$mock_cfg/mcp_config.json"
-{
-  "mcpServers": {
-    "jev": {}, "context7": {}, "csharp-lsp": {}, "typescript-lsp": {},
-    "playwright": {}, "graphify": {}, "revenuecat": {}, "filesystem": {}
-  }
-}
-EOF
-  cat <<'EOF' > "$mock_bin_dir/gh"
-#!/usr/bin/env bash
-exit 0
-EOF
-  chmod +x "$mock_bin_dir/gh"
-  _write_mock_uv "$mock_bin_dir"
-
-  # 1. Antigravity plugins.json {"entries": [{"path": "..."}]} + .agents/plugins/ auto-discovery -> all 4 plugins OK
-  mkdir -p "$tmp_repo/.agents"
-  cat <<'EOF' > "$tmp_repo/.agents/plugins.json"
-{
-  "entries": [
-    { "path": "vendor/team-plugins" }
-  ]
-}
-EOF
-
-  local ok_json rc_ok=0
-  ok_json=$(TYPESAFE_API_KEY="test_key" \
-            HARNESS_CONFIG_DIR="$mock_cfg" \
-            HARNESS_GH_BIN="$mock_bin_dir/gh" \
-            PATH="$mock_bin_dir:$PATH" \
-            "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_ok=$?
-  assert_eq "0" "$rc_ok" "Doctor must accept Antigravity plugins.json entries schema + .agents/plugins auto-discovery"
-  assert_json_field "$ok_json" ".healthy" "true"
+  # 1. All dependencies reported by `claude plugin list --json`
+  local ok_json
+  ok_json=$(_doctor_json "$tmp_repo")
   assert_json_field "$ok_json" '.checks[] | select(.name=="superpowers") | .status' "OK"
-  assert_json_field "$ok_json" '.checks[] | select(.name=="firebase") | .status' "OK"
-  assert_json_field "$ok_json" '.checks[] | select(.name=="postman") | .status' "OK"
-  assert_json_field "$ok_json" '.checks[] | select(.name=="chrome-devtools-plugin") | .status' "OK"
+  assert_json_field "$ok_json" '.checks[] | select(.name=="chrome-devtools-mcp") | .status' "OK"
+  assert_json_field "$ok_json" '.checks[] | select(.name=="engineering") | .status' "OK"
 
-  # 2. exclude pattern in entries hides excluded plugin -> firebase FAIL
-  cat <<'EOF' > "$tmp_repo/.agents/plugins.json"
-{
-  "entries": [
-    { "path": "vendor/team-plugins", "exclude": ["firebase"] }
-  ]
+  # 2. A missing plugin FAILs with the project-scope install command
+  jq '[.[] | select(.id != "firebase@claude-plugins-official")]' "$CLAUDE_STUB_DIR/plugins.json" > "$CLAUDE_STUB_DIR/p.tmp"
+  mv "$CLAUDE_STUB_DIR/p.tmp" "$CLAUDE_STUB_DIR/plugins.json"
+  local fail_json rc_fail=0
+  fail_json=$(_doctor_json "$tmp_repo") || rc_fail=$?
+  assert_eq "1" "$rc_fail" "Missing required plugin must fail doctor"
+  assert_json_field "$fail_json" '.checks[] | select(.name=="firebase") | .status' "FAIL"
+  assert_json_field "$fail_json" '.checks[] | select(.name=="firebase") | .fix' "Fix: claude plugin install firebase@claude-plugins-official --scope project"
+
+  # 3. Broken claude CLI falls back to enabledPlugins in settings
+  printf '#!/usr/bin/env bash\necho not-json\nexit 1\n' > "$tmp_repo/doctor-bin/claude-broken"
+  chmod +x "$tmp_repo/doctor-bin/claude-broken"
+  jq -n '{enabledPlugins: {"superpowers@claude-plugins-official": true, "alps-cc-harness@alps-cc-harness": true}}' > "$tmp_repo/.claude/settings.json"
+  local fb_json
+  fb_json=$(HARNESS_CLAUDE_BIN="$tmp_repo/doctor-bin/claude-broken" _doctor_json "$tmp_repo" || true)
+  assert_json_field "$fb_json" '.checks[] | select(.name=="superpowers") | .status' "OK"
+  assert_json_field "$fb_json" '.checks[] | select(.name=="postman") | .status' "FAIL"
 }
-EOF
-  set +e
-  local excl_json
-  excl_json=$(TYPESAFE_API_KEY="test_key" \
-              HARNESS_CONFIG_DIR="$mock_cfg" \
-              HARNESS_GH_BIN="$mock_bin_dir/gh" \
-              HARNESS_AGY_BIN="$mock_bin_dir/no-agy" \
-              PATH="$mock_bin_dir:$PATH" \
-              "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json)
-  local rc_excl=$?
-  set -e
-  assert_eq "1" "$rc_excl" "Excluded plugin in entries must fail doctor check"
-  assert_json_field "$excl_json" '.checks[] | select(.name=="firebase") | .status' "FAIL"
-  assert_json_field "$excl_json" '.checks[] | select(.name=="postman") | .status' "OK"
+
+test_harness_doctor_project_scope_and_openrouter_checks() {
+  local tmp_repo
+  tmp_repo=$(make_temp_repo)
+  _doctor_env "$tmp_repo"
+
+  local ok_json
+  ok_json=$(_doctor_json "$tmp_repo")
+  assert_json_field "$ok_json" '.checks[] | select(.name=="project_scope") | .status' "OK"
+  assert_json_field "$ok_json" '.checks[] | select(.name=="openrouter_key") | .status' "OK"
+  assert_json_field "$ok_json" '.checks[] | select(.name=="openrouter_models") | .status' "OK"
+
+  # project_scope: user-scope-only enablement FAILs
+  rm -f "$tmp_repo/.claude/settings.json"
+  jq -n '{enabledPlugins: {"alps-cc-harness@alps-cc-harness": true}}' > "$HOME/.claude/settings.json"
+  local scope_json rc_scope=0
+  scope_json=$(_doctor_json "$tmp_repo") || rc_scope=$?
+  assert_eq "1" "$rc_scope" "User-scope-only enablement must fail doctor"
+  assert_json_field "$scope_json" '.checks[] | select(.name=="project_scope") | .status' "FAIL"
+  assert_contains "$(printf '%s' "$scope_json" | jq -r '.checks[] | select(.name=="project_scope") | .fix')" "--scope project"
+
+  # openrouter_key / openrouter_models: missing values FAIL, naming the variable, never the value
+  local or_json rc_or=0
+  or_json=$(env -u OPENROUTER_API_KEY -u HARNESS_OPENROUTER_MODEL_PRE_PR "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_or=$?
+  assert_eq "1" "$rc_or" "Missing OpenRouter configuration must fail doctor"
+  assert_json_field "$or_json" '.checks[] | select(.name=="openrouter_key") | .status' "FAIL"
+  assert_json_field "$or_json" '.checks[] | select(.name=="openrouter_models") | .status' "FAIL"
+  assert_contains "$(printf '%s' "$or_json" | jq -r '.checks[] | select(.name=="openrouter_models") | .message')" "HARNESS_OPENROUTER_MODEL_PRE_PR"
+  assert_not_contains "$or_json" "or_secret_key_5151"
+
+  # project .claude/settings.json env block satisfies the checks
+  jq -n '{enabledPlugins: {"alps-cc-harness@alps-cc-harness": true}, env: {OPENROUTER_API_KEY: "settings_secret_77", HARNESS_OPENROUTER_MODEL_PRE_PR: "vendor/pre"}}' \
+    > "$tmp_repo/.claude/settings.json"
+  local env_json
+  env_json=$(env -u OPENROUTER_API_KEY -u HARNESS_OPENROUTER_MODEL_PRE_PR "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json)
+  assert_json_field "$env_json" '.checks[] | select(.name=="openrouter_key") | .status' "OK"
+  assert_json_field "$env_json" '.checks[] | select(.name=="openrouter_models") | .status' "OK"
+  assert_not_contains "$env_json" "settings_secret_77"
+}
+
+test_harness_doctor_gitignore_and_rules_checks_and_fix() {
+  local tmp_repo
+  tmp_repo=$(make_temp_repo)
+  _doctor_env "$tmp_repo"
+  : > "$tmp_repo/.git/info/exclude"
+  rm -rf "$tmp_repo/.claude/rules"
+
+  local bad_json rc_bad=0
+  bad_json=$(_doctor_json "$tmp_repo") || rc_bad=$?
+  assert_eq "1" "$rc_bad" "Missing gitignore lines and rules must fail doctor"
+  assert_json_field "$bad_json" '.checks[] | select(.name=="harness_outputs_gitignored") | .status' "FAIL"
+  assert_json_field "$bad_json" '.checks[] | select(.name=="rules_installed") | .status' "FAIL"
+
+  # --fix appends missing lines and copies rules byte-for-byte
+  local fix_json rc_fix=0
+  fix_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --fix --only gitignore --yes --json) || rc_fix=$?
+  assert_eq "0" "$rc_fix" "--fix --only gitignore must exit 0"
+  local line
+  for line in "docs/superpowers/specs/" "docs/superpowers/plans/" "docs/walkthroughs/" "docs/canon/" "docs/parking-lot.md" ".harness/"; do
+    grep -qxF "$line" "$tmp_repo/.gitignore" || { echo "Missing .gitignore line: $line" >&2; return 1; }
+  done
+  assert_json_field "$fix_json" '.doctor.checks[] | select(.name=="harness_outputs_gitignored") | .status' "OK"
+  "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --fix --only gitignore --yes --json >/dev/null
+  assert_eq "6" "$(wc -l < "$tmp_repo/.gitignore" | tr -d ' ')" "Re-running --fix must not duplicate .gitignore lines"
+
+  local rules_json rc_rules=0
+  rules_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --fix --only rules --yes --json) || rc_rules=$?
+  assert_eq "0" "$rc_rules" "--fix --only rules must exit 0"
+  local rule
+  for rule in "$REPO_ROOT"/rules/*.md; do
+    cmp -s "$rule" "$tmp_repo/.claude/rules/$(basename "$rule")" || { echo "Rule copy differs: $rule" >&2; return 1; }
+  done
+  assert_json_field "$rules_json" '.doctor.checks[] | select(.name=="rules_installed") | .status' "OK"
+
+  # A differing project copy WARNs and is not overwritten by --fix
+  echo "local edit" >> "$tmp_repo/.claude/rules/ios-swift.md"
+  local warn_json rc_warn=0
+  warn_json=$(_doctor_json "$tmp_repo") || rc_warn=$?
+  assert_eq "0" "$rc_warn" "A differing rules copy must only warn"
+  assert_json_field "$warn_json" '.checks[] | select(.name=="rules_installed") | .status' "WARN"
+  "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --fix --only rules --yes --json >/dev/null
+  assert_contains "$(cat "$tmp_repo/.claude/rules/ios-swift.md")" "local edit" "--fix must not overwrite a differing project rule"
 }
 
 test_harness_doctor_git_hooks_and_core_hooks_path_check() {
-  local tmp_repo mock_cfg mock_bin_dir
+  local tmp_repo
   tmp_repo="$(make_temp_repo)"
-  mock_cfg="$tmp_repo/gemini-config"
-  mock_bin_dir="$tmp_repo/doctor-bin"
-  mkdir -p "$mock_cfg/plugins/superpowers" "$mock_bin_dir"
-
-  cat <<'EOF' > "$mock_cfg/plugins.json"
-{
-  "plugins": [
-    {"name": "superpowers"},
-    {"name": "firebase"},
-    {"name": "postman"},
-    {"name": "chrome-devtools-plugin"}
-  ]
-}
-EOF
-  cat <<'EOF' > "$mock_cfg/mcp_config.json"
-{
-  "mcpServers": {
-    "jev": {"command": "jev-mcp-keychain"},
-    "context7": {}, "csharp-lsp": {}, "typescript-lsp": {},
-    "playwright": {}, "graphify": {}, "revenuecat": {}, "filesystem": {}
-  }
-}
-EOF
-  cat <<'EOF' > "$mock_bin_dir/gh"
-#!/usr/bin/env bash
-exit 0
-EOF
-  chmod +x "$mock_bin_dir/gh"
-  _write_mock_uv "$mock_bin_dir"
+  _doctor_env "$tmp_repo"
 
   # 1. Before session-start: reference-transaction absent -> WARN, healthy: true
   local pre_json rc_pre=0
-  pre_json=$(TYPESAFE_API_KEY="test_key" \
-             HARNESS_CONFIG_DIR="$mock_cfg" \
-             HARNESS_GH_BIN="$mock_bin_dir/gh" \
-             PATH="$mock_bin_dir:$PATH" \
-             "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_pre=$?
+  pre_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_pre=$?
   assert_eq "0" "$rc_pre" "Doctor must exit 0 when hook is absent (WARN)"
   assert_json_field "$pre_json" ".healthy" "true"
   assert_json_field "$pre_json" '.checks[] | select(.name=="git_hooks") | .status' "WARN"
@@ -911,13 +533,9 @@ EOF
   assert_contains "$(printf '%s' "$pre_json" | jq -r '.checks[] | select(.name=="git_hooks") | .fix')" "session-start.sh"
 
   # 2. After session-start: standard harness hook installed -> OK, healthy: true
-  HARNESS_DISABLE_DAEMON=1 bash -c 'jq -nc --arg ws "$1" "{workspacePaths: [\$ws]}" | "$2"' _ "$tmp_repo" "$REPO_ROOT/scripts/hooks/session-start.sh" >/dev/null
+  HARNESS_DISABLE_DAEMON=1 bash -c 'jq -nc --arg ws "$1" "{cwd: \$ws, session_id: \"doctor\", hook_event_name: \"SessionStart\", source: \"startup\"}" | "$2"' _ "$tmp_repo" "$REPO_ROOT/scripts/hooks/session-start.sh" >/dev/null
   local ok_json rc_ok=0
-  ok_json=$(TYPESAFE_API_KEY="test_key" \
-            HARNESS_CONFIG_DIR="$mock_cfg" \
-            HARNESS_GH_BIN="$mock_bin_dir/gh" \
-            PATH="$mock_bin_dir:$PATH" \
-            "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_ok=$?
+  ok_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_ok=$?
   assert_eq "0" "$rc_ok" "Doctor must exit 0 when harness reference-transaction hook is installed"
   assert_json_field "$ok_json" ".healthy" "true"
   assert_json_field "$ok_json" '.checks[] | select(.name=="git_hooks") | .status' "OK"
@@ -926,11 +544,7 @@ EOF
   # 2b. Relative core.hooksPath pointing to .git/hooks itself must stay OK
   git -C "$tmp_repo" config core.hooksPath .git/hooks
   local rel_ok_json rc_rel_ok=0
-  rel_ok_json=$(TYPESAFE_API_KEY="test_key" \
-                HARNESS_CONFIG_DIR="$mock_cfg" \
-                HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                PATH="$mock_bin_dir:$PATH" \
-                "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_rel_ok=$?
+  rel_ok_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_rel_ok=$?
   assert_eq "0" "$rc_rel_ok" "Doctor must allow relative core.hooksPath pointing to default .git/hooks"
   assert_json_field "$rel_ok_json" '.checks[] | select(.name=="git_hooks") | .status' "OK"
   git -C "$tmp_repo" config --unset core.hooksPath
@@ -938,11 +552,7 @@ EOF
   # 2c. Non-executable hook (chmod 0644) -> WARN with not executable message
   chmod 0644 "$tmp_repo/.git/hooks/reference-transaction"
   local nonexec_json rc_nonexec=0
-  nonexec_json=$(TYPESAFE_API_KEY="test_key" \
-                 HARNESS_CONFIG_DIR="$mock_cfg" \
-                 HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                 PATH="$mock_bin_dir:$PATH" \
-                 "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_nonexec=$?
+  nonexec_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_nonexec=$?
   assert_eq "0" "$rc_nonexec" "Doctor must exit 0 with WARN on non-executable hook"
   assert_json_field "$nonexec_json" '.checks[] | select(.name=="git_hooks") | .status' "WARN"
   assert_contains "$(printf '%s' "$nonexec_json" | jq -r '.checks[] | select(.name=="git_hooks") | .message')" "not executable"
@@ -961,11 +571,7 @@ EOF
     printf '%s' "$corrupt_hook" > "$tmp_repo/.git/hooks/reference-transaction"
     chmod 0755 "$tmp_repo/.git/hooks/reference-transaction"
     local stale_json rc_stale=0
-    stale_json=$(TYPESAFE_API_KEY="test_key" \
-                 HARNESS_CONFIG_DIR="$mock_cfg" \
-                 HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                 PATH="$mock_bin_dir:$PATH" \
-                 "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_stale=$?
+    stale_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_stale=$?
     assert_eq "0" "$rc_stale" "Doctor must exit 0 with WARN on outdated/corrupt hook block"
     assert_json_field "$stale_json" '.checks[] | select(.name=="git_hooks") | .status' "WARN"
     assert_contains "$(printf '%s' "$stale_json" | jq -r '.checks[] | select(.name=="git_hooks") | .message')" "outdated"
@@ -979,13 +585,9 @@ EOF
   git -C "$tmp_repo" add init.txt
   git -C "$tmp_repo" commit -m "init" --quiet
   rm -f "$tmp_repo/.git/hooks/reference-transaction"
-  HARNESS_DISABLE_DAEMON=1 bash -c 'jq -nc --arg ws "$1" "{workspacePaths: [\$ws]}" | "$2"' _ "$tmp_repo" "$REPO_ROOT/scripts/hooks/session-start.sh" >/dev/null
+  HARNESS_DISABLE_DAEMON=1 bash -c 'jq -nc --arg ws "$1" "{cwd: \$ws, session_id: \"doctor\", hook_event_name: \"SessionStart\", source: \"startup\"}" | "$2"' _ "$tmp_repo" "$REPO_ROOT/scripts/hooks/session-start.sh" >/dev/null
   git -C "$tmp_repo" worktree add "$wt_dir" -b "feat/doc-wt" --quiet
-  wt_json=$(TYPESAFE_API_KEY="test_key" \
-            HARNESS_CONFIG_DIR="$mock_cfg" \
-            HARNESS_GH_BIN="$mock_bin_dir/gh" \
-            PATH="$mock_bin_dir:$PATH" \
-            "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$wt_dir" --json) || rc_wt=$?
+  wt_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$wt_dir" --json) || rc_wt=$?
   assert_eq "0" "$rc_wt" "Doctor must exit 0 on linked worktree with common hook installed"
   assert_json_field "$wt_json" '.checks[] | select(.name=="git_hooks") | .status' "OK"
   git -C "$tmp_repo" worktree remove --force "$wt_dir" >/dev/null 2>&1 || true
@@ -997,13 +599,9 @@ EOF
 exit 0
 EOF
   chmod +x "$tmp_repo/.git/hooks/reference-transaction"
-  HARNESS_DISABLE_DAEMON=1 bash -c 'jq -nc --arg ws "$1" "{workspacePaths: [\$ws]}" | "$2"' _ "$tmp_repo" "$REPO_ROOT/scripts/hooks/session-start.sh" >/dev/null
+  HARNESS_DISABLE_DAEMON=1 bash -c 'jq -nc --arg ws "$1" "{cwd: \$ws, session_id: \"doctor\", hook_event_name: \"SessionStart\", source: \"startup\"}" | "$2"' _ "$tmp_repo" "$REPO_ROOT/scripts/hooks/session-start.sh" >/dev/null
   local chain_json rc_chain=0
-  chain_json=$(TYPESAFE_API_KEY="test_key" \
-               HARNESS_CONFIG_DIR="$mock_cfg" \
-               HARNESS_GH_BIN="$mock_bin_dir/gh" \
-               PATH="$mock_bin_dir:$PATH" \
-               "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_chain=$?
+  chain_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_chain=$?
   assert_eq "0" "$rc_chain" "Doctor must exit 0 with chained user hook (INFO)"
   assert_json_field "$chain_json" ".healthy" "true"
   assert_json_field "$chain_json" '.checks[] | select(.name=="git_hooks") | .status' "INFO"
@@ -1015,11 +613,7 @@ EOF
     git -C "$tmp_repo" config core.hooksPath "$bad_hooks_path"
     set +e
     local fail_json rc_fail=0
-    fail_json=$(TYPESAFE_API_KEY="test_key" \
-                HARNESS_CONFIG_DIR="$mock_cfg" \
-                HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                PATH="$mock_bin_dir:$PATH" \
-                "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json)
+    fail_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json)
     rc_fail=$?
     set -e
     assert_eq "1" "$rc_fail" "Doctor must exit 1 when core.hooksPath is overridden ($bad_hooks_path)"
@@ -1038,11 +632,7 @@ EOF
   : > "$tmp_repo/.git/hooks/reference-transaction"
   chmod 0755 "$tmp_repo/.git/hooks/reference-transaction"
   local warn_empty_json rc_empty=0
-  warn_empty_json=$(TYPESAFE_API_KEY="test_key" \
-                    HARNESS_CONFIG_DIR="$mock_cfg" \
-                    HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                    PATH="$mock_bin_dir:$PATH" \
-                    "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_empty=$?
+  warn_empty_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_empty=$?
   assert_eq "0" "$rc_empty" "Doctor must exit 0 with WARN on empty executable hook"
   assert_json_field "$warn_empty_json" ".healthy" "true"
   assert_json_field "$warn_empty_json" '.checks[] | select(.name=="git_hooks") | .status' "WARN"
@@ -1055,11 +645,7 @@ sys.exit(0)
 EOF
   chmod +x "$tmp_repo/.git/hooks/reference-transaction"
   local warn_py_json rc_py=0
-  warn_py_json=$(TYPESAFE_API_KEY="test_key" \
-                 HARNESS_CONFIG_DIR="$mock_cfg" \
-                 HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                 PATH="$mock_bin_dir:$PATH" \
-                 "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_py=$?
+  warn_py_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_py=$?
   assert_eq "0" "$rc_py" "Doctor must exit 0 with WARN on non-POSIX custom hook"
   assert_json_field "$warn_py_json" ".healthy" "true"
   assert_json_field "$warn_py_json" '.checks[] | select(.name=="git_hooks") | .status' "WARN"
@@ -1072,11 +658,7 @@ EOF
   chmod +x "$sym_target"
   ln -sf "$sym_target" "$tmp_repo/.git/hooks/reference-transaction"
   local warn_sym_json rc_sym=0
-  warn_sym_json=$(TYPESAFE_API_KEY="test_key" \
-                  HARNESS_CONFIG_DIR="$mock_cfg" \
-                  HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                  PATH="$mock_bin_dir:$PATH" \
-                  "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_sym=$?
+  warn_sym_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_sym=$?
   assert_eq "0" "$rc_sym" "Doctor must exit 0 with WARN on symlink hook"
   assert_json_field "$warn_sym_json" ".healthy" "true"
   assert_json_field "$warn_sym_json" '.checks[] | select(.name=="git_hooks") | .status' "WARN"
@@ -1090,11 +672,7 @@ EOF
   rm -rf "$tmp_repo/.git/hooks"
   ln -s "$sym_hooks_dir" "$tmp_repo/.git/hooks"
   local warn_symdir_json rc_symdir=0
-  warn_symdir_json=$(TYPESAFE_API_KEY="test_key" \
-                     HARNESS_CONFIG_DIR="$mock_cfg" \
-                     HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                     PATH="$mock_bin_dir:$PATH" \
-                     "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_symdir=$?
+  warn_symdir_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_symdir=$?
   assert_eq "0" "$rc_symdir" "Doctor must exit 0 with WARN on symlinked .git/hooks dir"
   assert_json_field "$warn_symdir_json" ".healthy" "true"
   assert_json_field "$warn_symdir_json" '.checks[] | select(.name=="git_hooks") | .status' "WARN"
@@ -1107,11 +685,7 @@ EOF
     printf '#!/usr/bin/env bash\nexit 0\n' > "$tmp_repo/.git/hooks/reference-transaction"
     chmod 0000 "$tmp_repo/.git/hooks/reference-transaction"
     local warn_unreadable_json rc_unr=0
-    warn_unreadable_json=$(TYPESAFE_API_KEY="test_key" \
-                           HARNESS_CONFIG_DIR="$mock_cfg" \
-                           HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                           PATH="$mock_bin_dir:$PATH" \
-                           "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_unr=$?
+    warn_unreadable_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_unr=$?
     chmod 0755 "$tmp_repo/.git/hooks/reference-transaction"
     assert_eq "0" "$rc_unr" "Doctor must exit 0 with WARN on unreadable hook"
     assert_json_field "$warn_unreadable_json" ".healthy" "true"
@@ -1123,309 +697,91 @@ EOF
   # shellcheck disable=SC2088
   git -C "$tmp_repo" config core.hooksPath "~/evil-hooks"
   local fail_tilde_json rc_tilde=0
-  fail_tilde_json=$(TYPESAFE_API_KEY="test_key" \
-                    HARNESS_CONFIG_DIR="$mock_cfg" \
-                    HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                    PATH="$mock_bin_dir:$PATH" \
-                    "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_tilde=$?
+  fail_tilde_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_tilde=$?
   assert_eq "1" "$rc_tilde" "Doctor must exit 1 with FAIL on ~/evil-hooks core.hooksPath"
   assert_json_field "$fail_tilde_json" ".healthy" "false"
   assert_json_field "$fail_tilde_json" '.checks[] | select(.name=="git_hooks") | .status' "FAIL"
 
-  jq -nc --arg ws "$tmp_repo" '{workspacePaths: [$ws]}' | HARNESS_DISABLE_DAEMON=1 "$REPO_ROOT/scripts/hooks/session-start.sh" >/dev/null
+  jq -nc --arg ws "$tmp_repo" '{cwd: $ws, session_id: "doctor", hook_event_name: "SessionStart", source: "startup"}' | HARNESS_DISABLE_DAEMON=1 "$REPO_ROOT/scripts/hooks/session-start.sh" >/dev/null
   git -C "$tmp_repo" config core.hooksPath "$tmp_repo/.git/hooks"
   local ok_abs_json rc_abs=0
-  ok_abs_json=$(TYPESAFE_API_KEY="test_key" \
-                HARNESS_CONFIG_DIR="$mock_cfg" \
-                HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                PATH="$mock_bin_dir:$PATH" \
-                "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_abs=$?
+  ok_abs_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_abs=$?
   git -C "$tmp_repo" config --unset core.hooksPath
   assert_eq "0" "$rc_abs" "Doctor must exit 0 when absolute core.hooksPath matches default hooks dir"
   assert_json_field "$ok_abs_json" ".healthy" "true"
   assert_json_field "$ok_abs_json" '.checks[] | select(.name=="git_hooks") | .status' "OK"
 
   # 6. Non-git directory -> INFO, healthy: true
-  local non_git_dir non_git_json rc_ng=0
+  local non_git_dir non_git_json
   non_git_dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-doc-nongit.XXXXXX")
   echo "$non_git_dir" >> "$_HARNESS_TEMP_TRACKER"
-  non_git_json=$(TYPESAFE_API_KEY="test_key" \
-                 HARNESS_CONFIG_DIR="$mock_cfg" \
-                 HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                 PATH="$mock_bin_dir:$PATH" \
-                 "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$non_git_dir" --json) || rc_ng=$?
-  assert_eq "0" "$rc_ng" "Doctor must exit 0 on non-git workspace"
+  non_git_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$non_git_dir" --json) || true
   assert_json_field "$non_git_json" '.checks[] | select(.name=="git_hooks") | .status' "INFO"
   assert_contains "$(printf '%s' "$non_git_json" | jq -r '.checks[] | select(.name=="git_hooks") | .message')" "Not a git repository"
 }
 
-test_harness_doctor_agy_plugin_list_json_detection() {
-  local tmp_repo mock_cfg mock_bin_dir
-  tmp_repo=$(make_temp_repo)
-  mock_cfg="$tmp_repo/mock-config"
-  mock_bin_dir="$tmp_repo/mock-bin"
-  mkdir -p "$mock_cfg/plugins/superpowers" "$mock_bin_dir"
-
-  cat <<'EOF' > "$mock_cfg/mcp_config.json"
-{
-  "mcpServers": {
-    "jev": {"command": "jev-mcp-keychain"},
-    "context7": {"command": "npx"},
-    "csharp-lsp": {"command": "csharp-lsp"},
-    "typescript-lsp": {"command": "ts"},
-    "playwright": {"command": "pw"},
-    "graphify": {"command": "graphify"},
-    "revenuecat": {"command": "rc"},
-    "filesystem": {"command": "fs"}
-  }
-}
-EOF
-  cat <<'EOF' > "$mock_bin_dir/gh"
-#!/usr/bin/env bash
-exit 0
-EOF
-  chmod +x "$mock_bin_dir/gh"
-  _write_mock_uv "$mock_bin_dir"
-
-  # 1. Mock agy returning Marketplace plugins via `agy plugin list --json`
-  cat <<'EOF' > "$mock_bin_dir/agy"
-#!/usr/bin/env bash
-if [ "$1" = "plugin" ] && [ "$2" = "list" ] && [ "$3" = "--json" ]; then
-  cat <<'JSON'
-[
-  {"name": "chrome-devtools-plugin@antigravity-plugins-official", "enabled": true},
-  {"id": "antigravity-plugins-official/plugin/firebase"},
-  {"name": "postman"}
-]
-JSON
-  exit 0
-fi
-exit 1
-EOF
-  chmod +x "$mock_bin_dir/agy"
-
-  local ok_json rc_ok=0
-  ok_json=$(TYPESAFE_API_KEY="test_key" \
-            HARNESS_CONFIG_DIR="$mock_cfg" \
-            HARNESS_GH_BIN="$mock_bin_dir/gh" \
-            HARNESS_AGY_BIN="$mock_bin_dir/agy" \
-            PATH="$mock_bin_dir:$PATH" \
-            "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_ok=$?
-  assert_eq "0" "$rc_ok" "Doctor must detect Marketplace plugins from agy plugin list --json"
-  assert_json_field "$ok_json" '.checks[] | select(.name=="superpowers") | .status' "OK"
-  assert_json_field "$ok_json" '.checks[] | select(.name=="chrome-devtools-plugin") | .status' "OK"
-  assert_json_field "$ok_json" '.checks[] | select(.name=="firebase") | .status' "OK"
-  assert_json_field "$ok_json" '.checks[] | select(.name=="postman") | .status' "OK"
-
-  # 2. Broken agy (non-zero exit / invalid JSON) silently falls back to directory/config checks and emits verified Fix hints
-  cat <<'EOF' > "$mock_bin_dir/agy-broken"
-#!/usr/bin/env bash
-echo "not-json"
-exit 1
-EOF
-  chmod +x "$mock_bin_dir/agy-broken"
-
-  local fb_json rc_fb=0
-  fb_json=$(TYPESAFE_API_KEY="test_key" \
-            HARNESS_CONFIG_DIR="$mock_cfg" \
-            HARNESS_GH_BIN="$mock_bin_dir/gh" \
-            HARNESS_AGY_BIN="$mock_bin_dir/agy-broken" \
-            PATH="$mock_bin_dir:$PATH" \
-            "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_fb=$?
-  assert_eq "1" "$rc_fb" "Doctor must fall back cleanly when agy plugin list --json fails"
-  assert_json_field "$fb_json" '.checks[] | select(.name=="superpowers") | .status' "OK"
-  assert_json_field "$fb_json" '.checks[] | select(.name=="chrome-devtools-plugin") | .status' "FAIL"
-  assert_json_field "$fb_json" '.checks[] | select(.name=="chrome-devtools-plugin") | .fix' "Fix: agy plugin install chrome-devtools-plugin@antigravity-plugins-official"
-  assert_json_field "$fb_json" '.checks[] | select(.name=="firebase") | .fix' "Fix: agy plugin install firebase@antigravity-plugins-official"
-  assert_json_field "$fb_json" '.checks[] | select(.name=="postman") | .fix' "Fix: agy plugin install postman@antigravity-plugins-partners"
-}
-
 test_harness_doctor_fix_dry_run_idempotency_and_partial_failure() {
-  local tmp_repo mock_cfg mock_bin_dir call_log agy_state secret_key
+  local tmp_repo calls
   tmp_repo=$(make_temp_repo)
-  mock_cfg="$tmp_repo/mock-config"
-  mock_bin_dir="$tmp_repo/mock-bin"
-  call_log="$tmp_repo/mock-calls.log"
-  agy_state="$tmp_repo/mock-agy-plugins.txt"
-  secret_key="ts_live_fix_secret_4242"
-  mkdir -p "$mock_cfg" "$mock_bin_dir"
-  mock_cfg="$(cd "$mock_cfg" && pwd)"
-  : > "$call_log"
-  : > "$agy_state"
+  _doctor_env "$tmp_repo"
+  calls="$CLAUDE_STUB_DIR/calls.log"
+  echo '[]' > "$CLAUDE_STUB_DIR/plugins.json"
+  echo '[]' > "$CLAUDE_STUB_DIR/marketplaces.json"
+  export TYPESAFE_API_KEY="ts_live_fix_secret_4242"
 
-  # Existing user config that MUST NEVER be overwritten
-  cat <<'EOF' > "$mock_cfg/config.json"
-{"userSettings":{"theme":"dark"},"customSentinel":"keep-me-intact"}
-EOF
-  local orig_config
-  orig_config=$(cat "$mock_cfg/config.json")
-
-  cat <<'EOF' > "$mock_cfg/mcp_config.json"
-{
-  "mcpServers": {
-    "jev": {"command": "jev-mcp-keychain"},
-    "context7": {"command": "npx"},
-    "csharp-lsp": {"command": "csharp-lsp"},
-    "typescript-lsp": {"command": "ts"},
-    "playwright": {"command": "pw"},
-    "graphify": {"command": "graphify"},
-    "revenuecat": {"command": "rc"},
-    "filesystem": {"command": "fs"}
-  }
-}
-EOF
-  cat <<'EOF' > "$mock_bin_dir/gh"
-#!/usr/bin/env bash
-exit 0
-EOF
-  chmod +x "$mock_bin_dir/gh"
-  _write_mock_uv "$mock_bin_dir"
-
-  cat <<EOF > "$mock_bin_dir/mock-git"
-#!/usr/bin/env bash
-echo "git \$*" >> "$call_log"
-if [ "\$1" = "clone" ]; then
-  target="\$3"
-  if [ "\${MOCK_GIT_FAIL_CLONE:-0}" = "1" ]; then
-    mkdir -p "\$target"
-    echo "partial" > "\$target/partial.tmp"
-    echo "fatal: repository unavailable" >&2
-    exit 128
-  fi
-  mkdir -p "\$target"
-  exit 0
-fi
-exit 0
-EOF
-  chmod +x "$mock_bin_dir/mock-git"
-
-  cat <<EOF > "$mock_bin_dir/mock-agy"
-#!/usr/bin/env bash
-if [ "\$1" = "plugin" ] && [ "\$2" = "list" ] && [ "\$3" = "--json" ]; then
-  python3 -c '
-import json, sys
-items = [line.strip() for line in open(sys.argv[1]) if line.strip()]
-print(json.dumps([{"name": x} for x in items]))
-' "$agy_state"
-  exit 0
-fi
-if [ "\$1" = "plugin" ] && [ "\$2" = "install" ]; then
-  echo "agy \$*" >> "$call_log"
-  target="\$3"
-  if [ -n "\${MOCK_AGY_FAIL_TARGET:-}" ] && [ "\$target" = "\$MOCK_AGY_FAIL_TARGET" ]; then
-    echo "Error: login required in Antigravity IDE for \$target" >&2
-    exit 1
-  fi
-  echo "\$target" >> "$agy_state"
-  exit 0
-fi
-exit 1
-EOF
-  chmod +x "$mock_bin_dir/mock-agy"
-
-  # 1. --fix --dry-run --only plugins -> plans all 4, executes nothing, leaks no secrets
+  # 1. --fix --dry-run --only plugins -> plans marketplace adds + 13 project-scope installs, executes nothing
   local dry_json rc_dry=0
-  dry_json=$(TYPESAFE_API_KEY="$secret_key" \
-             HARNESS_CONFIG_DIR="$mock_cfg" \
-             HARNESS_GH_BIN="$mock_bin_dir/gh" \
-             HARNESS_AGY_BIN="$mock_bin_dir/mock-agy" \
-             HARNESS_GIT_BIN="$mock_bin_dir/mock-git" \
-             PATH="$mock_bin_dir:$PATH" \
-             "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --fix --dry-run --only plugins --json) || rc_dry=$?
+  dry_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --fix --dry-run --only plugins --json) || rc_dry=$?
   assert_eq "0" "$rc_dry" "Doctor --fix --dry-run must exit 0"
   assert_json_field "$dry_json" ".mode" "dry-run"
-  assert_json_field "$dry_json" ".fixSummary.planned" "4"
+  assert_json_field "$dry_json" ".fixSummary.planned" "15"
   assert_json_field "$dry_json" ".fixSummary.installed" "0"
-  assert_eq "" "$(cat "$call_log")" "Dry-run must not execute git clone or agy plugin install"
-  assert_not_contains "$dry_json" "$secret_key" "Dry-run output must never leak TYPESAFE_API_KEY"
-  [ ! -d "$mock_cfg/plugins/superpowers" ] || { echo "Dry-run must not create superpowers dir" >&2; return 1; }
+  assert_json_field "$dry_json" '.actions[] | select(.name=="superpowers") | .commandStr' "claude plugin install superpowers@claude-plugins-official --scope project"
+  assert_json_field "$dry_json" '.actions[] | select(.name=="marketplace:claude-plugins-official") | .commandStr' "claude plugin marketplace add anthropics/claude-plugins-official"
+  assert_json_field "$dry_json" '.actions[] | select(.name=="marketplace:knowledge-work-plugins") | .commandStr' "claude plugin marketplace add anthropics/knowledge-work-plugins"
+  assert_eq "" "$(cat "$calls")" "Dry-run must not execute any claude command"
+  assert_not_contains "$dry_json" "ts_live_fix_secret_4242" "Dry-run output must never leak TYPESAFE_API_KEY"
 
   # 2. Non-interactive --fix without --yes -> aborts cleanly without mutating
   local abort_json rc_abort=0
-  abort_json=$(TYPESAFE_API_KEY="$secret_key" \
-               HARNESS_CONFIG_DIR="$mock_cfg" \
-               HARNESS_GH_BIN="$mock_bin_dir/gh" \
-               HARNESS_AGY_BIN="$mock_bin_dir/mock-agy" \
-               HARNESS_GIT_BIN="$mock_bin_dir/mock-git" \
-               PATH="$mock_bin_dir:$PATH" \
-               "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --fix --only plugins --json </dev/null) || rc_abort=$?
+  abort_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --fix --only plugins --json </dev/null) || rc_abort=$?
   assert_eq "1" "$rc_abort" "Non-interactive --fix without --yes must exit 1"
-  assert_json_field "$abort_json" ".fixSummary.aborted" "4"
-  assert_eq "" "$(cat "$call_log")" "Aborted --fix must not execute any install commands"
+  assert_json_field "$abort_json" ".fixSummary.aborted" "15"
+  assert_eq "" "$(cat "$calls")" "Aborted --fix must not execute any install commands"
 
-  # 3. --fix --only plugins --yes -> installs all 4, re-runs doctor, leaves config.json intact
+  # 3. --fix --only plugins --yes -> adds marketplaces, installs everything at project scope, doctor re-runs green
   local fix_json rc_fix=0
-  fix_json=$(TYPESAFE_API_KEY="$secret_key" \
-             HARNESS_CONFIG_DIR="$mock_cfg" \
-             HARNESS_GH_BIN="$mock_bin_dir/gh" \
-             HARNESS_AGY_BIN="$mock_bin_dir/mock-agy" \
-             HARNESS_GIT_BIN="$mock_bin_dir/mock-git" \
-             PATH="$mock_bin_dir:$PATH" \
-             "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --fix --only plugins --yes --json) || rc_fix=$?
+  fix_json=$("$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --fix --only plugins --yes --json) || rc_fix=$?
   assert_eq "0" "$rc_fix" "Doctor --fix --only plugins --yes must exit 0 when all plugins install"
-  assert_json_field "$fix_json" ".fixSummary.installed" "4"
+  assert_json_field "$fix_json" ".fixSummary.installed" "15"
   assert_json_field "$fix_json" ".fixSummary.failed" "0"
   assert_json_field "$fix_json" ".doctor.healthy" "true"
   assert_json_field "$fix_json" '.doctor.checks[] | select(.name=="superpowers") | .status' "OK"
-  assert_json_field "$fix_json" '.doctor.checks[] | select(.name=="chrome-devtools-plugin") | .status' "OK"
-  assert_json_field "$fix_json" '.doctor.checks[] | select(.name=="firebase") | .status' "OK"
-  assert_json_field "$fix_json" '.doctor.checks[] | select(.name=="postman") | .status' "OK"
-  assert_not_contains "$fix_json" "$secret_key" "Fix output must never leak TYPESAFE_API_KEY"
-  assert_eq "$orig_config" "$(cat "$mock_cfg/config.json")" "User config.json must remain completely untouched"
+  assert_not_contains "$fix_json" "ts_live_fix_secret_4242" "Fix output must never leak TYPESAFE_API_KEY"
+  assert_contains "$(cat "$calls")" "plugin marketplace add anthropics/claude-plugins-official"
+  assert_contains "$(cat "$calls")" "plugin install engineering@knowledge-work-plugins --scope project"
 
-  local logged_calls
-  logged_calls=$(cat "$call_log")
-  assert_contains "$logged_calls" "git clone https://github.com/obra/superpowers.git $mock_cfg/plugins/superpowers"
-  assert_contains "$logged_calls" "agy plugin install chrome-devtools-plugin@antigravity-plugins-official"
-  assert_contains "$logged_calls" "agy plugin install firebase@antigravity-plugins-official"
-  assert_contains "$logged_calls" "agy plugin install postman@antigravity-plugins-partners"
-
-  # 4. Idempotency: re-running setup-deps --yes skips all 4 and executes zero install commands
-  : > "$call_log"
+  # 4. Idempotency: re-running setup-deps --yes skips everything and executes zero commands
+  : > "$calls"
   local idem_json rc_idem=0
-  idem_json=$(TYPESAFE_API_KEY="$secret_key" \
-              HARNESS_CONFIG_DIR="$mock_cfg" \
-              HARNESS_GH_BIN="$mock_bin_dir/gh" \
-              HARNESS_AGY_BIN="$mock_bin_dir/mock-agy" \
-              HARNESS_GIT_BIN="$mock_bin_dir/mock-git" \
-              PATH="$mock_bin_dir:$PATH" \
-              "$REPO_ROOT/scripts/harness-doctor.sh" setup-deps --workspace "$tmp_repo" --yes --json) || rc_idem=$?
+  idem_json=$("$REPO_ROOT/scripts/harness-doctor.sh" setup-deps --workspace "$tmp_repo" --yes --json) || rc_idem=$?
   assert_eq "0" "$rc_idem" "Idempotent setup-deps re-run must exit 0"
   assert_json_field "$idem_json" ".fixSummary.installed" "0"
-  assert_json_field "$idem_json" ".fixSummary.skipped" "4"
-  assert_json_field "$idem_json" ".fixSummary.failed" "0"
-  assert_eq "" "$(cat "$call_log")" "Idempotent re-run must not invoke git clone or agy plugin install"
+  assert_json_field "$idem_json" ".fixSummary.skipped" "13"
+  assert_eq "" "$(cat "$calls")" "Idempotent re-run must not invoke claude"
 
-  # 5. Partial failure: postman fails (UI login needed) and git clone fails (no half-state left)
-  local mock_cfg2="$tmp_repo/mock-config-partial"
-  mkdir -p "$mock_cfg2"
-  cp "$mock_cfg/mcp_config.json" "$mock_cfg2/mcp_config.json"
-  : > "$agy_state"
-  : > "$call_log"
-
+  # 5. Partial failure: one install fails with a manual hint, the others still install
+  echo '[]' > "$CLAUDE_STUB_DIR/plugins.json"
   local partial_json rc_partial=0
-  partial_json=$(TYPESAFE_API_KEY="$secret_key" \
-                 HARNESS_CONFIG_DIR="$mock_cfg2" \
-                 HARNESS_GH_BIN="$mock_bin_dir/gh" \
-                 HARNESS_AGY_BIN="$mock_bin_dir/mock-agy" \
-                 HARNESS_GIT_BIN="$mock_bin_dir/mock-git" \
-                 MOCK_GIT_FAIL_CLONE=1 \
-                 MOCK_AGY_FAIL_TARGET="postman@antigravity-plugins-partners" \
-                 PATH="$mock_bin_dir:$PATH" \
+  partial_json=$(CLAUDE_STUB_FAIL_ID="postman@claude-plugins-official" \
                  "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --fix --only plugins --yes --json) || rc_partial=$?
   assert_eq "1" "$rc_partial" "Partial failure must exit 1"
-  assert_json_field "$partial_json" ".fixSummary.installed" "2"
-  assert_json_field "$partial_json" ".fixSummary.failed" "2"
-  assert_json_field "$partial_json" '.actions[] | select(.name=="chrome-devtools-plugin") | .status' "installed"
-  assert_json_field "$partial_json" '.actions[] | select(.name=="firebase") | .status' "installed"
+  assert_json_field "$partial_json" ".fixSummary.installed" "12"
+  assert_json_field "$partial_json" ".fixSummary.failed" "1"
   assert_json_field "$partial_json" '.actions[] | select(.name=="postman") | .status' "failed"
-  assert_json_field "$partial_json" '.actions[] | select(.name=="superpowers") | .status' "failed"
-  assert_contains "$(printf '%s' "$partial_json" | jq -r '.actions[] | select(.name=="postman") | .manualHint')" "antigravity-plugins-partners/plugin/postman"
-  assert_json_field "$partial_json" '.doctor.checks[] | select(.name=="chrome-devtools-plugin") | .status' "OK"
-  assert_json_field "$partial_json" '.doctor.checks[] | select(.name=="firebase") | .status' "OK"
+  assert_contains "$(printf '%s' "$partial_json" | jq -r '.actions[] | select(.name=="postman") | .manualHint')" "claude plugin install postman@claude-plugins-official --scope project"
   assert_json_field "$partial_json" '.doctor.checks[] | select(.name=="postman") | .status' "FAIL"
-  assert_json_field "$partial_json" '.doctor.checks[] | select(.name=="superpowers") | .status' "FAIL"
-  [ ! -e "$mock_cfg2/plugins/superpowers" ] || { echo "Failed git clone must clean up partial superpowers directory" >&2; return 1; }
+  assert_json_field "$partial_json" '.doctor.checks[] | select(.name=="firebase") | .status' "OK"
 
   # 6. Invalid --only group -> exit 2
   local bad_only_rc=0
