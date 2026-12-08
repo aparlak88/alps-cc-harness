@@ -673,7 +673,7 @@ EOF
   assert_json_field "$out_no_stamps" ".decision" "deny" "Missing stamps must deny gh pr create"
 
   # Create valid pr-review-pass.json for current codeTreeSha
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --workspace "$repo"
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --workspace "$repo"
   stamp_mutation_pass "$repo"
 
   # Check 5: Drive-by modified file outside allowedFiles -> deny (even if documented in walkthrough)
@@ -692,7 +692,7 @@ open(p, "w", encoding="utf-8").write(s.replace("## 4. Kritik İş Mantığı", e
   git -C "$repo" add src/unrelated.ts docs/walkthroughs/01-feature.md
   git -C "$repo" commit -m "drive by edit" --quiet
   # Restamp pr-review-pass.json with allowedFiles restricting to src.js (current sha, but unrelated.ts not in allowedFiles)
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --allow-file "src.js" --workspace "$repo"
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --allow-file "src.js" --workspace "$repo"
   stamp_mutation_pass "$repo"
 
   local out_driveby
@@ -703,7 +703,7 @@ open(p, "w", encoding="utf-8").write(s.replace("## 4. Kritik İş Mantığı", e
   # Now fix: revert drive-by commit, update pr-review-pass.json to match HEAD
   git -C "$repo" reset --hard HEAD~1 --quiet
 
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --allow-file "src.js" --workspace "$repo"
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --allow-file "src.js" --workspace "$repo"
   stamp_mutation_pass "$repo"
 
   # All 5 checks satisfied -> allow!
@@ -747,7 +747,7 @@ EOF
     '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
 
   # Stamp pr-review-pass.json upfront so walkthrough gate is isolated
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high \
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high \
     --allow-file "src/OrderService.ts" \
     --allow-file "src/OrderRepository.ts" \
     --allow-file "src/LegacyHelper.ts" \
@@ -1171,7 +1171,7 @@ EOF
   git -C "$repo" add src/ui/Card.tsx docs/walkthroughs/2026-11-26-ui-card.md
   git -C "$repo" commit -m "feat: add Card.tsx and walkthrough" --quiet
 
-  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --allow-file "src/ui/Card.tsx"
+  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --allow-file "src/ui/Card.tsx"
   stamp_mutation_pass "$repo"
 
   local p_pr p_merge out_pr_no_imp out_pr_deny out_merge_deny out_pr_allow out_merge_allow
@@ -1296,7 +1296,7 @@ EOF
   git -C "$repo" commit -m "feat: add Calc" --quiet
   "$STAMP_GATE" canon --workspace "$repo" --verdict PASS --allow-file "src/Calc.ts"
   "$STAMP_GATE" security --workspace "$repo" --verdict PASS --critical 0 --important 0
-  "$STAMP_GATE" tdd --workspace "$repo" --verdict PASS --critical-gaps 0 --important-gaps 0 --provider claude-cli --model sonnet --effort high
+  "$STAMP_GATE" tdd --workspace "$repo" --verdict PASS --critical-gaps 0 --important-gaps 0 --provider agy-cli --model sonnet --effort high
 
   local p_pr p_merge out_pr_deny out_merge_deny out_pr_allow out_merge_allow
   p_pr=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "gh pr create --fill"}}}')
@@ -1316,7 +1316,7 @@ EOF
         "$repo/.harness/state/feat-calc/security-pass.json" \
         "$repo/.harness/state/feat-calc/tdd-pass.json"
   git -C "$repo" checkout feat/calc --quiet
-  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --allow-file "src/Calc.ts"
+  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --allow-file "src/Calc.ts"
   stamp_mutation_pass "$repo"
 
   out_pr_allow=$(printf '%s' "$p_pr" | "$PRE_COMMAND_GUARD")
@@ -1401,7 +1401,7 @@ sequenceDiagram
 EOF
   git -C "$repo" add docs/guide.md docs/walkthroughs/2026-11-26-guide.md
   git -C "$repo" commit -m "docs: add guide" --quiet
-  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus
+  "$STAMP_GATE" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus
   stamp_mutation_pass "$repo"
 
   local out_doc_pr
@@ -1608,12 +1608,12 @@ EOF
   local cmd out_cmd
   # 1. Manual pr-review PASS / --reset-rounds / --circuit-breaker-override / pr-review-reset -> force_ask
   for cmd in \
-    "./scripts/stamp-gate.sh pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus" \
-    "./scripts/stamp-gate.sh pr-review --verdict=PASS --critical=0 --important=0 --provider=claude-cli --model=opus" \
+    "./scripts/stamp-gate.sh pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus" \
+    "./scripts/stamp-gate.sh pr-review --verdict=PASS --critical=0 --important=0 --provider=agy-cli --model=opus" \
     "./scripts/stamp-gate.sh pr-review --verdict PASS --critical 0 --important 0 --provider manual --model opus --circuit-breaker-override --reason approved" \
     "./scripts/stamp-gate.sh pr-review --reset-rounds" \
     "./scripts/stamp-gate.sh review --kind pre-pr --reset-rounds" \
-    "bash scripts/stamp-gate.sh pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus" \
+    "bash scripts/stamp-gate.sh pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus" \
     "bash -c './scripts/stamp-gate.sh review --kind pre-pr --reset-rounds'" \
     "python3 scripts/lib/harness_core.py pr-review-reset" \
     "python3 -Bm scripts.lib.harness_core pr-review-reset" \
@@ -1623,7 +1623,7 @@ EOF
     "python3 --check-hash-based-pycs default -Bm scripts.lib.harness_core pr-review-reset" \
     "python3 -B scripts/lib/harness_core.py pr-review-stamp --verdict PASS --critical 0 --important 0 --provider manual --model opus --circuit-breaker-override --reason ok" \
     "python3 scripts/lib/harness_core.py pr-review-stamp --verd PASS --critical 0 --important 0 --provider manual --model opus --circuit-breaker-override --reason ok" \
-    "python3 scripts/lib/harness_core.py pr-review-stamp --verd=PASS --critical 0 --important 0 --provider claude-cli --model opus" \
+    "python3 scripts/lib/harness_core.py pr-review-stamp --verd=PASS --critical 0 --important 0 --provider agy-cli --model opus" \
     "python3 scripts/lib/harness_core.py pr-review-stamp --verdict FAIL --critical 1 --important 0 --provider manual --model opus --circ --reason ok" \
     "python3 -B scripts/lib/harness_core.py external-review --kind pre-pr --reset-rounds" \
     "python3 scripts/lib/harness_core.py external-review --kind pre-pr --reset-r" \
@@ -1635,7 +1635,7 @@ EOF
 
   # Non-tampering Python module/script commands must remain allowed
   for cmd in \
-    "python3 -Bm scripts.lib.harness_core pr-review-stamp --verdict FAIL --critical 1 --important 0 --provider claude-cli --model opus --reason ok" \
+    "python3 -Bm scripts.lib.harness_core pr-review-stamp --verdict FAIL --critical 1 --important 0 --provider agy-cli --model opus --reason ok" \
     "python3 -Bm scripts.lib.harness_core external-review --kind pre-pr --plan docs/p.md" \
     "python3 -Bc 'print(\"ok\")'"
   do

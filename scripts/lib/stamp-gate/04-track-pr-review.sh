@@ -138,7 +138,7 @@ cmd_pr_review() {
         shift
         ;;
       --provider)
-        [ $# -ge 2 ] || { echo "Error: --provider requires claude-cli, agy-cli, or manual" >&2; exit 1; }
+        [ $# -ge 2 ] || { echo "Error: --provider requires agy-cli, openrouter, or manual" >&2; exit 1; }
         provider="$2"
         shift 2
         ;;

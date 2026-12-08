@@ -243,6 +243,71 @@ def _resolve_cli_binary(env_var: str, default_name: str) -> str:
     return shutil.which(default_name) or ""
 
 
+def _openrouter_config_error(kind: str) -> Optional[dict[str, Any]]:
+    """Return an ``openrouter_unavailable`` payload naming the first missing env var, or ``None`` when configured."""
+    env_name = REVIEW_PROFILES[kind]["openrouterEnv"]
+    for name in (env_name, "OPENROUTER_API_KEY"):
+        if not os.environ.get(name, "").strip():
+            return {
+                "status": "openrouter_unavailable",
+                "kind": kind,
+                "provider": "openrouter",
+                "missingEnv": name,
+                "reason": f"{name} is not set; the OpenRouter fallback needs {env_name} and OPENROUTER_API_KEY in .claude/settings.json env.",
+            }
+    return None
+
+
+def run_openrouter_review(prompt: str, kind: str, timeout_sec: int) -> tuple[bool, str, str, Optional[dict[str, Any]], int]:
+    """POST the review prompt to OpenRouter chat completions with the user-configured model; same tuple as the agy runner."""
+    config_err = _openrouter_config_error(kind)
+    if config_err is not None:
+        return False, "openrouter", "", config_err, REVIEW_AGY_UNAVAILABLE_EXIT
+    profile = REVIEW_PROFILES[kind]
+    model = os.environ[profile["openrouterEnv"]].strip()
+    api_key = os.environ["OPENROUTER_API_KEY"].strip()
+
+    def _fail(reason: str) -> tuple[bool, str, str, Optional[dict[str, Any]], int]:
+        reason = SECRET_REDACT_RE.sub("[REDACTED]", reason.replace(api_key, "[REDACTED]"))[:320]
+        return (
+            False,
+            "openrouter",
+            "",
+            {"status": "openrouter_unavailable", "kind": kind, "provider": "openrouter", "model": model, "reason": reason},
+            REVIEW_AGY_UNAVAILABLE_EXIT,
+        )
+
+    base = urllib.parse.urlsplit(os.environ.get("HARNESS_OPENROUTER_BASE_URL", "").strip() or "https://openrouter.ai/api/v1")
+    conn_cls = http.client.HTTPSConnection if base.scheme == "https" else http.client.HTTPConnection
+    body = json.dumps(
+        {
+            "model": model,
+            "reasoning": {"effort": profile["openrouterEffort"]},
+            "messages": [{"role": "user", "content": prompt}],
+        }
+    )
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    try:
+        conn = conn_cls(base.netloc, timeout=timeout_sec)
+        try:
+            conn.request("POST", base.path.rstrip("/") + "/chat/completions", body=body, headers=headers)
+            resp = conn.getresponse()
+            raw = resp.read().decode("utf-8", errors="replace")
+        finally:
+            conn.close()
+    except (OSError, http.client.HTTPException) as exc:
+        return _fail(f"OpenRouter request failed: {exc}")
+    if resp.status != 200:
+        return _fail(f"OpenRouter HTTP {resp.status}: {raw.strip()}")
+    try:
+        content = json.loads(raw)["choices"][0]["message"]["content"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        content = None
+    if not isinstance(content, str) or not content.strip():
+        return _fail("OpenRouter response has no message content.")
+    return True, "openrouter", content.strip(), None, 0
+
+
 def _invoke_external_review_cli(
     workspace: Path,
     kind: str,
@@ -253,124 +318,32 @@ def _invoke_external_review_cli(
     profile: dict[str, str],
     timeout_sec: int,
 ) -> tuple[bool, str, str, Optional[dict[str, Any]], int]:
-    """Execute ``claude -p`` or ``agy -p`` in read-only mode; return ``(ok, provider_label, report_text, err_payload, rc)``."""
-    fallback_choices = {
-        "agyClaudeModel": profile["agyClaudeModel"],
-        "agyDefaultModel": profile["agyDefaultModel"],
-        "timeoutSeconds": 30,
-    }
+    """Run ``agy -p`` read-only (or OpenRouter); return ``(ok, provider_label, report_text, err_payload, rc)``.
+
+    agy failures return ``exit 42`` with ``fallback: openrouter`` so the orchestrator can ask the user.
+    """
+    if provider == "openrouter":
+        return run_openrouter_review(prompt_text, kind, timeout_sec)
+
     clean_env = {k: v for k, v in os.environ.items() if k not in REVIEW_SCRUB_ENV_KEYS}
 
-    if provider == "claude":
-        claude_bin = _resolve_cli_binary("HARNESS_CLAUDE_BIN", "claude")
-        if not claude_bin:
-            return (
-                False,
-                "claude-cli",
-                "",
-                {
-                    "status": "claude_unavailable",
-                    "kind": kind,
-                    "provider": "claude",
-                    "model": use_model,
-                    "effort": use_effort,
-                    "reason": "claude CLI binary not found in PATH.",
-                    "fallbackChoices": fallback_choices,
-                },
-                REVIEW_CLAUDE_UNAVAILABLE_EXIT,
-            )
-        cmd = [
-            claude_bin,
-            "-p",
-            "--model",
-            use_model,
-            "--effort",
-            use_effort,
-            "--permission-mode",
-            "plan",
-            "--no-session-persistence",
-            "--tools",
-            "Read,Grep,Glob",
-            "--output-format",
-            "text",
-        ]
-        try:
-            res = subprocess.run(
-                cmd,
-                input=prompt_text,
-                cwd=str(workspace),
-                env=clean_env,
-                capture_output=True,
-                text=True,
-                timeout=timeout_sec,
-            )
-        except subprocess.TimeoutExpired:
-            return (
-                False,
-                "claude-cli",
-                "",
-                {
-                    "status": "claude_unavailable",
-                    "kind": kind,
-                    "provider": "claude",
-                    "model": use_model,
-                    "effort": use_effort,
-                    "reason": f"claude -p timed out after {timeout_sec}s.",
-                    "fallbackChoices": fallback_choices,
-                },
-                REVIEW_CLAUDE_UNAVAILABLE_EXIT,
-            )
-        except OSError as exc:
-            return (
-                False,
-                "claude-cli",
-                "",
-                {
-                    "status": "claude_unavailable",
-                    "kind": kind,
-                    "provider": "claude",
-                    "model": use_model,
-                    "effort": use_effort,
-                    "reason": f"Failed to execute claude CLI: {exc}",
-                    "fallbackChoices": fallback_choices,
-                },
-                REVIEW_CLAUDE_UNAVAILABLE_EXIT,
-            )
-
-        if res.returncode != 0 or not (res.stdout or "").strip():
-            return (
-                False,
-                "claude-cli",
-                "",
-                {
-                    "status": "claude_unavailable",
-                    "kind": kind,
-                    "provider": "claude",
-                    "model": use_model,
-                    "effort": use_effort,
-                    "exitCode": res.returncode,
-                    "reason": _summarize_cli_failure(res.returncode, res.stderr, res.stdout),
-                    "fallbackChoices": fallback_choices,
-                },
-                REVIEW_CLAUDE_UNAVAILABLE_EXIT,
-            )
-        return True, "claude-cli", res.stdout.strip(), None, 0
+    def _agy_fail(reason: str, exit_code: Optional[int] = None) -> tuple[bool, str, str, Optional[dict[str, Any]], int]:
+        payload: dict[str, Any] = {
+            "status": "agy_unavailable",
+            "kind": kind,
+            "provider": "agy",
+            "model": use_model,
+            "reason": reason,
+            "fallback": "openrouter",
+            "openrouterEnv": profile["openrouterEnv"],
+        }
+        if exit_code is not None:
+            payload["exitCode"] = exit_code
+        return False, "agy-cli", "", payload, REVIEW_AGY_UNAVAILABLE_EXIT
 
     agy_bin = _resolve_cli_binary("HARNESS_AGY_BIN", "agy")
     if not agy_bin:
-        return (
-            False,
-            "agy-cli",
-            "",
-            {
-                "status": "agy_error",
-                "kind": kind,
-                "provider": "agy",
-                "model": use_model,
-                "reason": "agy CLI binary not found in PATH.",
-            },
-            1,
-        )
+        return _agy_fail("agy CLI binary not found in PATH.")
     cmd = [
         agy_bin,
         "--model",
@@ -395,47 +368,10 @@ def _invoke_external_review_cli(
             timeout=timeout_sec,
         )
     except subprocess.TimeoutExpired:
-        return (
-            False,
-            "agy-cli",
-            "",
-            {
-                "status": "agy_error",
-                "kind": kind,
-                "provider": "agy",
-                "model": use_model,
-                "reason": f"agy -p timed out after {timeout_sec}s.",
-            },
-            1,
-        )
+        return _agy_fail(f"agy -p timed out after {timeout_sec}s.")
     except OSError as exc:
-        return (
-            False,
-            "agy-cli",
-            "",
-            {
-                "status": "agy_error",
-                "kind": kind,
-                "provider": "agy",
-                "model": use_model,
-                "reason": f"Failed to execute agy CLI: {exc}",
-            },
-            1,
-        )
+        return _agy_fail(f"Failed to execute agy CLI: {exc}")
 
     if res.returncode != 0 or not (res.stdout or "").strip():
-        return (
-            False,
-            "agy-cli",
-            "",
-            {
-                "status": "agy_error",
-                "kind": kind,
-                "provider": "agy",
-                "model": use_model,
-                "exitCode": res.returncode,
-                "reason": _summarize_cli_failure(res.returncode, res.stderr, res.stdout),
-            },
-            1,
-        )
+        return _agy_fail(_summarize_cli_failure(res.returncode, res.stderr, res.stdout), res.returncode)
     return True, "agy-cli", res.stdout.strip(), None, 0

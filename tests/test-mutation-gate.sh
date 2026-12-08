@@ -180,7 +180,7 @@ test_quick_fix_track_is_exempt() {
 }
 
 pr_review_pass() { # repo
-  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider claude-cli \
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli \
     --model opus --effort high --plan docs/plans/plan.md --allow-file src/a.ts --workspace "$1" >/dev/null
 }
 
@@ -480,7 +480,7 @@ MD
   slug="feat-merge-mut"
   state_dir="$r/.harness/state/$slug"
   mkdir -p "$state_dir"
-  jq -n --arg sha "$sha" '{verdict:"PASS",codeTreeSha:$sha,criticalCount:0,importantCount:0,provider:"claude-cli",model:"sonnet",allowedFiles:[]}' > "$state_dir/pr-review-pass.json"
+  jq -n --arg sha "$sha" '{verdict:"PASS",codeTreeSha:$sha,criticalCount:0,importantCount:0,provider:"agy-cli",model:"sonnet",allowedFiles:[]}' > "$state_dir/pr-review-pass.json"
 
   git -C "$r" checkout -q main
   local guard="$REPO_ROOT/scripts/hooks/pre-command-guard.sh"

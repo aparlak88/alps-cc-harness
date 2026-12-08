@@ -336,7 +336,7 @@ def ui_stamp_register(
     return True, "", 0
 
 
-REVIEW_CLAUDE_UNAVAILABLE_EXIT = 42
+REVIEW_AGY_UNAVAILABLE_EXIT = 42
 REVIEW_CIRCUIT_BREAKER_EXIT = 43
 DEFAULT_REVIEW_TIMEOUT_SEC = 300
 MAX_PRE_PR_REVIEW_ROUNDS = 2
@@ -360,29 +360,26 @@ PROTECTED_HARNESS_STATE_FILES = frozenset(
 VALID_TRACK_CLASSES = frozenset(
     ("quick_fix", "bug_investigation", "small_change", "full_project", "pr_review", "entropy_sweep")
 )
-VALID_PR_REVIEW_PROVIDERS = frozenset(("claude-cli", "agy-cli", "manual"))
+VALID_PR_REVIEW_PROVIDERS = frozenset(("agy-cli", "openrouter", "manual"))
 REVIEW_PROFILES: dict[str, dict[str, str]] = {
     "spec-plan": {
-        "claudeModel": "opus",
-        "claudeEffort": "medium",
-        "agyClaudeModel": "claude-opus-5-5-medium",
-        "agyDefaultModel": "gemini-4-carbon-high",
+        "agyModel": "gemini-4-carbon-high",
+        "openrouterEnv": "HARNESS_OPENROUTER_MODEL_SPEC_PLAN",
+        "openrouterEffort": "medium",
         "stateFile": "spec-plan-review.json",
         "reportFile": "spec-plan-review.md",
     },
     "pre-pr": {
-        "claudeModel": "opus",
-        "claudeEffort": "high",
-        "agyClaudeModel": "claude-opus-5-5-high",
-        "agyDefaultModel": "gemini-4-carbon-high",
+        "agyModel": "gemini-4-carbon-high",
+        "openrouterEnv": "HARNESS_OPENROUTER_MODEL_PRE_PR",
+        "openrouterEffort": "high",
         "stateFile": "pre-pr-review.json",
         "reportFile": "pre-pr-review.md",
     },
     "tdd": {
-        "claudeModel": "sonnet",
-        "claudeEffort": "high",
-        "agyClaudeModel": "claude-sonnet-5-5-high",
-        "agyDefaultModel": "gemini-4-neon-medium",
+        "agyModel": "gemini-4-neon-medium",
+        "openrouterEnv": "HARNESS_OPENROUTER_MODEL_TDD",
+        "openrouterEffort": "high",
         "stateFile": "tdd-review.json",
         "reportFile": "tdd-review.md",
     },
@@ -392,7 +389,7 @@ TDD_EXEMPT_FILENAMES = frozenset(
     ("README.md", "PRODUCT.md", "DESIGN.md", "CHANGELOG.md", "LICENSE", ".gitignore")
 )
 TDD_EXEMPT_EXTENSIONS = frozenset((".md", ".png", ".jpg", ".jpeg", ".svg", ".webp", ".pdf"))
-VALID_TDD_PROVIDERS = frozenset(("claude-cli", "agy-cli", "subagent"))
+VALID_TDD_PROVIDERS = frozenset(("agy-cli", "openrouter", "subagent"))
 VERDICT_JSON_RE = re.compile(r"VERDICT_JSON\s*:\s*(\{[^\n]*\})")
 REVIEW_SCRUB_ENV_KEYS = frozenset(
     (
@@ -403,6 +400,7 @@ REVIEW_SCRUB_ENV_KEYS = frozenset(
         "AWS_SECRET_ACCESS_KEY",
         "AWS_SESSION_TOKEN",
         "OPENAI_API_KEY",
+        "OPENROUTER_API_KEY",
         "STRIPE_SECRET_KEY",
         "STRIPE_API_KEY",
     )

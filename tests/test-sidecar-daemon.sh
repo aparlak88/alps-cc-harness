@@ -885,7 +885,7 @@ EOF
   git -C "$repo" add app.ts
   git -C "$repo" commit -m "feat: app v1" --quiet
 
-  "$REPO_ROOT/scripts/stamp-gate.sh" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high >/dev/null
+  "$REPO_ROOT/scripts/stamp-gate.sh" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high >/dev/null
   stamp_mutation_pass "$repo"
 
   HARNESS_DAEMON_SOCK="$sock_path" \
@@ -928,7 +928,7 @@ EOF
   assert_not_contains "$start_msg" "tdd-pass" "SessionStart must omit removed tdd-pass"
 
   # Stamp pr-review-pass BEFORE Walkthrough commit -> Walkthrough commit keeps prReviewStampStatus == fresh!
-  "$REPO_ROOT/scripts/stamp-gate.sh" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high >/dev/null
+  "$REPO_ROOT/scripts/stamp-gate.sh" pr-review --workspace "$repo" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high >/dev/null
   stamp_mutation_pass "$repo"
   _wait_for_file_jq "$tree_cache" '.prReviewStampStatus == "fresh" and .prReviewStampValid == true' 50 || {
     echo "tree-state.json did not refresh after pr-review stamp" >&2
@@ -1714,7 +1714,7 @@ sequenceDiagram
 | AdminPage | Yönetici paneli kök modülü |
 EOF
 
-  "$REPO_ROOT/scripts/stamp-gate.sh" pr-review --workspace "$wt_admin" --verdict PASS --critical 0 --important 0 --provider claude-cli --model opus --effort high --allow-file "src/AdminPage.ts" >/dev/null
+  "$REPO_ROOT/scripts/stamp-gate.sh" pr-review --workspace "$wt_admin" --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high --allow-file "src/AdminPage.ts" >/dev/null
   stamp_mutation_pass "$wt_admin"
 
   HARNESS_DAEMON_SOCK="$sock_path" \
