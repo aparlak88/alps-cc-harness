@@ -4,44 +4,94 @@ set -euo pipefail
 
 source "$(dirname "${BASH_SOURCE[0]}")/test-helpers.sh"
 
-test_plugin_json_valid_and_strict_keys() {
-  [ -f "$REPO_ROOT/plugin.json" ] || { echo "plugin.json does not exist" >&2; return 1; }
-  jq -e '.name == "alps-cc-harness" and .logo == "assets/logo.svg" and (.suggestedPrompts | length == 3)' "$REPO_ROOT/plugin.json" >/dev/null
-  local extra_keys
-  extra_keys=$(jq -r 'keys - ["name","displayName","version","description","logo","suggestedPrompts","author","homepage","repository","disabled"] | length' "$REPO_ROOT/plugin.json")
-  assert_eq "0" "$extra_keys" "plugin.json must not contain unknown top-level keys"
+test_claude_plugin_manifest() {
+  local manifest="$REPO_ROOT/.claude-plugin/plugin.json"
+  [ -f "$manifest" ] || { echo ".claude-plugin/plugin.json does not exist" >&2; return 1; }
+  assert_json_field "$manifest" ".name" "alps-cc-harness"
+  assert_json_field "$manifest" ".version" "1.0.0"
+  [ ! -e "$REPO_ROOT/plugin.json" ] || { echo "root plugin.json must not exist" >&2; return 1; }
+  [ ! -e "$REPO_ROOT/hooks.json" ] || { echo "root hooks.json must not exist" >&2; return 1; }
 }
 
-test_plugin_json_required_fields() {
-  [ -f "$REPO_ROOT/plugin.json" ] || { echo "plugin.json does not exist" >&2; return 1; }
-  assert_json_field "$REPO_ROOT/plugin.json" ".name" "alps-cc-harness"
-  assert_json_field "$REPO_ROOT/plugin.json" ".displayName" "Alps CC Engineering Harness"
-  assert_json_field "$REPO_ROOT/plugin.json" ".version" "1.3.2"
-
-  # Verify suggestedPrompts structure (array of 3 non-empty strings per Antigravity plugin.json schema)
-  jq -e '(.suggestedPrompts | type == "array") and (.suggestedPrompts | length == 3) and (.suggestedPrompts | all(type == "string" and length > 0))' "$REPO_ROOT/plugin.json" >/dev/null
+test_marketplace_manifest() {
+  local marketplace="$REPO_ROOT/.claude-plugin/marketplace.json"
+  [ -f "$marketplace" ] || { echo ".claude-plugin/marketplace.json does not exist" >&2; return 1; }
+  assert_json_field "$marketplace" ".name" "alps-cc-harness"
+  assert_json_field "$marketplace" ".plugins[0].name" "alps-cc-harness"
+  assert_json_field "$marketplace" ".plugins[0].source" "./"
 }
 
-test_hooks_json_root_wiring() {
-  [ -f "$REPO_ROOT/hooks.json" ] || { echo "hooks.json does not exist" >&2; return 1; }
+test_hooks_json_cc_schema() {
+  local hooks="$REPO_ROOT/hooks/hooks.json"
+  [ -f "$hooks" ] || { echo "hooks/hooks.json does not exist" >&2; return 1; }
   jq -e '
-    .["alps-cc-harness"].SessionStart[0].command == "./scripts/hooks/session-start.sh" and
-    (.["alps-cc-harness"].PreToolUse | map(.matcher) == ["write_file|edit_file","run_command","invoke_subagent|swarm|run_workflow"]) and
-    .["alps-cc-harness"].PostToolUse[0].matcher == "run_command" and
-    .["alps-cc-harness"].Stop[0].command == "./scripts/hooks/stop-gate.sh"
-  ' "$REPO_ROOT/hooks.json" >/dev/null
+    (.hooks.PreToolUse | map(.matcher) | sort) == (["Write|Edit","Bash","Agent|Workflow"] | sort) and
+    .hooks.PostToolUse[0].matcher == "Bash" and
+    ([.hooks[][].hooks[].command] | length == 6) and
+    ([.hooks[][].hooks[].command] | all(startswith("\"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks/")))
+  ' "$hooks" >/dev/null || { echo "hooks/hooks.json does not match Claude Code schema" >&2; return 1; }
+  jq -e '
+    .hooks.SessionStart[0].hooks[0].timeout == 15 and
+    .hooks.PreToolUse[0].hooks[0].timeout == 15 and
+    .hooks.PreToolUse[1].hooks[0].timeout == 15 and
+    .hooks.PreToolUse[2].hooks[0].timeout == 15 and
+    .hooks.PostToolUse[0].hooks[0].timeout == 30 and
+    .hooks.Stop[0].hooks[0].timeout == 15
+  ' "$hooks" >/dev/null || { echo "hooks/hooks.json timeouts must match source (15/15/15/30/15)" >&2; return 1; }
 }
 
-test_hooks_json_timeouts() {
-  [ -f "$REPO_ROOT/hooks.json" ] || { echo "hooks.json does not exist" >&2; return 1; }
-  jq -e '
-    .["alps-cc-harness"].SessionStart[0].timeout == 15 and
-    .["alps-cc-harness"].PreToolUse[0].hooks[0].timeout == 15 and
-    .["alps-cc-harness"].PreToolUse[1].hooks[0].timeout == 15 and
-    .["alps-cc-harness"].PreToolUse[2].hooks[0].timeout == 15 and
-    .["alps-cc-harness"].PostToolUse[0].hooks[0].timeout == 30 and
-    .["alps-cc-harness"].Stop[0].timeout == 15
-  ' "$REPO_ROOT/hooks.json" >/dev/null
+test_mcp_json() {
+  local mcp="$REPO_ROOT/.mcp.json"
+  [ -f "$mcp" ] || { echo ".mcp.json does not exist" >&2; return 1; }
+  assert_json_field "$mcp" '.mcpServers | keys | join(",")' "XcodeBuildMCP,graphify,jev"
+}
+
+test_project_scope_gate() {
+  local repo home
+  repo=$(make_temp_repo)
+  home=$(make_temp_repo)
+  rm -rf "$repo/.claude"
+  mkdir -p "$home/.claude"
+  echo "init" > "$repo/README.md"
+  git -C "$repo" add README.md
+  git -C "$repo" commit -m "chore: init" --quiet
+  local enabled='{"enabledPlugins":{"alps-cc-harness@alps-cc-harness":true}}'
+  local warning="Bu harness yalnızca proje kurulumunu destekler; eklentiyi projenin .claude/settings.json dosyasında etkinleştirin."
+  local p_edit p_any
+  p_edit=$(jq -nc --arg ws "$repo" --arg path "$repo/src/a.ts" \
+    '{session_id: "scope", cwd: $ws, hook_event_name: "PreToolUse", tool_name: "Write", tool_input: {file_path: $path, content: "x"}}')
+  p_any=$(jq -nc --arg ws "$repo" '{session_id: "scope", cwd: $ws, hook_event_name: "SessionStart", source: "startup"}')
+
+  _run_hook() {
+    printf '%s' "$2" | (cd "$repo" && HOME="$home" HARNESS_DISABLE_DAEMON=1 "$REPO_ROOT/scripts/hooks/$1")
+  }
+
+  local scope hook out
+  for scope in user_only none; do
+    if [ "$scope" = "user_only" ]; then
+      printf '%s\n' "$enabled" > "$home/.claude/settings.json"
+    else
+      rm -f "$home/.claude/settings.json"
+    fi
+    for hook in pre-edit-guard.sh pre-command-guard.sh pre-subagent-guard.sh post-command-hooks.sh stop-gate.sh; do
+      out=$(_run_hook "$hook" "$p_edit")
+      assert_eq "{}" "$(printf '%s' "$out" | jq -c .)" "$hook must emit {} when plugin scope is $scope"
+    done
+    out=$(_run_hook session-start.sh "$p_any")
+    if [ "$scope" = "user_only" ]; then
+      assert_json_field "$out" ".hookSpecificOutput.hookEventName" "SessionStart"
+      assert_json_field "$out" ".hookSpecificOutput.additionalContext" "$warning"
+    else
+      assert_eq "{}" "$(printf '%s' "$out" | jq -c .)" "session-start must emit {} when plugin is not enabled"
+    fi
+  done
+
+  mkdir -p "$repo/.claude"
+  printf '%s\n' "$enabled" > "$repo/.claude/settings.json"
+  out=$(_run_hook session-start.sh "$p_any")
+  assert_contains "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')" "Active Git Branch: main" "project-scope session-start must emit harness status"
+  out=$(_run_hook pre-edit-guard.sh "$p_edit")
+  assert_eq "deny" "$(printf '%s' "$out" | hook_decision)" "project-scope enabled plugin must deny src write on main"
 }
 
 test_logo_svg_square_and_present() {

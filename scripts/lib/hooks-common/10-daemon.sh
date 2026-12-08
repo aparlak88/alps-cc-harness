@@ -136,13 +136,11 @@ harness_read_stdin() {
     *) HOOK_INPUT="{}" ;;
   esac
 
-  local ws=""
-  ws="$(printf '%s\n' "$HOOK_INPUT" | jq -r '.workspacePaths[0] // empty' 2>/dev/null || true)"
-  if [ -n "$ws" ]; then
-    WORKSPACE_ROOT="$ws"
-  else
-    WORKSPACE_ROOT="$PWD"
+  local ws="${CLAUDE_PROJECT_DIR:-}"
+  if [ -z "$ws" ]; then
+    ws="$(printf '%s\n' "$HOOK_INPUT" | jq -r '.cwd // empty' 2>/dev/null || true)"
   fi
+  WORKSPACE_ROOT="${ws:-$PWD}"
 
   # Keep HOOK_INPUT unexported: hooks pipe it via stdin, and exporting >= 128 KiB triggers E2BIG on Linux.
   export WORKSPACE_ROOT

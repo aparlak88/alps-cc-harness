@@ -351,8 +351,8 @@ def _has_explicit_swarm_slash_command(text: str) -> bool:
     return bool(SWARM_SLASH_CMD_RE.search(text))
 
 
-def _build_subagent_overwrite(model: str, effort: str, orig_prompt: str) -> dict[str, Any]:
-    """Construct ``invoke_subagent`` PreToolUse allow+overwrite response preserving prompt bytes."""
+def _build_subagent_updated_input(model: str, effort: str, orig_prompt: str) -> dict[str, Any]:
+    """Construct ``invoke_subagent`` PreToolUse allow+updatedInput response preserving prompt bytes."""
     header = EFFORT_PROFILE_HEADERS[effort]
     new_prompt = orig_prompt if orig_prompt.startswith("[EFFORT_PROFILE:") else f"{header}\n\n{orig_prompt}"
-    return {"decision": "allow", "overwrite": {"Model": model, "Prompt": new_prompt}}
+    return {"decision": "allow", "updatedInput": {"Model": model, "Prompt": new_prompt}}

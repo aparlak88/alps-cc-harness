@@ -7,7 +7,7 @@ def _check_stamp_gate_manipulation_guard(
     seg_ws: Path,
     seg_cwd: Optional[Path] = None,
 ) -> Optional[dict[str, Any]]:
-    """Return ``force_ask`` decision when a command segment tampers with breaker/state files or late-registers ``quick_fix``."""
+    """Return ``ask`` decision when a command segment tampers with breaker/state files or late-registers ``quick_fix``."""
     if not seg:
         return None
     cwd_for_paths = seg_cwd or seg_ws
@@ -72,7 +72,7 @@ def _check_stamp_gate_manipulation_guard(
         for op in check_ops:
             if _is_protected_state_shell_target(op, base_dirs, include_harness_root=include_root):
                 return {
-                    "decision": "force_ask",
+                    "decision": "ask",
                     "reason": (
                         f"Shell '{exe_base}' targeting protected harness state directory or file requires explicit user confirmation."
                     ),
@@ -119,18 +119,18 @@ def _check_stamp_gate_manipulation_guard(
     reset_min_prefix = "--r" if (tool_kind == "harness-core" and subcmd == "external-review") else "--reset-r"
     if any(_match_long_flag(tok, "--reset-rounds", reset_min_prefix)[0] for tok in clean_args[1:]):
         return {
-            "decision": "force_ask",
+            "decision": "ask",
             "reason": "Resetting Pre-PR circuit breaker rounds (--reset-rounds) requires explicit user confirmation.",
         }
     cb_min_prefix = "--ci" if tool_kind == "harness-core" else "--circuit-breaker-override"
     if any(_match_long_flag(tok, "--circuit-breaker-override", cb_min_prefix)[0] for tok in clean_args[1:]):
         return {
-            "decision": "force_ask",
+            "decision": "ask",
             "reason": "Overriding Pre-PR circuit breaker (--circuit-breaker-override) requires explicit user confirmation.",
         }
     if tool_kind == "harness-core" and subcmd == "pr-review-reset":
         return {
-            "decision": "force_ask",
+            "decision": "ask",
             "reason": "Resetting Pre-PR circuit breaker rounds (pr-review-reset) requires explicit user confirmation.",
         }
 
@@ -144,7 +144,7 @@ def _check_stamp_gate_manipulation_guard(
                 resolved_v = v_val if v_val is not None else (clean_args[idx + 1] if idx + 1 < len(clean_args) else "")
                 if resolved_v == "PASS":
                     return {
-                        "decision": "force_ask",
+                        "decision": "ask",
                         "reason": "Manual 'pr-review --verdict PASS' stamp registration bypasses automated pre-pr review and requires explicit user confirmation.",
                     }
 
@@ -157,7 +157,7 @@ def _check_stamp_gate_manipulation_guard(
             matched_llm, _llm_val = _match_long_flag(tok, "--llm-report", llm_min_prefix)
             if matched_llm:
                 return {
-                    "decision": "force_ask",
+                    "decision": "ask",
                     "reason": (
                         "Self-attested mutation report (--llm-report) bypasses automated mutation tooling "
                         "and requires explicit user confirmation."
@@ -172,7 +172,7 @@ def _check_stamp_gate_manipulation_guard(
                     t_num = float("nan")
                 if not (t_num >= 70):
                     return {
-                        "decision": "force_ask",
+                        "decision": "ask",
                         "reason": (
                             f"Lowering mutation gate threshold below 70 (--threshold {resolved_t}) "
                             "requires explicit user confirmation."
@@ -196,15 +196,15 @@ def _check_stamp_gate_manipulation_guard(
     if is_quick_fix:
         late_reason = _check_quick_fix_late_registration(target_ws)
         if late_reason:
-            return {"decision": "force_ask", "reason": late_reason}
+            return {"decision": "ask", "reason": late_reason}
 
     return None
 
 
-def _evaluate_pre_command_step1(base_common_dir, pending_force_ask, seg, seg_cwd, workspace, ws_resolve_memo):
+def _evaluate_pre_command_step1(base_common_dir, pending_ask, seg, seg_cwd, workspace, ws_resolve_memo):
     exe_base = os.path.basename(seg[0])
 
-    if pending_force_ask is None and (
+    if pending_ask is None and (
         exe_base in ("rm", "unlink", "mv", "cp", "tee", "truncate", "stamp-gate.sh", "harness_core.py")
         or exe_base in _SHELL_C_EXES
         or exe_base.startswith("python")
@@ -213,7 +213,7 @@ def _evaluate_pre_command_step1(base_common_dir, pending_force_ask, seg, seg_cwd
         if not is_harness_ignored(guard_ws):
             manip_res = _check_stamp_gate_manipulation_guard(seg, guard_ws, seg_cwd=seg_cwd)
             if manip_res is not None:
-                pending_force_ask = manip_res
+                pending_ask = manip_res
 
     # Gate 1: Infinite mobile log stream block
     if exe_base == "adb" and "logcat" in seg:
@@ -233,4 +233,4 @@ def _evaluate_pre_command_step1(base_common_dir, pending_force_ask, seg, seg_cwd
                     "decision": "deny",
                     "reason": "Infinite mobile log stream blocked: 'simctl log stream' without '--timeout' or '--last' runs indefinitely. Bound the stream or use scripts/mobile-logs.sh.",
                 }), None)
-    return (None, None, _pick(locals(), ('exe_base', 'pending_force_ask')))
+    return (None, None, _pick(locals(), ('exe_base', 'pending_ask')))

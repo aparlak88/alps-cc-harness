@@ -319,7 +319,7 @@ def _match_long_flag(tok: str, full_flag: str, min_prefix: str) -> tuple[bool, O
 
 
 def _check_quick_fix_late_registration(target_ws: Path) -> Optional[str]:
-    """Return a human-readable ``force_ask`` reason if ``quick_fix`` registration conflicts with branch state."""
+    """Return a human-readable ``ask`` reason if ``quick_fix`` registration conflicts with branch state."""
     existing_track = get_branch_track(target_ws)
     if existing_track and existing_track != "quick_fix":
         return f"Track is already registered as '{existing_track}'; switching to 'quick_fix' requires explicit approval."

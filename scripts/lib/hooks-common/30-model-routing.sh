@@ -222,31 +222,29 @@ harness_resolve_subagent_model() {
   esac
 }
 
-# Antigravity PreToolUse JSON emitters
+# Claude Code PreToolUse JSON emitters
 emit_allow() {
-  jq -nc '{decision: "allow"}'
+  printf '{}\n'
 }
 
 emit_deny() {
   local reason="${1:-}"
-  jq -nc --arg reason "$reason" '{decision: "deny", reason: $reason}'
+  jq -nc --arg reason "$reason" \
+    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: $reason}}'
 }
 
-emit_force_ask() {
+emit_ask() {
   local reason="${1:-}"
-  jq -nc --arg reason "$reason" '{decision: "force_ask", reason: $reason}'
+  jq -nc --arg reason "$reason" \
+    '{hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "ask", permissionDecisionReason: $reason}}'
 }
 
-emit_overwrite() {
-  local overwrite_json="${1:?emit_overwrite requires a JSON object string}"
+emit_updated_input() {
+  local updated_input_json="${1:?emit_updated_input requires a JSON object string}"
   local reason="${2:-}"
-  if [ -n "$reason" ]; then
-    printf '%s\n' "$overwrite_json" | jq -c --arg reason "$reason" \
-      '{decision: "allow", overwrite: ., reason: $reason}'
-  else
-    printf '%s\n' "$overwrite_json" | jq -c \
-      '{decision: "allow", overwrite: .}'
-  fi
+  printf '%s\n' "$updated_input_json" | jq -c --arg reason "$reason" \
+    '{hookSpecificOutput: ({hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: .}
+      + (if $reason == "" then {} else {permissionDecisionReason: $reason} end))}'
 }
 
 # Parse a command line string into an array of argv token arrays, respecting quotes and stripping wrappers.

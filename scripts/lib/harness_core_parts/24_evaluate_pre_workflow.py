@@ -226,14 +226,14 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
 
     if type_name == "browser":
         if not caller_model.strip():
-            return {"decision": "allow", "overwrite": {"Model": "flash"}}
+            return {"decision": "allow", "updatedInput": {"Model": "flash"}}
         return {"decision": "allow"}
 
     if type_name == "security-reviewer":
         candidates = _ordered_candidate_worktrees(workspace, orig_prompt) if role else []
         _try_consume_optional_dispatch(candidates, role, cur_conv=cur_conv)
         sec_model = resolve_subagent_model(parent_model, "critical_architecture_or_audit", caller_model, False)
-        return _build_subagent_overwrite(sec_model, "MAX", orig_prompt)
+        return _build_subagent_updated_input(sec_model, "MAX", orig_prompt)
 
     if type_name == "pr-auditor":
         pr_effort = "XHIGH" if detect_parent_effort_hint(parent_model) == "XHIGH" else "HIGH"
@@ -247,7 +247,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
                     pr_effort = reg_effort
         pr_model = resolve_subagent_model(parent_model, "critical_architecture_or_audit", caller_model, False)
         mark_pr_audit_dispatched(workspace, hook_input, preferred_ws=matched_ws)
-        return _build_subagent_overwrite(pr_model, pr_effort, orig_prompt)
+        return _build_subagent_updated_input(pr_model, pr_effort, orig_prompt)
 
     if not role:
         return {
@@ -331,7 +331,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
     elif tier_floor_upgraded:
         model = "pro"
 
-    return _build_subagent_overwrite(model, effort, orig_prompt)
+    return _build_subagent_updated_input(model, effort, orig_prompt)
 
 
 def evaluate_stop_gate(
@@ -383,7 +383,7 @@ def evaluate_stop_gate(
                 data["stopRetries"] = raw_retries + 1
                 atomic_write_json(state_dir, "pr-audit-pending.json", data)
                 return {
-                    "decision": "continue",
+                    "decision": "block",
                     "reason": "PR açıldı; oturumu kapatmadan önce review-pr skill'ini kullanarak pr-auditor değerlendirmesini çalıştır.",
                 }
     return {}

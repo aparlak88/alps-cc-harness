@@ -348,7 +348,7 @@ def evaluate_pre_edit(
         return {"decision": "deny", "reason": "Raw SQL string concatenation detected; use parameterized queries."}
     if "bypassSecurityTrust" in text_to_check:
         return {
-            "decision": "force_ask",
+            "decision": "ask",
             "reason": "Angular bypassSecurityTrust pattern detected; requires explicit confirmation.",
         }
 

@@ -672,9 +672,9 @@ def build_session_start_payload(
     mobile_crashes: Optional[dict[str, Any]] = None,
     max_crash_age_sec: Optional[int] = None,
 ) -> dict[str, Any]:
-    """Build SessionStart ``injectSteps`` JSON payload enriched with fresh background cache telemetry."""
+    """Build SessionStart ``additionalContext`` payload enriched with fresh background cache telemetry."""
     if is_harness_ignored(workspace):
-        return {}
+        return {"additionalContext": PROJECT_SCOPE_WARNING} if harness_scope_state(workspace) == "user_only" else {}
 
     try:
         ensure_reference_transaction_hook(workspace)
@@ -824,7 +824,7 @@ def build_session_start_payload(
             f"[SWARM UNSUPPORTED] {SWARM_UNSUPPORTED_REASON} Standart Faz 2 (jev_classify) iş akışı üzerinden ilerleyin."
         )
 
-    return {"injectSteps": [{"systemMessage": {"systemMessage": "\n".join(lines)}}]}
+    return {"additionalContext": "\n".join(lines)}
 
 
 def _read_stdin_json() -> dict[str, Any]:
@@ -842,10 +842,6 @@ def _read_stdin_json() -> dict[str, Any]:
 
 
 def _resolve_workspace_arg(explicit_ws: Optional[str], payload: dict[str, Any]) -> Path:
-    """Resolve workspace path from CLI flag, hook payload workspacePaths[0], or cwd."""
-    if explicit_ws:
-        return Path(explicit_ws)
-    ws_list = payload.get("workspacePaths")
-    if isinstance(ws_list, list) and ws_list and isinstance(ws_list[0], str) and ws_list[0]:
-        return Path(ws_list[0])
-    return Path.cwd()
+    """Resolve workspace path from CLI flag, ``CLAUDE_PROJECT_DIR``, hook payload ``cwd``, or process cwd."""
+    ws = explicit_ws or os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
+    return Path(ws) if isinstance(ws, str) and ws else Path.cwd()

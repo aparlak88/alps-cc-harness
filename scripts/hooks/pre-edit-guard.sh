@@ -20,7 +20,7 @@ req_payload="$(printf '%s\n' "$HOOK_INPUT" | jq -c \
 
 if [ -n "$req_payload" ] && \
    daemon_resp="$(harness_daemon_call "/hook/pre-edit" "$req_payload")" && \
-   printf '%s' "$daemon_resp" | jq -e 'type == "object" and (.decision == "allow" or .decision == "deny" or .decision == "force_ask")' >/dev/null 2>&1; then
+   printf '%s' "$daemon_resp" | jq -e 'type == "object" and ((keys | length == 0) or (.hookSpecificOutput.permissionDecision | IN("allow", "deny", "ask")))' >/dev/null 2>&1; then
   printf '%s\n' "$daemon_resp"
   exit 0
 fi

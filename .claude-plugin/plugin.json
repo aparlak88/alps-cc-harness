@@ -1,0 +1,24 @@
+{
+  "name": "alps-cc-harness",
+  "version": "1.0.0",
+  "description": "Engineering harness plugin for Claude Code: lifecycle hooks, background daemon, jev calibration, context7 version lock, triple-part canon, clean architecture rules, and mobile diagnostics.",
+  "author": {
+    "name": "Alparslan Parlak"
+  },
+  "repository": "https://github.com/aparlak88/alps-cc-harness",
+  "dependencies": [
+    "superpowers@claude-plugins-official",
+    "chrome-devtools-mcp@claude-plugins-official",
+    "firebase@claude-plugins-official",
+    "postman@claude-plugins-official",
+    "playwright@claude-plugins-official",
+    "context7@claude-plugins-official",
+    "code-review@claude-plugins-official",
+    "pr-review-toolkit@claude-plugins-official",
+    "security-guidance@claude-plugins-official",
+    "revenuecat@claude-plugins-official",
+    "typescript-lsp@claude-plugins-official",
+    "csharp-lsp@claude-plugins-official",
+    "engineering@knowledge-work-plugins"
+  ]
+}

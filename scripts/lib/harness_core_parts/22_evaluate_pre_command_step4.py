@@ -200,14 +200,14 @@ def evaluate_pre_command(
     ws_resolve_memo: dict[str, Path] = {}
     ws_ctx_memo: dict[str, dict[str, Any]] = {}
 
-    pending_force_ask: Optional[dict[str, Any]] = None
+    pending_ask: Optional[dict[str, Any]] = None
     for redir_target in sorted(written_targets):
         if _is_protected_state_shell_target(redir_target, [initial_cwd, workspace], include_harness_root=False):
             near_dir = _nearest_existing_dir(Path(redir_target))
             redir_ws = _resolve_segment_workspace(workspace, base_common_dir, near_dir, ws_resolve_memo) if near_dir else workspace
             if not is_harness_ignored(redir_ws):
-                pending_force_ask = {
-                    "decision": "force_ask",
+                pending_ask = {
+                    "decision": "ask",
                     "reason": "Shell output redirection targeting protected harness state file/directory requires explicit user confirmation.",
                 }
                 break
@@ -263,12 +263,12 @@ def evaluate_pre_command(
             prev_delim = seg_delim
             continue
         for seg_cwd in cwds:
-            _sig, _val, _out = _evaluate_pre_command_step1(base_common_dir, pending_force_ask, seg, seg_cwd, workspace, ws_resolve_memo)
+            _sig, _val, _out = _evaluate_pre_command_step1(base_common_dir, pending_ask, seg, seg_cwd, workspace, ws_resolve_memo)
             if _sig == "R":
                 return _val
             exe_base = _out["exe_base"]
-            if "pending_force_ask" in _out:
-                pending_force_ask = _out["pending_force_ask"]
+            if "pending_ask" in _out:
+                pending_ask = _out["pending_ask"]
 
             _sig, _val, _out = _evaluate_pre_command_step2(base_common_dir, branch_pipeline_entry, branch_pipeline_uncertain, cwds, exe_base, from_cond_shell, get_ws_ctx, in_cond_block, prev_delim, seg, seg_cwd, seg_delim, virtual_branches, workspace, ws_resolve_memo)
             if _sig == "R":
@@ -297,8 +297,8 @@ def evaluate_pre_command(
     if live_block is not None:
         return live_block
 
-    if pending_force_ask is not None:
-        return pending_force_ask
+    if pending_ask is not None:
+        return pending_ask
 
     return {"decision": "allow"}
 

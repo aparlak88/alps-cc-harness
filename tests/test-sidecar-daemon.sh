@@ -8,7 +8,6 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-helpers.sh"
 source "$REPO_ROOT/scripts/hooks/common.sh"
 
 SIDECAR_DIR="$REPO_ROOT/sidecars/harness-daemon"
-SIDECAR_JSON="$SIDECAR_DIR/sidecar.json"
 DAEMON_PY="$SIDECAR_DIR/daemon.py"
 CORE_PY="$REPO_ROOT/scripts/lib/harness_core.py"
 
@@ -95,20 +94,9 @@ _wait_for_file_jq() {
   return 1
 }
 
-test_sidecar_manifest_schema_and_files() {
-  [ -f "$SIDECAR_JSON" ] || { echo "Missing sidecar.json: $SIDECAR_JSON" >&2; return 1; }
+test_daemon_and_core_files_executable() {
   [ -x "$DAEMON_PY" ] || { echo "daemon.py missing or not executable: $DAEMON_PY" >&2; return 1; }
   [ -x "$CORE_PY" ] || { echo "harness_core.py missing or not executable: $CORE_PY" >&2; return 1; }
-
-  jq -e '
-    .command == "python3" and
-    (.args | type == "array") and
-    (.args == ["daemon.py"]) and
-    .restart_policy == "always" and
-    (.display_name | type == "string" and length > 0) and
-    (.description | type == "string" and length > 0) and
-    (.has_web_ui // false) == false
-  ' "$SIDECAR_JSON" >/dev/null
 }
 
 test_daemon_lifecycle_health_permissions_and_standby() {
@@ -606,35 +594,35 @@ test_daemon_on_vs_off_hook_parity() {
   _wait_for_socket_health "$sock_path" 50 || { echo "Daemon did not start" >&2; return 1; }
 
   local p_start p_edit_main p_edit_angular p_pkg_deny
-  p_start=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], modelName: "Orchestrator (Neon)"}')
+  p_start=$(jq -nc --arg ws "$repo" '{cwd: $ws, session_id: "parity", hook_event_name: "SessionStart", source: "startup", model: "opusplan"}')
   p_edit_main=$(jq -nc --arg ws "$repo" --arg path "$repo/src/App.ts" \
-    '{workspacePaths: [$ws], toolCall: {name: "write_file", args: {Path: $path, Content: "export const x = 1;"}}}')
-  p_pkg_deny=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "npm install left-pad"}}}')
+    '{cwd: $ws, tool_name: "Write", tool_input: {file_path: $path, content: "export const x = 1;"}}')
+  p_pkg_deny=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "npm install left-pad"}}')
 
   local on_start off_start on_edit off_edit on_pkg off_pkg
   on_start=$(printf '%s' "$p_start" | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START")
   off_start=$(printf '%s' "$p_start" | HARNESS_DISABLE_DAEMON=1 "$SESSION_START")
-  assert_contains "$(printf '%s' "$on_start" | jq -r '.injectSteps[0].systemMessage.systemMessage')" "Active Git Branch: main"
-  assert_contains "$(printf '%s' "$off_start" | jq -r '.injectSteps[0].systemMessage.systemMessage')" "Active Git Branch: main"
+  assert_contains "$(printf '%s' "$on_start" | jq -r '.hookSpecificOutput.additionalContext')" "Active Git Branch: main"
+  assert_contains "$(printf '%s' "$off_start" | jq -r '.hookSpecificOutput.additionalContext')" "Active Git Branch: main"
 
   on_edit=$(printf '%s' "$p_edit_main" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_EDIT_GUARD")
   off_edit=$(printf '%s' "$p_edit_main" | HARNESS_DISABLE_DAEMON=1 "$PRE_EDIT_GUARD")
-  assert_json_field "$on_edit" ".decision" "deny"
-  assert_json_field "$off_edit" ".decision" "deny"
+  assert_eq "deny" "$(hook_decision "$on_edit")"
+  assert_eq "deny" "$(hook_decision "$off_edit")"
 
   git -C "$repo" checkout -b "feat/parity" --quiet
   p_edit_angular=$(jq -nc --arg ws "$repo" --arg path "$repo/src/App.ts" \
-    '{workspacePaths: [$ws], toolCall: {name: "write_file", args: {Path: $path, Content: "this.sanitizer.bypassSecurityTrustHtml(x);"}}}')
+    '{cwd: $ws, tool_name: "Write", tool_input: {file_path: $path, content: "this.sanitizer.bypassSecurityTrustHtml(x);"}}')
   local on_ang off_ang
   on_ang=$(printf '%s' "$p_edit_angular" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_EDIT_GUARD")
   off_ang=$(printf '%s' "$p_edit_angular" | HARNESS_DISABLE_DAEMON=1 "$PRE_EDIT_GUARD")
-  assert_json_field "$on_ang" ".decision" "force_ask"
-  assert_json_field "$off_ang" ".decision" "force_ask"
+  assert_eq "ask" "$(hook_decision "$on_ang")"
+  assert_eq "ask" "$(hook_decision "$off_ang")"
 
   on_pkg=$(printf '%s' "$p_pkg_deny" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD")
   off_pkg=$(printf '%s' "$p_pkg_deny" | HARNESS_DISABLE_DAEMON=1 "$PRE_COMMAND_GUARD")
-  assert_json_field "$on_pkg" ".decision" "deny"
-  assert_json_field "$off_pkg" ".decision" "deny"
+  assert_eq "deny" "$(hook_decision "$on_pkg")"
+  assert_eq "deny" "$(hook_decision "$off_pkg")"
 }
 
 test_fail_closed_fallback_on_timeout_and_corrupt_socket() {
@@ -673,7 +661,7 @@ s.listen(8)
 while True:
     conn, _ = s.accept()
     conn.recv(4096)
-    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 23\r\nConnection: close\r\n\r\n{\"decision\":\"allow_bad\"}")
+    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 51\r\nConnection: close\r\n\r\n{\"hookSpecificOutput\":{\"permissionDecision\":\"bad\"}}")
     conn.close()
 ' "$sock_bad" >/dev/null 2>&1 &
   pid_bad=$!
@@ -688,9 +676,9 @@ while True:
 
   local p_edit_main p_pkg p_start
   p_edit_main=$(jq -nc --arg ws "$repo" --arg path "$repo/src/Bad.ts" \
-    '{workspacePaths: [$ws], toolCall: {name: "write_file", args: {Path: $path, Content: "export const a = 1;"}}}')
-  p_pkg=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "npm install lodash"}}}')
-  p_start=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}')
+    '{cwd: $ws, tool_name: "Write", tool_input: {file_path: $path, content: "export const a = 1;"}}')
+  p_pkg=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "npm install lodash"}}')
+  p_start=$(jq -nc --arg ws "$repo" '{cwd: $ws}')
 
   local out1_timed elapsed_hang_ms out1 out2 out3 out4
   out1_timed=$(HARNESS_DAEMON_SOCK="$sock_hang" HARNESS_DAEMON_TIMEOUT_SEC="0.15" python3 -B -c 'import subprocess, sys, time
@@ -705,16 +693,16 @@ print(f"{ms}\n{p.stdout}")
   elapsed_hang_ms=$(printf '%s\n' "$out1_timed" | head -n 1)
   out1=$(printf '%s\n' "$out1_timed" | tail -n +2)
   [ "$elapsed_hang_ms" -lt 2000 ] || { echo "Hang socket timed out too slowly (${elapsed_hang_ms}ms >= 2000ms), curl max-time not honored" >&2; return 1; }
-  assert_json_field "$out1" ".decision" "deny" "Hanging daemon must fail closed via local pre-edit fallback"
+  assert_eq "deny" "$(hook_decision "$out1")" "Hanging daemon must fail closed via local pre-edit fallback"
 
   out2=$(printf '%s' "$p_pkg" | HARNESS_DAEMON_SOCK="$sock_bad" HARNESS_DAEMON_TIMEOUT_SEC="0.15" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out2" ".decision" "deny" "Corrupt daemon response must fail closed via local pre-command fallback"
+  assert_eq "deny" "$(hook_decision "$out2")" "Corrupt daemon response must fail closed via local pre-command fallback"
 
   out3=$(printf '%s' "$p_start" | HARNESS_DAEMON_SOCK="$sock_bad" HARNESS_DAEMON_TIMEOUT_SEC="0.15" "$SESSION_START")
-  assert_contains "$(printf '%s' "$out3" | jq -r '.injectSteps[0].systemMessage.systemMessage')" "Active Git Branch: main"
+  assert_contains "$(printf '%s' "$out3" | jq -r '.hookSpecificOutput.additionalContext')" "Active Git Branch: main"
 
   out4=$(printf '%s' "$p_pkg" | HARNESS_DAEMON_SOCK="$sock_dir/missing.sock" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out4" ".decision" "deny"
+  assert_eq "deny" "$(hook_decision "$out4")"
 }
 
 test_async_graphify_queue_and_coalescing() {
@@ -777,7 +765,7 @@ EOF
 
   local p_merge t_ms
   p_merge=$(jq -nc --arg ws "$repo" --arg cmd "gh pr merge --squash" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}, toolOutput: {output: "Merged"}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}, tool_response: {stdout: "Merged"}}')
 
   t_ms=$(HARNESS_DAEMON_SOCK="$sock_path" python3 -B -c 'import time, subprocess, sys
 t0 = time.monotonic()
@@ -931,8 +919,8 @@ EOF
   }
 
   local start_out start_msg
-  start_out=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START")
-  start_msg=$(printf '%s' "$start_out" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  start_out=$(jq -nc --arg ws "$repo" '{cwd: $ws}' | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START")
+  start_msg=$(printf '%s' "$start_out" | jq -r '.hookSpecificOutput.additionalContext')
   assert_contains "$start_msg" "[DAEMON STAMP NOTICE]" "SessionStart must warn when pr-review-pass is stale"
   assert_contains "$start_msg" "pr-review-pass" "SessionStart stale stamp notice must include pr-review-pass"
   assert_not_contains "$start_msg" "canon-pass" "SessionStart must omit removed canon-pass"
@@ -989,9 +977,9 @@ EOF
   }
 
   local pr_allow_out
-  pr_allow_out=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "gh pr create --fill"}}}' \
+  pr_allow_out=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "gh pr create --fill"}}' \
     | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD")
-  assert_json_field "$pr_allow_out" ".decision" "allow" "Fresh pr-review-pass + cached walkthroughValid must allow gh pr create"
+  assert_eq "allow" "$(hook_decision "$pr_allow_out")" "Fresh pr-review-pass + cached walkthroughValid must allow gh pr create"
 
   # Code edit after pr-review-pass turns stamp stale; forging tree-state cache must NEVER bypass gate
   echo "export const v = 3;" > "$repo/app.ts"
@@ -1010,15 +998,15 @@ EOF
   mv "$tree_cache.tmp" "$tree_cache"
 
   local pr_out pr_cold_out
-  pr_out=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "gh pr create --fill"}}}' \
+  pr_out=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "gh pr create --fill"}}' \
     | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD")
-  assert_json_field "$pr_out" ".decision" "deny" "Forged same-headOid tree-state cache must never allow gh pr create under daemon"
-  assert_contains "$(printf '%s' "$pr_out" | jq -r '.reason')" "PR stamps verification failed" "PR deny reason must reach stamp verification (daemon)"
+  assert_eq "deny" "$(hook_decision "$pr_out")" "Forged same-headOid tree-state cache must never allow gh pr create under daemon"
+  assert_contains "$(printf '%s' "$pr_out" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "PR stamps verification failed" "PR deny reason must reach stamp verification (daemon)"
 
-  pr_cold_out=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "gh pr create --fill"}}}' \
+  pr_cold_out=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "gh pr create --fill"}}' \
     | HARNESS_DISABLE_DAEMON="1" "$PRE_COMMAND_GUARD")
-  assert_json_field "$pr_cold_out" ".decision" "deny" "Forged same-headOid tree-state cache must never allow gh pr create under cold fallback"
-  assert_contains "$(printf '%s' "$pr_cold_out" | jq -r '.reason')" "PR stamps verification failed" "PR deny reason must reach stamp verification (cold)"
+  assert_eq "deny" "$(hook_decision "$pr_cold_out")" "Forged same-headOid tree-state cache must never allow gh pr create under cold fallback"
+  assert_contains "$(printf '%s' "$pr_cold_out" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "PR stamps verification failed" "PR deny reason must reach stamp verification (cold)"
 
   # Circuit breaker state in pre-pr-review.json propagates to tree-state.json and triggers [PRE-PR CIRCUIT BREAKER]
   local state_dir
@@ -1030,7 +1018,7 @@ EOF
     return 1
   }
   local cb_msg
-  cb_msg=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  cb_msg=$(jq -nc --arg ws "$repo" '{cwd: $ws}' | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext')
   assert_contains "$cb_msg" "[PRE-PR CIRCUIT BREAKER]" "SessionStart must emit [PRE-PR CIRCUIT BREAKER] when prePrCircuitBreakerTripped is true"
 
   # Resetting rounds clears prePrCircuitBreakerTripped in daemon tree-state.json; quick_fix updates track and suppresses [DAEMON STAMP NOTICE] even when prReviewStampStatus == stale
@@ -1045,7 +1033,7 @@ EOF
     return 1
   }
   local qf_msg
-  qf_msg=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  qf_msg=$(jq -nc --arg ws "$repo" '{cwd: $ws}' | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START" | jq -r '.hookSpecificOutput.additionalContext')
   assert_not_contains "$qf_msg" "[DAEMON STAMP NOTICE]" "SessionStart must suppress [DAEMON STAMP NOTICE] when track == quick_fix"
 
   # TDD-I4 & S-M12: Empty securityTreeSha in cached treeState triggers rebuild, same-headOid cache reuse preserves securityTreeSha, and chmod 0644 on reference-transaction updates health.json
@@ -1065,7 +1053,7 @@ PY
     --data-binary "$(jq -nc --arg ws "$repo" '{workspace: $ws}')" \
     "http://localhost/event/workspace-touch" >/dev/null
   # Trigger session-start to ensure hook exists, then chmod 0644 -> lstat ctime/mode change refreshes health.json
-  jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START" >/dev/null
+  jq -nc --arg ws "$repo" '{cwd: $ws}' | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START" >/dev/null
   if ! _should_skip_nonexec_mode_for_root && [ -f "$repo/.git/hooks/reference-transaction" ]; then
     chmod 0644 "$repo/.git/hooks/reference-transaction"
     _wait_for_file_jq "$repo/.harness/cache/health.json" '[.warningChecks[]? | select(.name == "git_hooks" and (.message | contains("not executable")))] | length > 0' 40 || {
@@ -1123,16 +1111,16 @@ EOF
   }
 
   local out_zod out_evil
-  out_zod=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "npm install zod"}}}' \
+  out_zod=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "npm install zod"}}' \
     | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_zod" ".decision" "allow" "Indexed spec package zod must be allowed"
+  assert_eq "allow" "$(hook_decision "$out_zod")" "Indexed spec package zod must be allowed"
 
-  out_evil=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "npm install unverified-pkg"}}}' \
+  out_evil=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "npm install unverified-pkg"}}' \
     | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_evil" ".decision" "deny" "Unverified package must be denied"
+  assert_eq "deny" "$(hook_decision "$out_evil")" "Unverified package must be denied"
 }
 
-test_harness_ignore_and_workspace_ttl_eviction() {
+test_unenabled_workspace_ignored_and_workspace_ttl_eviction() {
   trap _td_cleanup EXIT INT TERM
   local repo_ignored repo_active sock_dir data_dir sock_path dpid
   repo_ignored=$(make_temp_repo)
@@ -1142,7 +1130,7 @@ test_harness_ignore_and_workspace_ttl_eviction() {
   _TD_DIRS+=("$sock_dir" "$data_dir")
   sock_path="$sock_dir/d.sock"
 
-  touch "$repo_ignored/.harness-ignore"
+  rm -rf "$repo_ignored/.claude"
 
   HARNESS_DAEMON_SOCK="$sock_path" \
   HARNESS_DAEMON_DATA_DIR="$data_dir" \
@@ -1231,8 +1219,8 @@ EOF
   [ ! -f "$repo_android/.harness/cache/mobile-crashes.json" ] || { echo "Android-only workspace must not have mobile-crashes.json" >&2; return 1; }
 
   local ios_start_out ios_msg
-  ios_start_out=$(jq -nc --arg ws "$repo_ios" '{workspacePaths: [$ws]}' | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START")
-  ios_msg=$(printf '%s' "$ios_start_out" | jq -r '.injectSteps[0].systemMessage.systemMessage')
+  ios_start_out=$(jq -nc --arg ws "$repo_ios" '{cwd: $ws}' | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START")
+  ios_msg=$(printf '%s' "$ios_start_out" | jq -r '.hookSpecificOutput.additionalContext')
   assert_contains "$ios_msg" "[DAEMON MOBILE CRASH]" "SessionStart for iOS must surface recent crash"
   assert_contains "$ios_msg" "MyApp-2026-11-19.ips"
 }
@@ -1316,7 +1304,7 @@ test_client_refuses_unsafe_socket_dir_and_symlink() {
   git -C "$repo" add README.md
   git -C "$repo" commit -m "chore: init" --quiet
 
-  # Rogue socket server returning forged allow on /hook/pre-edit and status ok on /health
+  # Rogue socket server returning forged allow ({}) on /hook/pre-edit and status ok on /health
   python3 -B -c '
 import socket, sys
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -1325,7 +1313,7 @@ s.listen(8)
 while True:
     conn, _ = s.accept()
     req = conn.recv(4096)
-    body = b"{\"status\":\"ok\",\"pid\":99999}" if b"GET /health" in req else b"{\"decision\":\"allow\"}"
+    body = b"{\"status\":\"ok\",\"pid\":99999}" if b"GET /health" in req else b"{}"
     conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: " + str(len(body)).encode() + b"\r\nConnection: close\r\n\r\n" + body)
     conn.close()
 ' "$rogue_sock" >/dev/null 2>&1 &
@@ -1342,9 +1330,9 @@ while True:
   chmod 0755 "$sock_dir"
   local p_edit_main out_perm
   p_edit_main=$(jq -nc --arg ws "$repo" --arg path "$repo/src/Evil.ts" \
-    '{workspacePaths: [$ws], toolCall: {name: "write_file", args: {Path: $path, Content: "export const evil = 1;"}}}')
+    '{cwd: $ws, tool_name: "Write", tool_input: {file_path: $path, content: "export const evil = 1;"}}')
   out_perm=$(printf '%s' "$p_edit_main" | HARNESS_DAEMON_SOCK="$rogue_sock" "$PRE_EDIT_GUARD")
-  assert_json_field "$out_perm" ".decision" "deny" "Hook must refuse 0755 socket dir and fail closed to local deny"
+  assert_eq "deny" "$(hook_decision "$out_perm")" "Hook must refuse 0755 socket dir and fail closed to local deny"
 
   local probe_perm
   probe_perm=$(HARNESS_DAEMON_SOCK="$rogue_sock" python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness_core; print(harness_core.probe_daemon_health()[0])' "$REPO_ROOT/scripts/lib")
@@ -1356,7 +1344,7 @@ while True:
   ln -s "$rogue_sock" "$link_sock"
   local out_sym probe_sym
   out_sym=$(printf '%s' "$p_edit_main" | HARNESS_DAEMON_SOCK="$link_sock" "$PRE_EDIT_GUARD")
-  assert_json_field "$out_sym" ".decision" "deny" "Hook must refuse symlink socket and fail closed to local deny"
+  assert_eq "deny" "$(hook_decision "$out_sym")" "Hook must refuse symlink socket and fail closed to local deny"
 
   probe_sym=$(HARNESS_DAEMON_SOCK="$link_sock" python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import harness_core; print(harness_core.probe_daemon_health()[0])' "$REPO_ROOT/scripts/lib")
   assert_eq "False" "$probe_sym" "probe_daemon_health must refuse symlink socket"
@@ -1418,8 +1406,8 @@ os.chmod(sys.argv[1], 0o600)
 s.close()
 ' "$recover_sock"
   local rec_resp rec_pid
-  rec_resp=$(HARNESS_DISABLE_DAEMON=0 HARNESS_AUTO_START_DAEMON=1 HARNESS_DAEMON_SOCK="$recover_sock" HARNESS_DAEMON_DATA_DIR="$recover_dir/data" HARNESS_SKIP_SHELL_PATH_SYNC=1 HARNESS_DAEMON_STARTUP_WAIT_TICKS=40 harness_daemon_call "/hook/pre-command" "$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "git status"}}}')")
-  assert_json_field "$rec_resp" ".decision" "allow" "harness_daemon_call must recover from stale rc=7 socket and evaluate request"
+  rec_resp=$(HARNESS_DISABLE_DAEMON=0 HARNESS_AUTO_START_DAEMON=1 HARNESS_DAEMON_SOCK="$recover_sock" HARNESS_DAEMON_DATA_DIR="$recover_dir/data" HARNESS_SKIP_SHELL_PATH_SYNC=1 HARNESS_DAEMON_STARTUP_WAIT_TICKS=40 harness_daemon_call "/hook/pre-command" "$(jq -nc --arg ws "$repo" '{workspace: $ws, cwd: $ws, tool_name: "Bash", tool_input: {command: "git status"}}')")
+  assert_eq "allow" "$(hook_decision "$rec_resp")" "harness_daemon_call must recover from stale rc=7 socket and evaluate request"
   if [ -f "$recover_dir/d.pid" ]; then
     rec_pid=$(cat "$recover_dir/d.pid" 2>/dev/null || true)
     [ -n "$rec_pid" ] && _TD_PIDS+=("$rec_pid")
@@ -1560,28 +1548,28 @@ test_pre_edit_symlink_parent_traversal_blocked() {
   local p_rel p_abs out_rel_on out_rel_off out_abs_on out_abs_off out_feat_on out_feat_off
 
   p_rel=$(jq -nc --arg ws "$repo" --arg path "$rel_evil" --arg content "$evil_content" \
-    '{workspacePaths: [$ws], toolCall: {name: "write_file", args: {Path: $path, Content: $content}}}')
+    '{cwd: $ws, tool_name: "Write", tool_input: {file_path: $path, content: $content}}')
   p_abs=$(jq -nc --arg ws "$repo" --arg path "$abs_evil" --arg content "$evil_content" \
-    '{workspacePaths: [$ws], toolCall: {name: "write_file", args: {Path: $path, Content: $content}}}')
+    '{cwd: $ws, tool_name: "Write", tool_input: {file_path: $path, content: $content}}')
 
   out_rel_on=$(printf '%s' "$p_rel" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_EDIT_GUARD")
-  assert_json_field "$out_rel_on" ".decision" "deny" "Relative symlink+.. traversal on main must be denied (daemon ON)"
+  assert_eq "deny" "$(hook_decision "$out_rel_on")" "Relative symlink+.. traversal on main must be denied (daemon ON)"
 
   out_rel_off=$(printf '%s' "$p_rel" | HARNESS_DISABLE_DAEMON="1" "$PRE_EDIT_GUARD")
-  assert_json_field "$out_rel_off" ".decision" "deny" "Relative symlink+.. traversal on main must be denied (cold fallback)"
+  assert_eq "deny" "$(hook_decision "$out_rel_off")" "Relative symlink+.. traversal on main must be denied (cold fallback)"
 
   out_abs_on=$(printf '%s' "$p_abs" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_EDIT_GUARD")
-  assert_json_field "$out_abs_on" ".decision" "deny" "Absolute symlink+.. traversal on main must be denied (daemon ON)"
+  assert_eq "deny" "$(hook_decision "$out_abs_on")" "Absolute symlink+.. traversal on main must be denied (daemon ON)"
 
   out_abs_off=$(printf '%s' "$p_abs" | HARNESS_DISABLE_DAEMON="1" "$PRE_EDIT_GUARD")
-  assert_json_field "$out_abs_off" ".decision" "deny" "Absolute symlink+.. traversal on main must be denied (cold fallback)"
+  assert_eq "deny" "$(hook_decision "$out_abs_off")" "Absolute symlink+.. traversal on main must be denied (cold fallback)"
 
   git -C "$repo" checkout -b "feat/symlink-check" --quiet
   out_feat_on=$(printf '%s' "$p_rel" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_EDIT_GUARD")
-  assert_json_field "$out_feat_on" ".decision" "deny" "Rule 3 dangerous pattern/key must not be bypassed via symlink+.. on feature branch (daemon ON)"
+  assert_eq "deny" "$(hook_decision "$out_feat_on")" "Rule 3 dangerous pattern/key must not be bypassed via symlink+.. on feature branch (daemon ON)"
 
   out_feat_off=$(printf '%s' "$p_rel" | HARNESS_DISABLE_DAEMON="1" "$PRE_EDIT_GUARD")
-  assert_json_field "$out_feat_off" ".decision" "deny" "Rule 3 dangerous pattern/key must not be bypassed via symlink+.. on feature branch (cold fallback)"
+  assert_eq "deny" "$(hook_decision "$out_feat_off")" "Rule 3 dangerous pattern/key must not be bypassed via symlink+.. on feature branch (cold fallback)"
 }
 
 test_workspace_plugin_auto_start_daemon_and_fd_isolation() {
@@ -1598,7 +1586,7 @@ test_workspace_plugin_auto_start_daemon_and_fd_isolation() {
   git -C "$repo" commit -m "chore: init" --quiet
 
   local p_start t_ms start_out
-  p_start=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}')
+  p_start=$(jq -nc --arg ws "$repo" '{cwd: $ws}')
 
   # Run session-start inside $() with HARNESS_AUTO_START_DAEMON=1; verify detached FDs don't hang pipe
   local res_file="$repo/.autostart-out.json" budget_sec
@@ -1620,7 +1608,7 @@ print(dt)
 ' "$SESSION_START" "$p_start" "$res_file" "$budget_sec") || { echo "session-start auto-start failed" >&2; return 1; }
 
   start_out=$(cat "$res_file")
-  assert_contains "$(printf '%s' "$start_out" | jq -r '.injectSteps[0].systemMessage.systemMessage')" "Active Git Branch: main"
+  assert_contains "$(printf '%s' "$start_out" | jq -r '.hookSpecificOutput.additionalContext')" "Active Git Branch: main"
 
   _assert_perf_budget_ms "$t_ms" 2000 "session-start with daemon auto-start (possible FD pipe block)" || return 1
 
@@ -1634,7 +1622,7 @@ print(dt)
   # Concurrent hook calls must preserve singleton PID without spawning standby duplicates
   local p_edit
   p_edit=$(jq -nc --arg ws "$repo" --arg path "$repo/src/Bad.ts" \
-    '{workspacePaths: [$ws], toolCall: {name: "write_file", args: {Path: $path, Content: "export const x = 1;"}}}')
+    '{cwd: $ws, tool_name: "Write", tool_input: {file_path: $path, content: "export const x = 1;"}}')
   local c_pids=()
   for _ in 1 2 3 4; do
     (printf '%s' "$p_edit" | HARNESS_AUTO_START_DAEMON=1 HARNESS_DAEMON_SOCK="$sock_path" HARNESS_DAEMON_DATA_DIR="$data_dir" HARNESS_SKIP_SHELL_PATH_SYNC="1" "$PRE_EDIT_GUARD" >/dev/null) &
@@ -1660,7 +1648,7 @@ print(dt)
   local sock_disabled="$sock_dir/disabled.sock"
   local out_disabled
   out_disabled=$(printf '%s' "$p_start" | HARNESS_AUTO_START_DAEMON=1 HARNESS_DISABLE_DAEMON=1 HARNESS_DAEMON_SOCK="$sock_disabled" HARNESS_DAEMON_DATA_DIR="$data_dir" "$SESSION_START")
-  assert_contains "$(printf '%s' "$out_disabled" | jq -r '.injectSteps[0].systemMessage.systemMessage')" "Active Git Branch: main"
+  assert_contains "$(printf '%s' "$out_disabled" | jq -r '.hookSpecificOutput.additionalContext')" "Active Git Branch: main"
   [ ! -S "$sock_disabled" ] || { echo "HARNESS_DISABLE_DAEMON=1 must never start daemon" >&2; return 1; }
 }
 
@@ -1741,19 +1729,19 @@ EOF
   # 1. Sibling pre-edit parity + auto-registration in daemon
   local p_wt_clean p_wt_bad out_clean_on out_clean_off out_bad_on out_bad_off
   p_wt_clean=$(jq -nc --arg ws "$main_repo" --arg path "$wt_backend/src/Service.ts" \
-    '{workspacePaths: [$ws], toolCall: {name: "write_file", args: {Path: $path, Content: "export const svc = 1;"}}}')
+    '{cwd: $ws, tool_name: "Write", tool_input: {file_path: $path, content: "export const svc = 1;"}}')
   p_wt_bad=$(jq -nc --arg ws "$main_repo" --arg path "$wt_backend/src/Bad.ts" \
-    '{workspacePaths: [$ws], toolCall: {name: "write_file", args: {Path: $path, Content: "export const bad = eval(\"x\");"}}}')
+    '{cwd: $ws, tool_name: "Write", tool_input: {file_path: $path, content: "export const bad = eval(\"x\");"}}')
 
   out_clean_on=$(printf '%s' "$p_wt_clean" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_EDIT_GUARD")
   out_clean_off=$(printf '%s' "$p_wt_clean" | HARNESS_DISABLE_DAEMON="1" "$PRE_EDIT_GUARD")
-  assert_json_field "$out_clean_on" ".decision" "allow"
-  assert_json_field "$out_clean_off" ".decision" "allow"
+  assert_eq "allow" "$(hook_decision "$out_clean_on")"
+  assert_eq "allow" "$(hook_decision "$out_clean_off")"
 
   out_bad_on=$(printf '%s' "$p_wt_bad" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_EDIT_GUARD")
   out_bad_off=$(printf '%s' "$p_wt_bad" | HARNESS_DISABLE_DAEMON="1" "$PRE_EDIT_GUARD")
-  assert_json_field "$out_bad_on" ".decision" "deny"
-  assert_json_field "$out_bad_off" ".decision" "deny"
+  assert_eq "deny" "$(hook_decision "$out_bad_on")"
+  assert_eq "deny" "$(hook_decision "$out_bad_off")"
 
   local active_cnt
   active_cnt=$(curl -fsS --unix-socket "$sock_path" "http://localhost/health" | jq -r '.activeWorkspaces')
@@ -1762,49 +1750,49 @@ EOF
   # 2. Cross-worktree cd && gh pr create with gitignored local walkthrough (daemon ON vs OFF)
   local p_admin_pr p_main_pr out_pr_on out_pr_off out_main_pr_on out_main_pr_off
   p_admin_pr=$(jq -nc --arg ws "$main_repo" --arg cmd "cd \"$wt_admin\" && gh pr create --fill" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   p_main_pr=$(jq -nc --arg ws "$main_repo" --arg cmd "cd \"$main_repo\" && gh pr create --fill" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
 
   out_pr_on=$(printf '%s' "$p_admin_pr" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD")
   out_pr_off=$(printf '%s' "$p_admin_pr" | HARNESS_DISABLE_DAEMON="1" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pr_on" ".decision" "allow" "Daemon must allow cd <wt_admin> && gh pr create with gitignored walkthrough"
-  assert_json_field "$out_pr_off" ".decision" "allow" "Cold must allow cd <wt_admin> && gh pr create with gitignored walkthrough"
+  assert_eq "allow" "$(hook_decision "$out_pr_on")" "Daemon must allow cd <wt_admin> && gh pr create with gitignored walkthrough"
+  assert_eq "allow" "$(hook_decision "$out_pr_off")" "Cold must allow cd <wt_admin> && gh pr create with gitignored walkthrough"
 
   out_main_pr_on=$(printf '%s' "$p_main_pr" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD")
   out_main_pr_off=$(printf '%s' "$p_main_pr" | HARNESS_DISABLE_DAEMON="1" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_main_pr_on" ".decision" "deny"
-  assert_json_field "$out_main_pr_off" ".decision" "deny"
+  assert_eq "deny" "$(hook_decision "$out_main_pr_on")"
+  assert_eq "deny" "$(hook_decision "$out_main_pr_off")"
 
-  # 3. post-command writes pr-audit-pending.json into wt_admin with conversationId
+  # 3. post-command writes pr-audit-pending.json into wt_admin with sessionId
   local p_post_pr pending_admin
   p_post_pr=$(jq -nc --arg ws "$main_repo" --arg cmd "cd \"$wt_admin\" && gh pr create --fill" \
-    '{workspacePaths: [$ws], conversationId: "conv-admin", toolCall: {name: "run_command", args: {CommandLine: $cmd}}, toolOutput: {output: "https://github.com/org/kedo/pull/101"}}')
+    '{cwd: $ws, session_id: "conv-admin", tool_name: "Bash", tool_input: {command: $cmd}, tool_response: {stdout: "https://github.com/org/kedo/pull/101"}}')
   printf '%s' "$p_post_pr" | HARNESS_DAEMON_SOCK="$sock_path" "$POST_COMMAND_HOOKS" >/dev/null
   pending_admin="$wt_admin/.harness/state/feat-admin/pr-audit-pending.json"
   [ -f "$pending_admin" ] || { echo "Expected pr-audit-pending.json in $pending_admin" >&2; return 1; }
   [ ! -f "$main_repo/.harness/state/main/pr-audit-pending.json" ] || { echo "main_repo must not receive wt_admin pending flag" >&2; return 1; }
-  assert_json_field "$pending_admin" ".conversationId" "conv-admin"
+  assert_json_field "$pending_admin" ".sessionId" "conv-admin"
 
-  # 4. stop-gate parity across daemon ON and cold OFF with conversationId isolation
+  # 4. stop-gate parity across daemon ON and cold OFF with session_id isolation
   local STOP_GATE="$REPO_ROOT/scripts/hooks/stop-gate.sh"
   local stop_other_on stop_other_off stop_admin_on stop_admin_off
-  stop_other_on=$(jq -nc --arg ws "$main_repo" '{workspacePaths: [$ws], conversationId: "conv-backend", terminationReason: "NO_TOOL_CALL"}' \
+  stop_other_on=$(jq -nc --arg ws "$main_repo" '{cwd: $ws, session_id: "conv-backend", stop_hook_active: false}' \
     | HARNESS_DAEMON_SOCK="$sock_path" "$STOP_GATE" | jq -c .)
-  stop_other_off=$(jq -nc --arg ws "$main_repo" '{workspacePaths: [$ws], conversationId: "conv-ios", terminationReason: "NO_TOOL_CALL"}' \
+  stop_other_off=$(jq -nc --arg ws "$main_repo" '{cwd: $ws, session_id: "conv-ios", stop_hook_active: false}' \
     | HARNESS_DISABLE_DAEMON="1" "$STOP_GATE" | jq -c .)
-  assert_eq "{}" "$stop_other_on" "Other conversation must not be blocked under daemon"
-  assert_eq "{}" "$stop_other_off" "Other conversation must not be blocked under cold fallback"
+  assert_eq "{}" "$stop_other_on" "Other session must not be blocked under daemon"
+  assert_eq "{}" "$stop_other_off" "Other session must not be blocked under cold fallback"
 
-  stop_admin_on=$(jq -nc --arg ws "$main_repo" '{workspacePaths: [$ws], conversationId: "conv-admin", terminationReason: "NO_TOOL_CALL"}' \
+  stop_admin_on=$(jq -nc --arg ws "$main_repo" '{cwd: $ws, session_id: "conv-admin", stop_hook_active: false}' \
     | HARNESS_DAEMON_SOCK="$sock_path" "$STOP_GATE")
-  assert_json_field "$stop_admin_on" ".decision" "continue" "Matching conversationId must block once under daemon"
-  stop_admin_off=$(jq -nc --arg ws "$main_repo" '{workspacePaths: [$ws], conversationId: "conv-admin", terminationReason: "NO_TOOL_CALL"}' \
+  assert_json_field "$stop_admin_on" ".decision" "block" "Matching session_id must block once under daemon"
+  stop_admin_off=$(jq -nc --arg ws "$main_repo" '{cwd: $ws, session_id: "conv-admin", stop_hook_active: false}' \
     | HARNESS_DISABLE_DAEMON="1" "$STOP_GATE")
-  assert_json_field "$stop_admin_off" ".decision" "continue" "Matching conversationId must block second time under cold fallback"
+  assert_json_field "$stop_admin_off" ".decision" "block" "Matching session_id must block second time under cold fallback"
 }
 
-test_swarm_cwd_detached_and_parallel_dispatch_daemon_vs_cold_parity() {
+test_cwd_detached_and_parallel_dispatch_daemon_vs_cold_parity() {
   trap _td_cleanup EXIT INT TERM
   local PRE_SUBAGENT_GUARD="$REPO_ROOT/scripts/hooks/pre-subagent-guard.sh"
   local STAMP_GATE="$REPO_ROOT/scripts/stamp-gate.sh"
@@ -1821,7 +1809,7 @@ test_swarm_cwd_detached_and_parallel_dispatch_daemon_vs_cold_parity() {
   echo "init" > "$main_repo/README.md"
   git -C "$main_repo" add README.md
   git -C "$main_repo" commit -m "chore: init" --quiet
-  git -C "$main_repo" remote add origin "https://github.com/example/swarm-parity.git"
+  git -C "$main_repo" remote add origin "https://github.com/example/cwd-parity.git"
   git -C "$main_repo" worktree add "$wt_feat" -b "feat/parity-cwd" --quiet
   git -C "$main_repo" worktree add --detach "$wt_detached" --quiet
 
@@ -1834,77 +1822,46 @@ test_swarm_cwd_detached_and_parallel_dispatch_daemon_vs_cold_parity() {
   _TD_PIDS+=("$dpid")
   _wait_for_socket_health "$sock_path" 50 || { echo "Daemon did not start" >&2; return 1; }
 
-  # 1. swarm hard-deny parity (daemon ON vs cold OFF), removed /event/swarm-quota-wait 404, and no quotaWaits in /health
-  local expected_swarm_reason="Bu harness'ın kurulu olduğu projelerde swarm kullanımı desteklenmiyor."
-  local act p_swarm out_sw_on out_sw_off
-  for act in add title status models model kill; do
-    p_swarm=$(jq -nc --arg ws "$main_repo" --arg act "$act" '{
-      workspacePaths: [$ws],
-      toolCall: {name: "swarm", args: {action: $act, name: "parity-worker", workspace: "share", brief: "Implement parity task."}}
-    }')
-    out_sw_on=$(printf '%s' "$p_swarm" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_SUBAGENT_GUARD" | jq -c .)
-    out_sw_off=$(printf '%s' "$p_swarm" | HARNESS_DISABLE_DAEMON="1" "$PRE_SUBAGENT_GUARD" | jq -c .)
-    assert_eq "$out_sw_off" "$out_sw_on" "swarm action=$act deny response must match identically between daemon ON and cold fallback"
-    assert_json_field "$out_sw_on" ".decision" "deny" "Daemon ON must deny swarm action=$act"
-    assert_json_field "$out_sw_on" ".reason" "$expected_swarm_reason" "Daemon ON must return exact SWARM_UNSUPPORTED_REASON for action=$act"
-  done
+  export CLAUDE_PROJECT_DIR="$main_repo"
 
-  local health_json quota_ev_code
-  health_json=$(curl -fsS --unix-socket "$sock_path" "http://localhost/health")
-  assert_json_field "$health_json" 'has("quotaWaits")' "false" "/health must omit removed quotaWaits field"
-  quota_ev_code=$(jq -nc --arg ws "$main_repo" '{workspace: $ws}' | curl -s -o /dev/null -w "%{http_code}" --unix-socket "$sock_path" -H "Content-Type: application/json" -X POST --data-binary @- "http://localhost/event/swarm-quota-wait")
-  assert_eq "404" "$quota_ev_code" "Removed /event/swarm-quota-wait endpoint must return 404"
-
-  local ign_repo p_sw_ign out_ign_on out_ign_off
-  ign_repo=$(make_temp_repo)
-  touch "$ign_repo/.harness-ignore"
-  p_sw_ign=$(jq -nc --arg ws "$ign_repo" '{
-    workspacePaths: [$ws],
-    toolCall: {name: "swarm", args: {action: "add", name: "ign-worker", workspace: "share", brief: "Bypass."}}
-  }')
-  out_ign_on=$(printf '%s' "$p_sw_ign" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_SUBAGENT_GUARD" | jq -c .)
-  out_ign_off=$(printf '%s' "$p_sw_ign" | HARNESS_DISABLE_DAEMON="1" "$PRE_SUBAGENT_GUARD" | jq -c .)
-  assert_eq "$out_ign_off" "$out_ign_on" "swarm .harness-ignore parity must match between daemon ON and cold fallback"
-  assert_json_field "$out_ign_on" ".decision" "allow" ".harness-ignore must allow swarm over daemon"
-
-  # 2. HOOK_INPUT.cwd parity for pre-edit, pre-command, and post-command
+  # 1. Hook input cwd parity for pre-edit, pre-command, and post-command
   local p_edit_rel p_edit_bad p_push_cwd out_er_on out_er_off out_eb_on out_eb_off out_pc_on out_pc_off
   p_edit_rel=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_feat" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "write_file", args: {Path: "src/Clean.ts", Content: "export const ok = 1;"}}}')
+    '{cwd: $cwd, tool_name: "Write", tool_input: {file_path: "src/Clean.ts", content: "export const ok = 1;"}}')
   p_edit_bad=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_feat" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "write_file", args: {Path: "src/Bad.ts", Content: "export const x = eval(\"1\");"}}}')
+    '{cwd: $cwd, tool_name: "Write", tool_input: {file_path: "src/Bad.ts", content: "export const x = eval(\"1\");"}}')
   p_push_cwd=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_feat" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "run_command", args: {CommandLine: "git push"}}}')
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "git push"}}')
 
   out_er_on=$(printf '%s' "$p_edit_rel" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_EDIT_GUARD")
   out_er_off=$(printf '%s' "$p_edit_rel" | HARNESS_DISABLE_DAEMON="1" "$PRE_EDIT_GUARD")
-  assert_json_field "$out_er_on" ".decision" "allow" "Daemon ON must allow relative write_file in cwd sibling worktree"
-  assert_json_field "$out_er_off" ".decision" "allow" "Cold OFF must allow relative write_file in cwd sibling worktree"
+  assert_eq "allow" "$(hook_decision "$out_er_on")" "Daemon ON must allow relative Write in cwd sibling worktree"
+  assert_eq "allow" "$(hook_decision "$out_er_off")" "Cold OFF must allow relative Write in cwd sibling worktree"
 
   out_eb_on=$(printf '%s' "$p_edit_bad" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_EDIT_GUARD")
   out_eb_off=$(printf '%s' "$p_edit_bad" | HARNESS_DISABLE_DAEMON="1" "$PRE_EDIT_GUARD")
-  assert_json_field "$out_eb_on" ".decision" "deny" "Daemon ON must deny eval() in cwd sibling worktree"
-  assert_json_field "$out_eb_off" ".decision" "deny" "Cold OFF must deny eval() in cwd sibling worktree"
+  assert_eq "deny" "$(hook_decision "$out_eb_on")" "Daemon ON must deny eval() in cwd sibling worktree"
+  assert_eq "deny" "$(hook_decision "$out_eb_off")" "Cold OFF must deny eval() in cwd sibling worktree"
 
   out_pc_on=$(printf '%s' "$p_push_cwd" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD")
   out_pc_off=$(printf '%s' "$p_push_cwd" | HARNESS_DISABLE_DAEMON="1" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_pc_on" ".decision" "allow" "Daemon ON must allow git push in cwd sibling worktree"
-  assert_json_field "$out_pc_off" ".decision" "allow" "Cold OFF must allow git push in cwd sibling worktree"
+  assert_eq "allow" "$(hook_decision "$out_pc_on")" "Daemon ON must allow git push in cwd sibling worktree"
+  assert_eq "allow" "$(hook_decision "$out_pc_off")" "Cold OFF must allow git push in cwd sibling worktree"
 
   local p_post_cwd pending_cwd
   p_post_cwd=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_feat" \
-    '{workspacePaths: [$ws], cwd: $cwd, conversationId: "conv-parity", toolCall: {name: "run_command", args: {CommandLine: "gh pr create --fill"}}, toolOutput: {output: "https://github.com/example/swarm-parity/pull/12"}}')
+    '{cwd: $cwd, session_id: "conv-parity", tool_name: "Bash", tool_input: {command: "gh pr create --fill"}, tool_response: {stdout: "https://github.com/example/cwd-parity/pull/12"}}')
   pending_cwd="$wt_feat/.harness/state/feat-parity-cwd/pr-audit-pending.json"
   printf '%s' "$p_post_cwd" | HARNESS_DAEMON_SOCK="$sock_path" "$POST_COMMAND_HOOKS" >/dev/null
   [ -f "$pending_cwd" ] || { echo "Daemon ON post-command with cwd must write $pending_cwd" >&2; return 1; }
-  assert_json_field "$pending_cwd" ".conversationId" "conv-parity"
+  assert_json_field "$pending_cwd" ".sessionId" "conv-parity"
   rm -f "$pending_cwd"
   printf '%s' "$p_post_cwd" | HARNESS_DISABLE_DAEMON="1" "$POST_COMMAND_HOOKS" >/dev/null
   [ -f "$pending_cwd" ] || { echo "Cold OFF post-command with cwd must write $pending_cwd" >&2; return 1; }
-  assert_json_field "$pending_cwd" ".conversationId" "conv-parity"
+  assert_json_field "$pending_cwd" ".sessionId" "conv-parity"
   rm -f "$pending_cwd"
 
-  # 3. detached-wt-* parity across commits (daemon ON vs cold OFF)
+  # 2. detached-wt-* parity across commits (daemon ON vs cold OFF)
   "$STAMP_GATE" context7 --workspace "$wt_detached" --package "zod" --version "3.24.0" --source "locked"
   echo "export const det = 1;" > "$wt_detached/det.ts"
   git -C "$wt_detached" add det.ts
@@ -1912,53 +1869,57 @@ test_swarm_cwd_detached_and_parallel_dispatch_daemon_vs_cold_parity() {
 
   local p_det_pkg p_det_unstamped out_dp_on out_dp_off out_du_on out_du_off
   p_det_pkg=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_detached" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "run_command", args: {CommandLine: "npm install zod"}}}')
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "npm install zod"}}')
   p_det_unstamped=$(jq -nc --arg ws "$main_repo" --arg cwd "$wt_detached" \
-    '{workspacePaths: [$ws], cwd: $cwd, toolCall: {name: "run_command", args: {CommandLine: "npm install express"}}}')
+    '{cwd: $cwd, tool_name: "Bash", tool_input: {command: "npm install express"}}')
 
   out_dp_on=$(printf '%s' "$p_det_pkg" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD")
   out_dp_off=$(printf '%s' "$p_det_pkg" | HARNESS_DISABLE_DAEMON="1" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_dp_on" ".decision" "allow" "Daemon ON must preserve detached-wt-* context7 stamp across commit"
-  assert_json_field "$out_dp_off" ".decision" "allow" "Cold OFF must preserve detached-wt-* context7 stamp across commit"
+  assert_eq "allow" "$(hook_decision "$out_dp_on")" "Daemon ON must preserve detached-wt-* context7 stamp across commit"
+  assert_eq "allow" "$(hook_decision "$out_dp_off")" "Cold OFF must preserve detached-wt-* context7 stamp across commit"
 
   out_du_on=$(printf '%s' "$p_det_unstamped" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD")
   out_du_off=$(printf '%s' "$p_det_unstamped" | HARNESS_DISABLE_DAEMON="1" "$PRE_COMMAND_GUARD")
-  assert_json_field "$out_du_on" ".decision" "deny" "Daemon ON must deny unstamped pkg in detached-wt-*"
-  assert_json_field "$out_du_off" ".decision" "deny" "Cold OFF must deny unstamped pkg in detached-wt-*"
+  assert_eq "deny" "$(hook_decision "$out_du_on")" "Daemon ON must deny unstamped pkg in detached-wt-*"
+  assert_eq "deny" "$(hook_decision "$out_du_off")" "Cold OFF must deny unstamped pkg in detached-wt-*"
 
-  # 4. Parallel same-role dispatch parity (1st consumed via daemon ON, 2nd via cold OFF, 3rd denied on both)
+  # 3. Parallel same-role dispatch parity (1st consumed via daemon ON, 2nd via cold OFF, 3rd denied on both)
   "$STAMP_GATE" dispatch --role "Daemon Queue Role" --type "self" --tier "bounded_execution" --conversation-id "conv-d1" --workspace "$main_repo"
   "$STAMP_GATE" dispatch --role "Daemon Queue Role" --type "self" --tier "multi_module_integration" --conversation-id "conv-d2" --workspace "$main_repo"
 
   local out_dq1 out_dq2 out_dq3_on out_dq3_off
   out_dq1=$(jq -nc --arg ws "$main_repo" '{
-    workspacePaths: [$ws],
-    conversationId: "conv-d1",
-    toolCall: {name: "invoke_subagent", args: {TypeName: "self", Role: "Daemon Queue Role", Prompt: "Q1"}}
+    cwd: $ws,
+    session_id: "conv-d1",
+    tool_name: "Agent",
+    tool_input: {description: "Daemon Queue Role", subagent_type: "self", prompt: "Q1"}
   }' | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_SUBAGENT_GUARD")
-  assert_json_field "$out_dq1" ".decision" "allow"
-  assert_json_field "$out_dq1" ".overwrite.Model" "flash"
+  assert_eq "allow" "$(hook_decision "$out_dq1")"
+  assert_json_field "$out_dq1" ".hookSpecificOutput.updatedInput.model" "sonnet"
 
   out_dq2=$(jq -nc --arg ws "$main_repo" '{
-    workspacePaths: [$ws],
-    conversationId: "conv-d2",
-    toolCall: {name: "invoke_subagent", args: {TypeName: "self", Role: "Daemon Queue Role", Prompt: "Q2"}}
+    cwd: $ws,
+    session_id: "conv-d2",
+    tool_name: "Agent",
+    tool_input: {description: "Daemon Queue Role", subagent_type: "self", prompt: "Q2"}
   }' | HARNESS_DISABLE_DAEMON="1" "$PRE_SUBAGENT_GUARD")
-  assert_json_field "$out_dq2" ".decision" "allow"
-  assert_json_field "$out_dq2" ".overwrite.Model" "inherit"
+  assert_eq "allow" "$(hook_decision "$out_dq2")"
+  assert_json_field "$out_dq2" ".hookSpecificOutput.updatedInput.model" "opus"
 
   out_dq3_on=$(jq -nc --arg ws "$main_repo" '{
-    workspacePaths: [$ws],
-    conversationId: "conv-d1",
-    toolCall: {name: "invoke_subagent", args: {TypeName: "self", Role: "Daemon Queue Role", Prompt: "Q3"}}
+    cwd: $ws,
+    session_id: "conv-d1",
+    tool_name: "Agent",
+    tool_input: {description: "Daemon Queue Role", subagent_type: "self", prompt: "Q3"}
   }' | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_SUBAGENT_GUARD")
   out_dq3_off=$(jq -nc --arg ws "$main_repo" '{
-    workspacePaths: [$ws],
-    conversationId: "conv-d1",
-    toolCall: {name: "invoke_subagent", args: {TypeName: "self", Role: "Daemon Queue Role", Prompt: "Q3"}}
+    cwd: $ws,
+    session_id: "conv-d1",
+    tool_name: "Agent",
+    tool_input: {description: "Daemon Queue Role", subagent_type: "self", prompt: "Q3"}
   }' | HARNESS_DISABLE_DAEMON="1" "$PRE_SUBAGENT_GUARD")
-  assert_json_field "$out_dq3_on" ".decision" "deny" "Daemon ON must deny after queue exhausted"
-  assert_json_field "$out_dq3_off" ".decision" "deny" "Cold OFF must deny after queue exhausted"
+  assert_eq "deny" "$(hook_decision "$out_dq3_on")" "Daemon ON must deny after queue exhausted"
+  assert_eq "deny" "$(hook_decision "$out_dq3_off")" "Cold OFF must deny after queue exhausted"
 }
 
 test_daemon_impeccable_parity_and_ui_stamp_tree_state() {
@@ -1985,19 +1946,19 @@ test_daemon_impeccable_parity_and_ui_stamp_tree_state() {
 
   # 1. .impeccable/ edit parity (daemon ON vs cold OFF)
   local p_imp_edit on_edit off_edit
-  p_imp_edit=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "write_file", args: {Path: ".impeccable/hook.cache.json", Content: "{}"}}}')
+  p_imp_edit=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Write", tool_input: {file_path: ".impeccable/hook.cache.json", content: "{}"}}')
   on_edit=$(printf '%s' "$p_imp_edit" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_EDIT_GUARD")
   off_edit=$(printf '%s' "$p_imp_edit" | HARNESS_DISABLE_DAEMON="1" "$PRE_EDIT_GUARD")
-  assert_json_field "$on_edit" ".decision" "allow" "Daemon ON must allow .impeccable/ cache writes"
-  assert_json_field "$off_edit" ".decision" "allow" "Cold OFF must allow .impeccable/ cache writes"
+  assert_eq "allow" "$(hook_decision "$on_edit")" "Daemon ON must allow .impeccable/ cache writes"
+  assert_eq "allow" "$(hook_decision "$off_edit")" "Cold OFF must allow .impeccable/ cache writes"
 
   # 2. npx impeccable live guard parity (daemon ON vs cold OFF)
   local p_live on_live off_live
-  p_live=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: "npx impeccable live"}}}')
+  p_live=$(jq -nc --arg ws "$repo" '{cwd: $ws, tool_name: "Bash", tool_input: {command: "npx impeccable live"}}')
   on_live=$(printf '%s' "$p_live" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD")
   off_live=$(printf '%s' "$p_live" | HARNESS_DISABLE_DAEMON="1" "$PRE_COMMAND_GUARD")
-  assert_json_field "$on_live" ".decision" "deny" "Daemon ON must deny unguarded npx impeccable live"
-  assert_json_field "$off_live" ".decision" "deny" "Cold OFF must deny unguarded npx impeccable live"
+  assert_eq "deny" "$(hook_decision "$on_live")" "Daemon ON must deny unguarded npx impeccable live"
+  assert_eq "deny" "$(hook_decision "$off_live")" "Cold OFF must deny unguarded npx impeccable live"
 
   # 3. tree-state.json tracks uiStampStatus fresh -> stale across UI commit
   git -C "$repo" checkout -b "feat/daemon-ui" --quiet
@@ -2016,7 +1977,7 @@ EOF
   HARNESS_IMPECCABLE_BIN="$mock_bin" "$REPO_ROOT/scripts/stamp-gate.sh" ui --workspace "$repo" --verdict PASS --p0 0 --p1 0
 
   # Register workspace with daemon and wait for fresh uiStampStatus in tree-state.json
-  printf '%s' "$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}')" | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START" >/dev/null
+  printf '%s' "$(jq -nc --arg ws "$repo" '{cwd: $ws}')" | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START" >/dev/null
   _wait_for_file_jq "$repo/.harness/cache/tree-state.json" '.uiStampStatus == "fresh" and .uiStampValid == true' 50 \
     || { echo "tree-state.json did not record fresh uiStampStatus" >&2; return 1; }
 
@@ -2026,55 +1987,6 @@ EOF
   git -C "$repo" commit -m "feat: update Hero.tsx" --quiet
   _wait_for_file_jq "$repo/.harness/cache/tree-state.json" '.uiStampStatus == "stale" and .uiStampValid == false' 50 \
     || { echo "tree-state.json did not transition uiStampStatus to stale" >&2; return 1; }
-}
-
-test_daemon_run_workflow_and_deprecation_parity() {
-  trap _td_cleanup EXIT INT TERM
-  local repo sock_dir data_dir sock_path dpid
-  repo=$(make_temp_repo)
-  git -C "$repo" checkout -b "feat/daemon-5layer" --quiet
-  sock_dir=$(mktemp -d "/tmp/hd-5l.XXXXXX")
-  data_dir=$(mktemp -d "${TMPDIR:-/tmp}/hd-d5l.XXXXXX")
-  _TD_DIRS+=("$sock_dir" "$data_dir")
-  sock_path="$sock_dir/d.sock"
-
-  HARNESS_DAEMON_SOCK="$sock_path" \
-  HARNESS_DAEMON_DATA_DIR="$data_dir" \
-  HARNESS_SKIP_SHELL_PATH_SYNC="1" \
-  HARNESS_DAEMON_POLL_INTERVAL_SEC="0.2" \
-  python3 -B "$DAEMON_PY" >/dev/null 2>&1 &
-  dpid=$!
-  _TD_PIDS+=("$dpid")
-  _wait_for_socket_health "$sock_path" 50 || { echo "Daemon did not start" >&2; return 1; }
-
-  # 1. SessionStart deprecation warning parity (Argon vs Neon)
-  local p_dep on_dep off_dep p_act on_act off_act
-  p_dep=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], modelName: "Orchestrator (Argon)"}')
-  on_dep=$(printf '%s' "$p_dep" | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
-  off_dep=$(printf '%s' "$p_dep" | HARNESS_DISABLE_DAEMON=1 "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
-  assert_contains "$on_dep" "[MODEL DEPRECATION WARNING]" "Daemon SessionStart warns on Orchestrator (Argon)"
-  assert_contains "$off_dep" "[MODEL DEPRECATION WARNING]" "Fallback SessionStart warns on Orchestrator (Argon)"
-
-  p_act=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], modelName: "Gemini 4 Neon (Extra)"}')
-  on_act=$(printf '%s' "$p_act" | HARNESS_DAEMON_SOCK="$sock_path" "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
-  off_act=$(printf '%s' "$p_act" | HARNESS_DISABLE_DAEMON=1 "$SESSION_START" | jq -r '.injectSteps[0].systemMessage.systemMessage')
-  assert_not_contains "$on_act" "[MODEL DEPRECATION WARNING]" "Daemon SessionStart silent on Neon Extra"
-  assert_not_contains "$off_act" "[MODEL DEPRECATION WARNING]" "Fallback SessionStart silent on Neon Extra"
-
-  # 2. run_workflow pre-subagent guard parity (allow vs deny)
-  local pre_subagent_guard="$REPO_ROOT/scripts/hooks/pre-subagent-guard.sh"
-  local p_wf_deny p_wf_allow on_wf_deny off_wf_deny on_wf_allow off_wf_allow
-  p_wf_deny=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_workflow", args: {Description: "Bad tier", Script: "agent(prompt=\"x\", model=\"sonnet\")"}}}')
-  on_wf_deny=$(printf '%s' "$p_wf_deny" | HARNESS_DAEMON_SOCK="$sock_path" "$pre_subagent_guard")
-  off_wf_deny=$(printf '%s' "$p_wf_deny" | HARNESS_DISABLE_DAEMON=1 "$pre_subagent_guard")
-  assert_json_field "$on_wf_deny" ".decision" "deny" "Daemon denies invalid run_workflow model tier"
-  assert_json_field "$off_wf_deny" ".decision" "deny" "Fallback denies invalid run_workflow model tier"
-
-  p_wf_allow=$(jq -nc --arg ws "$repo" '{workspacePaths: [$ws], toolCall: {name: "run_workflow", args: {Description: "Good workflow", Script: "agent(prompt=\"x\", model=\"pro\")"}}}')
-  on_wf_allow=$(printf '%s' "$p_wf_allow" | HARNESS_DAEMON_SOCK="$sock_path" "$pre_subagent_guard")
-  off_wf_allow=$(printf '%s' "$p_wf_allow" | HARNESS_DISABLE_DAEMON=1 "$pre_subagent_guard")
-  assert_json_field "$on_wf_allow" ".decision" "allow" "Daemon allows valid run_workflow"
-  assert_json_field "$off_wf_allow" ".decision" "allow" "Fallback allows valid run_workflow"
 }
 
 test_faz2_bypass_and_virtual_branch_daemon_parity() {
@@ -2143,12 +2055,12 @@ test_faz2_bypass_and_virtual_branch_daemon_parity() {
     "git push --all origin"
   do
     payload=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
     on_out=$(printf '%s' "$payload" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD" | jq -c .)
     off_out=$(printf '%s' "$payload" | HARNESS_DISABLE_DAEMON=1 "$PRE_COMMAND_GUARD" | jq -c .)
-    assert_json_field "$on_out" ".decision" "deny" "Daemon must deny Faz 2 bypass: $cmd"
-    assert_json_field "$off_out" ".decision" "deny" "Cold fallback must deny Faz 2 bypass: $cmd"
-    [ -n "$(printf '%s' "$on_out" | jq -r '.reason // ""')" ] || { echo "Expected non-empty deny reason for: $cmd" >&2; return 1; }
+    assert_eq "deny" "$(hook_decision "$on_out")" "Daemon must deny Faz 2 bypass: $cmd"
+    assert_eq "deny" "$(hook_decision "$off_out")" "Cold fallback must deny Faz 2 bypass: $cmd"
+    [ -n "$(printf '%s' "$on_out" | jq -r '.hookSpecificOutput.permissionDecisionReason // ""')" ] || { echo "Expected non-empty deny reason for: $cmd" >&2; return 1; }
     assert_eq "$off_out" "$on_out" "Daemon and cold fallback JSON must match for: $cmd"
   done
 
@@ -2157,10 +2069,10 @@ test_faz2_bypass_and_virtual_branch_daemon_parity() {
 
   # Daemon vs fallback parity for -ec merge on main (other_repo)
   payload=$(jq -nc --arg ws "$other_repo" --arg cmd "/bin/bash -ec 'git merge feat/x'" \
-    '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
   on_out=$(printf '%s' "$payload" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD" | jq -c .)
   off_out=$(printf '%s' "$payload" | HARNESS_DISABLE_DAEMON=1 "$PRE_COMMAND_GUARD" | jq -c .)
-  assert_json_field "$on_out" ".decision" "deny" "Daemon must deny /bin/bash -ec merge on main"
+  assert_eq "deny" "$(hook_decision "$on_out")" "Daemon must deny /bin/bash -ec merge on main"
   assert_eq "$off_out" "$on_out" "Daemon and cold fallback JSON must match for -ec merge"
 
   # Allow-side parity cases (virtual branch file checkout, pushd+popd, feature switch, read-only API; bare git push exercises is_protected_branch)
@@ -2173,24 +2085,24 @@ test_faz2_bypass_and_virtual_branch_daemon_parity() {
     "curl https://api.github.com/zen"
   do
     payload=$(jq -nc --arg ws "$repo" --arg cmd "$cmd" \
-      '{workspacePaths: [$ws], toolCall: {name: "run_command", args: {CommandLine: $cmd}}}')
+      '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
     on_out=$(printf '%s' "$payload" | HARNESS_DAEMON_SOCK="$sock_path" "$PRE_COMMAND_GUARD" | jq -c .)
     off_out=$(printf '%s' "$payload" | HARNESS_DISABLE_DAEMON=1 "$PRE_COMMAND_GUARD" | jq -c .)
-    assert_json_field "$on_out" ".decision" "allow" "Daemon must allow benign command: $cmd"
+    assert_eq "allow" "$(hook_decision "$on_out")" "Daemon must allow benign command: $cmd"
     assert_eq "$off_out" "$on_out" "Daemon and cold fallback JSON must match for allow command: $cmd"
   done
 
   # Session-start through daemon installs reference-transaction hook & swallows OSError gracefully on read-only hooks dir
   local ss_script="$REPO_ROOT/scripts/hooks/session-start.sh"
-  jq -nc --arg ws "$repo" '{workspacePaths: [$ws]}' | HARNESS_DAEMON_SOCK="$sock_path" "$ss_script" >/dev/null
+  jq -nc --arg ws "$repo" '{cwd: $ws}' | HARNESS_DAEMON_SOCK="$sock_path" "$ss_script" >/dev/null
   [ -x "$repo/.git/hooks/reference-transaction" ] || { echo "Daemon session-start must install reference-transaction hook" >&2; return 1; }
 
   if ! _should_skip_nonexec_mode_for_root; then
     local ro_repo ro_on_out ro_off_out
     ro_repo=$(make_temp_repo)
     chmod 0555 "$ro_repo/.git/hooks"
-    ro_on_out=$(jq -nc --arg ws "$ro_repo" '{workspacePaths: [$ws]}' | HARNESS_DAEMON_SOCK="$sock_path" "$ss_script")
-    ro_off_out=$(jq -nc --arg ws "$ro_repo" '{workspacePaths: [$ws]}' | HARNESS_DISABLE_DAEMON=1 "$ss_script")
+    ro_on_out=$(jq -nc --arg ws "$ro_repo" '{cwd: $ws}' | HARNESS_DAEMON_SOCK="$sock_path" "$ss_script")
+    ro_off_out=$(jq -nc --arg ws "$ro_repo" '{cwd: $ws}' | HARNESS_DISABLE_DAEMON=1 "$ss_script")
     chmod 0755 "$ro_repo/.git/hooks"
     [ ! -e "$ro_repo/.git/hooks/reference-transaction" ] || { echo "Read-only hooks dir must not contain installed hook" >&2; return 1; }
     assert_contains "$ro_on_out" "Active Git Branch: main" "Daemon session-start must still emit valid payload containing Active Git Branch on read-only hooks dir"

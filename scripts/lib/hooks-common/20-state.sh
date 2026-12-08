@@ -16,10 +16,30 @@ atomic_write_json() {
   mv -f "$tmp_file" "$state_dir/$filename"
 }
 
-# Return 0 if workspace opts out via .harness-ignore, 1 otherwise.
+# Return 0 if the plugin is enabled in $1/.claude/settings.json or settings.local.json, 1 otherwise.
+_harness_plugin_enabled_in() {
+  local settings
+  for settings in "$1/.claude/settings.json" "$1/.claude/settings.local.json"; do
+    if [ -f "$settings" ] && jq -e '.enabledPlugins["alps-cc-harness@alps-cc-harness"] == true' "$settings" >/dev/null 2>&1; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+# Return 0 unless the plugin is enabled in the project settings of the workspace or its main worktree, 1 otherwise.
 harness_is_ignored() {
   local workspace="${1:-${WORKSPACE_ROOT:-$PWD}}"
-  [ -f "$workspace/.harness-ignore" ]
+  _harness_plugin_enabled_in "$workspace" && return 1
+  local common_dir=""
+  common_dir="$(git -C "$workspace" rev-parse --git-common-dir 2>/dev/null || true)"
+  case "$common_dir" in
+    "") return 0 ;;
+    /*) ;;
+    *) common_dir="$workspace/$common_dir" ;;
+  esac
+  [ "${common_dir##*/}" = ".git" ] && _harness_plugin_enabled_in "${common_dir%/.git}" && return 1
+  return 0
 }
 
 # Return active symbolic branch name (including unborn branches), or "HEAD" when detached.

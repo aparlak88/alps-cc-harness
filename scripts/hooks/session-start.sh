@@ -10,7 +10,7 @@ source "$SCRIPT_DIR/common.sh"
 harness_read_stdin
 
 if harness_is_ignored "$WORKSPACE_ROOT"; then
-  echo "{}"
+  printf '%s' "$HOOK_INPUT" | python3 -B "$(harness_core_python)" eval-session-start --workspace "$WORKSPACE_ROOT"
   exit 0
 fi
 
@@ -48,7 +48,7 @@ req_payload="$(printf '%s\n' "$HOOK_INPUT" | jq -c \
      '{workspace: $ws, missingBins: $missing, envKeyPresent: $ekp}')"
 
 if daemon_resp="$(harness_daemon_call "/hook/session-start" "$req_payload")" && \
-   printf '%s' "$daemon_resp" | jq -e 'type == "object" and (.injectSteps | type == "array") and ((.injectSteps[0].systemMessage.systemMessage // "") | length > 0)' >/dev/null 2>&1; then
+   printf '%s' "$daemon_resp" | jq -e 'type == "object" and ((.hookSpecificOutput.additionalContext // "") | length > 0)' >/dev/null 2>&1; then
   printf '%s\n' "$daemon_resp"
   exit 0
 fi

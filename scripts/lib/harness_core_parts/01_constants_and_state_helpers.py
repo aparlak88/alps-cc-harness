@@ -6,6 +6,28 @@ CACHE_SCHEMA_VERSION = 1
 DEFAULT_DAEMON_TIMEOUT_SEC = 0.35
 DEFAULT_HEALTH_READ_MAX_AGE_SEC = 600
 DEFAULT_MOBILE_CRASH_MAX_AGE_SEC = 86400
+HARNESS_PLUGIN_KEY = "alps-cc-harness@alps-cc-harness"
+PROJECT_SCOPE_WARNING = (
+    "Bu harness yalnızca proje kurulumunu destekler; "
+    "eklentiyi projenin .claude/settings.json dosyasında etkinleştirin."
+)
+PLUGIN_DEPENDENCIES = [
+    {"id": f"{name}@claude-plugins-official", "required": True}
+    for name in (
+        "superpowers",
+        "chrome-devtools-mcp",
+        "firebase",
+        "postman",
+        "playwright",
+        "context7",
+        "code-review",
+        "pr-review-toolkit",
+        "security-guidance",
+        "revenuecat",
+        "typescript-lsp",
+        "csharp-lsp",
+    )
+] + [{"id": "engineering@knowledge-work-plugins", "required": True}]
 
 
 def _pick(local_vars: dict[str, Any], names: tuple[str, ...]) -> dict[str, Any]:
@@ -317,9 +339,130 @@ def list_linked_worktrees(workspace: Path) -> list[dict[str, str]]:
     return worktrees
 
 
+def hook_tool_name(hook_input: dict[str, Any]) -> str:
+    """Return the hook payload ``tool_name``."""
+    return str(hook_input.get("tool_name") or "")
+
+
+def hook_tool_input(hook_input: dict[str, Any]) -> dict[str, Any]:
+    """Return the hook payload ``tool_input`` object, or ``{}``."""
+    tool_input = hook_input.get("tool_input")
+    return tool_input if isinstance(tool_input, dict) else {}
+
+
+def hook_session_id(hook_input: dict[str, Any]) -> str:
+    """Return the stripped hook payload ``session_id``."""
+    return str(hook_input.get("session_id") or "").strip()
+
+
+def format_hook_output(event: str, result: dict[str, Any]) -> dict[str, Any]:
+    """Serialize an internal evaluator result into the Claude Code hook stdout schema for ``event``."""
+    if event == "PreToolUse":
+        decision = result.get("decision")
+        updated_input = result.get("updatedInput")
+        if decision not in ("deny", "ask"):
+            if not isinstance(updated_input, dict):
+                return {}
+            decision = "allow"
+        out: dict[str, Any] = {"hookEventName": "PreToolUse", "permissionDecision": decision}
+        if result.get("reason"):
+            out["permissionDecisionReason"] = str(result["reason"])
+        if isinstance(updated_input, dict):
+            out["updatedInput"] = updated_input
+        return {"hookSpecificOutput": out}
+    if event == "SessionStart":
+        context = result.get("additionalContext")
+        if not context:
+            return {}
+        return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": str(context)}}
+    if event == "Stop":
+        if result.get("decision") == "block":
+            return {"decision": "block", "reason": str(result.get("reason") or "")}
+        return {}
+    return {}
+
+
+def _claude_settings_files(workspace: Path) -> list[Path]:
+    """Return project-local, project, and user Claude Code settings paths in precedence order."""
+    return [
+        workspace / ".claude" / "settings.local.json",
+        workspace / ".claude" / "settings.json",
+        Path.home() / ".claude" / "settings.json",
+    ]
+
+
+def _plugin_enabled_in(path: Path) -> bool:
+    """Return True when ``path`` enables the harness plugin via ``enabledPlugins``."""
+    enabled = (read_json_file(path) or {}).get("enabledPlugins")
+    return isinstance(enabled, dict) and enabled.get(HARNESS_PLUGIN_KEY) is True
+
+
+def _plugin_enabled_in_project(workspace: Path) -> bool:
+    """Return True when project settings of ``workspace`` or of its repository's main worktree enable the plugin."""
+    if any(_plugin_enabled_in(p) for p in _claude_settings_files(workspace)[:2]):
+        return True
+    _, common_dir = get_git_repo_identity(workspace)
+    if common_dir is None or common_dir.name != ".git":
+        return False
+    return any(_plugin_enabled_in(p) for p in _claude_settings_files(common_dir.parent)[:2])
+
+
+def harness_scope_state(workspace: Path) -> str:
+    """Return ``project``, ``user_only`` or ``none`` for where the harness plugin is enabled."""
+    if _plugin_enabled_in_project(workspace):
+        return "project"
+    if _plugin_enabled_in(_claude_settings_files(workspace)[2]):
+        return "user_only"
+    return "none"
+
+
 def is_harness_ignored(workspace: Path) -> bool:
-    """Return True when the workspace opts out of harness enforcement via ``.harness-ignore``."""
-    return (workspace / ".harness-ignore").is_file()
+    """Return True when the harness plugin is not enabled in the workspace's project settings."""
+    return harness_scope_state(workspace) != "project"
+
+
+def _first_settings_value(workspace: Path, key: str) -> str:
+    """Return the first non-empty string ``key`` across Claude Code settings files."""
+    for path in _claude_settings_files(workspace):
+        value = (read_json_file(path) or {}).get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
+
+
+def read_effort_level(hook_input: dict[str, Any]) -> str:
+    """Return the parent session effort level uppercased, or ``""`` when unset/auto."""
+    raw = hook_input.get("effort")
+    if isinstance(raw, dict):
+        raw = raw.get("level")
+    value = str(raw or "").strip()
+    if not value:
+        value = os.environ.get("CLAUDE_EFFORT", "").strip() or os.environ.get("CLAUDE_CODE_EFFORT_LEVEL", "").strip()
+    if not value:
+        project_dir = os.environ.get("CLAUDE_PROJECT_DIR") or str(hook_input.get("cwd") or "") or os.getcwd()
+        value = _first_settings_value(Path(project_dir), "effortLevel")
+    value = value.upper()
+    return "" if value in ("AUTO", "UNSET") else value
+
+
+def read_parent_model(hook_input: dict[str, Any], workspace: Path) -> str:
+    """Return the SessionStart parent model from hook input, ``ANTHROPIC_MODEL``, or settings ``model``."""
+    model = str(hook_input.get("model") or "").strip() or os.environ.get("ANTHROPIC_MODEL", "").strip()
+    return model or _first_settings_value(workspace, "model")
+
+
+def write_parent_session(workspace: Path, session_id: str, model: str) -> None:
+    """Persist the parent session model for later hooks in ``parent-session.json``."""
+    atomic_write_json(get_state_dir(workspace), "parent-session.json", {"sessionId": session_id, "model": model})
+
+
+def read_parent_session(workspace: Path, session_id: str) -> str:
+    """Return the stored parent model for ``session_id``, or ``""`` when missing or mismatched."""
+    state_dir = workspace / ".harness" / "state" / get_branch_slug(workspace)
+    data = read_json_file(state_dir / "parent-session.json") or {}
+    if not session_id or data.get("sessionId") != session_id:
+        return ""
+    return str(data.get("model") or "")
 
 
 def _run_git(workspace: Path, args: list[str], stdin_data: Optional[str] = None) -> subprocess.CompletedProcess[str]:

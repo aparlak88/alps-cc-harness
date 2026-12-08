@@ -798,12 +798,7 @@ class DaemonRequestHandler(http.server.BaseHTTPRequestHandler):
 
     def _extract_workspace(self, body: dict[str, Any]) -> str:
         ws = body.get("workspace")
-        if isinstance(ws, str) and ws:
-            return ws
-        ws_paths = body.get("workspacePaths")
-        if isinstance(ws_paths, list) and ws_paths and isinstance(ws_paths[0], str):
-            return ws_paths[0]
-        return ""
+        return ws if isinstance(ws, str) else ""
 
     def do_GET(self) -> None:
         state: HarnessDaemonState = self.server.harness_state  # type: ignore[attr-defined]
@@ -857,7 +852,7 @@ class DaemonRequestHandler(http.server.BaseHTTPRequestHandler):
                 mobile_crashes=caches.get("mobileCrashes"),
             )
             state.mark_dirty(ws_path)
-            self._send_json(200, resp)
+            self._send_json(200, harness_core.format_hook_output("SessionStart", resp))
             return
 
         if self.path == "/hook/pre-command":
@@ -866,7 +861,7 @@ class DaemonRequestHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "invalid_workspace"})
                 return
             if ignored:
-                self._send_json(200, {"decision": "allow"})
+                self._send_json(200, {})
                 return
             caches = state.get_caches(ws_path, allow_disk_hydration=False)
 
@@ -883,7 +878,7 @@ class DaemonRequestHandler(http.server.BaseHTTPRequestHandler):
                 doc_cache=caches.get("docValidation"),
                 worktree_cache_getter=_get_worktree_caches,
             )
-            self._send_json(200, resp)
+            self._send_json(200, harness_core.format_hook_output("PreToolUse", resp))
             return
 
         if self.path == "/hook/pre-edit":
@@ -892,7 +887,7 @@ class DaemonRequestHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "invalid_workspace"})
                 return
             if ignored:
-                self._send_json(200, {"decision": "allow"})
+                self._send_json(200, {})
                 return
             resolved_ws_holder = [ws_path]
 
@@ -908,7 +903,7 @@ class DaemonRequestHandler(http.server.BaseHTTPRequestHandler):
             )
             if resp.get("decision") == "allow":
                 state.mark_dirty(resolved_ws_holder[0])
-            self._send_json(200, resp)
+            self._send_json(200, harness_core.format_hook_output("PreToolUse", resp))
             return
 
         if self.path == "/hook/post-command":
@@ -937,7 +932,7 @@ class DaemonRequestHandler(http.server.BaseHTTPRequestHandler):
                 on_worktree_touched=_on_wt_touched,
             )
             state.mark_dirty(ws_path)
-            self._send_json(200, resp)
+            self._send_json(200, harness_core.format_hook_output("PostToolUse", resp))
             return
 
         if self.path == "/hook/pre-subagent":
@@ -946,10 +941,10 @@ class DaemonRequestHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "invalid_workspace"})
                 return
             if ignored:
-                self._send_json(200, {"decision": "allow"})
+                self._send_json(200, {})
                 return
             resp = harness_core.evaluate_pre_subagent(ws_path, body)
-            self._send_json(200, resp)
+            self._send_json(200, harness_core.format_hook_output("PreToolUse", resp))
             return
 
         if self.path == "/hook/stop-gate":
@@ -961,7 +956,7 @@ class DaemonRequestHandler(http.server.BaseHTTPRequestHandler):
                 self._send_json(200, {})
                 return
             resp = harness_core.evaluate_stop_gate(ws_path, body)
-            self._send_json(200, resp)
+            self._send_json(200, harness_core.format_hook_output("Stop", resp))
             return
 
         if self.path == "/event/graphify":

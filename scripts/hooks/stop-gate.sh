@@ -20,7 +20,7 @@ req_payload="$(printf '%s\n' "$HOOK_INPUT" | jq -c \
 
 if [ -n "$req_payload" ] && \
    daemon_resp="$(harness_daemon_call "/hook/stop-gate" "$req_payload")" && \
-   printf '%s' "$daemon_resp" | jq -e 'type == "object" and ((keys | length == 0) or .decision == "continue")' >/dev/null 2>&1; then
+   printf '%s' "$daemon_resp" | jq -e 'type == "object" and ((keys | length == 0) or .decision == "block")' >/dev/null 2>&1; then
   printf '%s\n' "$daemon_resp"
   exit 0
 fi

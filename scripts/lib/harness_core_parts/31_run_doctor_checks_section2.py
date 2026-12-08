@@ -374,7 +374,7 @@ def _run_doctor_checks_section4(adb_cmd, add_check, workspace, xcrun_cmd):
 def _run_doctor_checks_section5(add_check, cfg_dir, workspace):
     # 6. Active Workspace Health & Harness Daemon
     if is_harness_ignored(workspace):
-        add_check("install_mode", "workspace", "INFO", ".harness-ignore active (harness disabled for this workspace)")
+        add_check("install_mode", "workspace", "INFO", "Plugin not enabled in project .claude/settings.json (harness disabled for this workspace)")
     elif (workspace / ".agents" / "plugins").is_dir() or (workspace / ".agents" / "plugins.json").is_file():
         add_check("install_mode", "workspace", "OK", "Project-level plugin installed")
     elif (cfg_dir / "plugins" / "alps-cc-harness").is_dir():

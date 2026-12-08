@@ -6,7 +6,7 @@ set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 export REPO_ROOT
 export HARNESS_AUTO_START_DAEMON="${HARNESS_AUTO_START_DAEMON:-0}"
-unset HARNESS_CONVERSATION_ID ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_SOURCE_METADATA 2>/dev/null || true
+unset HARNESS_CONVERSATION_ID ANTIGRAVITY_CONVERSATION_ID ANTIGRAVITY_SOURCE_METADATA CLAUDE_PROJECT_DIR 2>/dev/null || true
 
 _cleanup_harness_temp_dirs() {
   if [ -n "${_HARNESS_TEMP_TRACKER:-}" ] && [ -f "$_HARNESS_TEMP_TRACKER" ]; then
@@ -87,7 +87,26 @@ assert_json_field() {
   fi
 }
 
-# Create an isolated temporary git repo with git config preset and auto cleanup
+# Print the PreToolUse permission decision of a hook output (argument or stdin); `{}` means allow
+hook_decision() {
+  if [ "$#" -gt 0 ]; then
+    printf '%s' "$1" | jq -r '.hookSpecificOutput.permissionDecision // "allow"'
+  else
+    jq -r '.hookSpecificOutput.permissionDecision // "allow"'
+  fi
+}
+
+# Enable the harness plugin at project scope in $1 (git-excluded so fixtures keep a clean status)
+enable_harness_plugin() {
+  local dir="$1"
+  mkdir -p "$dir/.claude"
+  printf '%s\n' '{"enabledPlugins":{"alps-cc-harness@alps-cc-harness":true}}' > "$dir/.claude/settings.json"
+  if [ -d "$dir/.git" ]; then
+    printf '.claude/\n' >> "$dir/.git/info/exclude"
+  fi
+}
+
+# Create an isolated temporary git repo with git config preset, project-scope plugin enablement, and auto cleanup
 make_temp_repo() {
   local tmp_dir
   tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/harness-repo.XXXXXX")
@@ -100,6 +119,7 @@ make_temp_repo() {
     git config user.name "Harness Test"
     git config user.email "harness@test.local"
   )
+  enable_harness_plugin "$tmp_dir"
   echo "$tmp_dir"
 }
 
