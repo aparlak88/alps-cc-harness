@@ -143,6 +143,11 @@ test_general_purpose_and_explore_denied_without_jev_dispatch_and_consumed_once()
   assert_json_field "$out_allow1" ".hookSpecificOutput.updatedInput.prompt" "${EXPECTED_MEDIUM}"$'\n\n'"Implement Task 1." "bounded_execution must inject MEDIUM header"
   assert_json_field "$repo/.harness/state/main/subagent-dispatch.json" '.entries["Task 1 Implementer"].consumed' "true" "Entry must be marked consumed"
 
+  # 4b. Omitted subagent_type is Claude Code's general-purpose; another plugin's auditor name is not exempt
+  "$STAMP_GATE" dispatch --role "Default Type Worker" --type "general-purpose" --tier "bounded_execution" --workspace "$repo"
+  assert_eq "allow" "$(agent_payload "$repo" "" "Default Type Worker" "Do work." | "$PRE_SUBAGENT_GUARD" | hook_decision)" "Empty subagent_type must match a general-purpose dispatch"
+  assert_eq "deny" "$(agent_payload "$repo" "other-plugin:security-reviewer" "Spoof" "Do work." | "$PRE_SUBAGENT_GUARD" | hook_decision)" "Foreign-namespace security-reviewer must need a dispatch"
+
   # 5. Second call with same description without re-dispatch -> deny (consumed == true)
   local out_deny2
   out_deny2=$(printf '%s\n' "$p_self" | "$PRE_SUBAGENT_GUARD")
@@ -382,6 +387,11 @@ test_workflow_fable_model_denied() {
   printf "export default async () => agent({prompt: 'x', model : 'fable'})\n" > "$repo/workflows/wf.js"
   out=$(workflow_out "$(jq -nc --arg sp "$repo/workflows/wf.js" '{scriptPath: $sp}')")
   assert_eq "deny" "$(hook_decision "$out")" "Workflow scriptPath file with model 'fable' must be denied"
+
+  out=$(workflow_out '{"script": "agent({\"model\": `fable`})"}')
+  assert_eq "deny" "$(hook_decision "$out")" "Quoted model key / template literal must be checked"
+  out=$(workflow_out "$(jq -nc --arg sp "$repo/workflows/missing.js" '{scriptPath: $sp}')")
+  assert_eq "deny" "$(hook_decision "$out")" "Unreadable Workflow scriptPath must fail closed"
 }
 
 test_pr_auditor_dispatch_marks_pending_audit_by_session() {

@@ -11,11 +11,14 @@ def evaluate_pre_workflow(workspace: Path, hook_input: dict[str, Any]) -> dict[s
         sp = Path(script_path)
         if not sp.is_absolute():
             sp = Path(str(hook_input.get("cwd") or workspace)) / sp
+        # Fail closed (as agy did): a script the guard cannot read cannot be checked.
         try:
+            if sp.stat().st_size > MAX_WORKFLOW_SCRIPT_BYTES:
+                return {"decision": "deny", "reason": f"Workflow scriptPath '{script_path}' exceeds the {MAX_WORKFLOW_SCRIPT_BYTES}-byte limit."}
             script += "\n" + sp.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            pass
-    for m_val in WORKFLOW_MODEL_RE.findall(script):
+        except OSError as exc:
+            return {"decision": "deny", "reason": f"Unable to read Workflow scriptPath '{script_path}': {exc}"}
+    for _quote, m_val in WORKFLOW_MODEL_RE.findall(script):
         if m_val.strip() not in VALID_SUBAGENT_MODELS:
             return {
                 "decision": "deny",
@@ -45,7 +48,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
     # Resumed sessions or entries evicted from parent-session.json fall back to the hook/env/settings model.
     parent_model = read_parent_session(workspace, cur_conv) or read_parent_model(hook_input, workspace)
     parent_effort = detect_parent_effort_hint(read_effort_level(hook_input, workspace))
-    type_name = str(args.get("subagent_type") or "")
+    type_name = str(args.get("subagent_type") or "") or "general-purpose"  # Claude Code's Agent default
     # Claude Code exposes plugin agents as ``<plugin>:<agent>`` (e.g. ``alps-cc-harness:pr-auditor``).
     agent_name = subagent_base_name(type_name)
     role = str(args.get("description") or "")

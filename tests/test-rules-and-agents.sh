@@ -282,7 +282,7 @@ assert_subagent_frontmatter() {
 }
 
 test_subagents_frontmatter_and_audit_contracts() {
-  assert_subagent_frontmatter "canon-auditor.md" "canon-auditor" "opus"
+  assert_subagent_frontmatter "canon-auditor.md" "canon-auditor" "inherit"
   assert_subagent_frontmatter "security-reviewer.md" "security-reviewer" "inherit"
   assert_subagent_frontmatter "pr-auditor.md" "pr-auditor" "inherit"
 

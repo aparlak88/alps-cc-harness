@@ -440,4 +440,5 @@ def default_effort_for_tier(tier: str) -> Optional[str]:
 
 
 VALID_SUBAGENT_MODELS = frozenset(("inherit", "haiku", "sonnet", "opus"))
-WORKFLOW_MODEL_RE = re.compile(r"""\bmodel\s*:\s*['"]([^'"]+)['"]""")
+WORKFLOW_MODEL_RE = re.compile(r"""(?:['"]model['"]|\bmodel)\s*:\s*(['"`])([^'"`]+)\1""")
+MAX_WORKFLOW_SCRIPT_BYTES = 1_048_576

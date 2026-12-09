@@ -244,8 +244,9 @@ def _sync_legacy_dispatch_entry(
 
 
 def subagent_base_name(type_name: str) -> str:
-    """Return the agent name of a ``subagent_type``, dropping a ``<plugin>:`` namespace prefix."""
-    return type_name.rsplit(":", 1)[-1]
+    """Return the agent name of a ``subagent_type``, dropping only this plugin's ``alps-cc-harness:`` prefix."""
+    prefix = HARNESS_PLUGIN_KEY.split("@", 1)[0] + ":"
+    return type_name[len(prefix):] if type_name.startswith(prefix) else type_name
 
 
 def _consume_dispatch_entry(

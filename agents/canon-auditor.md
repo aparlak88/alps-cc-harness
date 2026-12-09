@@ -1,7 +1,7 @@
 ---
 name: canon-auditor
 description: "On-demand specialist subagent auditing Specs, Plans, entropy-sweep targets, or code diffs for Intent Backtranslation, 3-part Domain Canon alignment (glossary, flows, executable lessons), jev_ask anti-overengineering budget (< 0.60), Clean Architecture boundaries, end-of-doc glossaries, and optional stamp-gate.sh canon stamping."
-model: opus
+model: inherit
 ---
 
 # Canon Auditor (`canon-auditor`)

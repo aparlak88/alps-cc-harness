@@ -36,7 +36,7 @@ Wraps `superpowers` with `hooks.json` gates, `jev`, Clean Architecture & context
 
 ## 7. Hybrid `jev`, Model/Effort Routing & `Workflow`
 - **Tiers:** `Agent` `model` and `Workflow` script `model:` accept `inherit|haiku|sonnet|opus`. Any other model is denied; an unsupported parent resolves `inherit` to `opus`.
-- **Fixed** (`subagent_type`/`--type` `alps-cc-harness:<name>`): `security-reviewer` (on-demand) -> `inherit`|`opus` (`MAX`); `pr-auditor` -> `inherit`|`opus` (`HIGH`/`XHIGH`/`MAX`); `canon-auditor` (on-demand) -> `opus`.
+- **Fixed** (`subagent_type`/`--type` `alps-cc-harness:<name>`): `security-reviewer` (on-demand) -> `inherit`|`opus` (`MAX`); `pr-auditor` -> `inherit`|`opus` (`HIGH`/`XHIGH`/`MAX`).
 - **Dynamic (`general-purpose`, `Explore`, `Plan`, `canon-auditor` [on-demand], custom):** Score via `jev_classify`/`jev_score` (`>= 0.75`) and register `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh dispatch --role "<Role>" --type "<TypeName>" --tier "<tier>" [--effort LOW|MEDIUM|HIGH|XHIGH|MAX]` (effort -> `low|medium|high|xhigh|max`):
 
   | Tier by parent | opus / custom | sonnet | opusplan | haiku / unset |
