@@ -82,6 +82,7 @@ def _git_stages_harness_output(seg: list[str], git_subcmd: str, subcmd_idx: int,
         base = os.path.realpath(str(git_target_dir))
     except OSError:
         root, base = seg_ws, str(git_target_dir)
+    positive = broad = False  # an exclude-only pathspec list means "everything except"
     for raw in paths:
         path_base = base
         if raw.startswith(":"):
@@ -96,8 +97,13 @@ def _git_stages_harness_output(seg: list[str], git_subcmd: str, subcmd_idx: int,
                 raw = short_magic.group(2)
             if "exclude" in magic:
                 continue
+            if not magic <= {"", "top", "glob", "literal"}:
+                # icase/attr/... can match outputs the literal check misses: treat as whole-tree.
+                broad = ancestor = True
+                continue
             if "top" in magic:
                 path_base = str(root)
+        positive = True
         literal = re.split(r"[*?\[]", raw, maxsplit=1)
         lit = literal[0] if len(literal) == 1 else posixpath.dirname(literal[0])
         cand = os.path.normpath(os.path.join(path_base, lit or "."))
@@ -110,7 +116,9 @@ def _git_stages_harness_output(seg: list[str], git_subcmd: str, subcmd_idx: int,
             return HARNESS_OUTPUTS_STAGED_REASON
         if rel == "." or any(p.startswith(rel + "/") for p in HARNESS_OUTPUT_PREFIXES):
             ancestor = True
-    if not is_add and (include or not paths):
+    if not positive:
+        ancestor = ancestor or bool(paths)
+    if not is_add and (include or broad or not positive):
         # A commit without an --only pathspec records the whole index: deny already-staged harness outputs.
         staged = _run_git(seg_ws, ["diff", "--cached", "--name-only", "--", *HARNESS_OUTPUT_PREFIXES])
         if staged.returncode != 0 or staged.stdout.strip():

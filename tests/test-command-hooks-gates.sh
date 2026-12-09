@@ -1826,6 +1826,7 @@ test_harness_outputs_never_staged() {
     "git add -f docs/walkthroughs/x.md:::deny" \
     "git commit docs/canon/glossary.md -m wip:::deny" \
     "git add .:::deny-ignore" \
+    "git add ':!src':::deny-ignore" \
     "git add src/a.ts:::allow"
 
   # 2. Symlinked cwd or symlinked absolute path must still resolve to the outputs
@@ -1836,12 +1837,13 @@ test_harness_outputs_never_staged() {
   printf '%s\n' docs/superpowers/specs/ docs/superpowers/plans/ docs/walkthroughs/ docs/canon/ docs/parking-lot.md .harness/ > "$repo/.gitignore"
   _check_staging "$repo" "git add .:::allow" "git commit -am wip:::allow"
   _check_staging "$repo" "git add --for .:::deny" "git add ':(glob)docs/walkthroughs/*.md':::deny" \
-    "git add ':/docs/canon/glossary.md':::deny" "git add . ':!docs':::allow"
+    "git add ':/docs/canon/glossary.md':::deny" "git add . ':!docs':::allow" \
+    "git add -f ':!src':::deny" "git add -f ':(icase)DOCS/walkthroughs/a.md':::deny"
 
   # 3b. Tracked-but-unmodified ignored output keeps broad adds allowed; an already-staged output blocks commit
   mkdir -p "$repo/docs" && echo "lot" > "$repo/docs/parking-lot.md"
   git -C "$repo" add -f docs/parking-lot.md
-  _check_staging "$repo" "git commit -m wip:::deny" "git commit src/a.ts -m wip:::allow"
+  _check_staging "$repo" "git commit -m wip:::deny" "git commit src/a.ts -m wip:::allow" "git commit ':!src' -m wip:::deny"
   git -C "$repo" commit -m "chore: legacy parking lot" --quiet
   _check_staging "$repo" "git add .:::allow" "git commit -m wip:::allow"
 
@@ -1856,6 +1858,8 @@ test_harness_outputs_never_staged() {
     "git commit --all -m wip:::deny-tracked" \
     "git add -u:::deny-tracked" \
     "git commit . -m wip:::deny-tracked" \
+    "git add ':!src':::deny-tracked" \
+    "git commit ':!src' -m wip:::deny-tracked" \
     "git add src/a.ts:::allow"
 
   # 5. Whole-tree flags from a subdirectory still see the tracked-modified output
