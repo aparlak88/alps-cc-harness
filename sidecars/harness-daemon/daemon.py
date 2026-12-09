@@ -1001,6 +1001,7 @@ def run_daemon() -> int:
     del raw_key
     if "TYPESAFE_API_KEY" in os.environ:
         os.environ["TYPESAFE_API_KEY"] = ""
+    harness_core.scrub_openrouter_key_env()
 
     enrich_fast_fallback_path()
 

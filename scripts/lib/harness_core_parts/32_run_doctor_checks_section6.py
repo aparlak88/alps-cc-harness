@@ -90,6 +90,15 @@ def _run_doctor_checks_section6(add_check, cfg_dir, h_root, probe_daemon, worksp
     return (None, None, {})
 
 
+OPENROUTER_KEY_SCRUBBED = "scrubbed-by-alps-cc-harness"
+
+
+def scrub_openrouter_key_env() -> None:
+    """Replace a set ``OPENROUTER_API_KEY`` with a placeholder: child processes lose the secret, presence checks still pass."""
+    if os.environ.get("OPENROUTER_API_KEY", "").strip():
+        os.environ["OPENROUTER_API_KEY"] = OPENROUTER_KEY_SCRUBBED
+
+
 def run_doctor_checks(
     workspace: Path,
     config_dir: Optional[Path] = None,
@@ -119,6 +128,8 @@ def run_doctor_checks(
     del raw_env_key
     if scrub_env and "TYPESAFE_API_KEY" in os.environ:
         os.environ["TYPESAFE_API_KEY"] = ""
+    if scrub_env:
+        scrub_openrouter_key_env()
 
     checks: list[dict[str, Any]] = []
 
@@ -333,6 +344,7 @@ def run_doctor_fix(
     claude_path = _resolve_doctor_bin(claude_cmd)
     child_env = dict(os.environ)
     child_env.pop("TYPESAFE_API_KEY", None)
+    child_env.pop("OPENROUTER_API_KEY", None)
 
     def wanted(group: str) -> bool:
         return effective_only in ("all", group)
