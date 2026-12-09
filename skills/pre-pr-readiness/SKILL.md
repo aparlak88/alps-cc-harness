@@ -106,7 +106,7 @@ Domain Canon (`glossary`, `flows`, `lessons`), Clean Architecture + İngilizce `
 2. **Çözülmüş Otopark Kayıtlarını Temizleyin (`docs/parking-lot.md`):**
    Mevcut dal farkının (`git diff <base>..HEAD`) `docs/parking-lot.md` içindeki herhangi bir maddeyi zaten çözüp çözmediğini kontrol edin; bu dalda çözülmüş maddeleri PR açmadan önce `docs/parking-lot.md` dosyasından yerelde temizleyin.
 3. **Şablondan Rehberi Üretin (`docs/walkthroughs/YYYY-MM-DD-<ozellik>.md`):**
-   `skills/pre-pr-readiness/templates/walkthrough-template.md` şablonunu okuyup tüm köşeli parantez yer tutucularını gerçek proje bilgileriyle doldurun:
+   `${CLAUDE_PLUGIN_ROOT}/skills/pre-pr-readiness/templates/walkthrough-template.md` şablonunu okuyup tüm köşeli parantez yer tutucularını gerçek proje bilgileriyle doldurun:
    - **Problem Bağlamı ve Mimari Kararlar:** Kök problem, seçilen yaklaşım ve trade-off'lar.
    - **Mimari ve Veri Akışı Diyagramları (`>= 2` Mermaid):** Gerçek sınıf, arayüz ve metod adlarıyla en az 2 adet ```` ```mermaid ```` diyagramı.
    - **`## 3. Dosya Bazlı Değişiklik Analizi` (Tam Kapsama):** `git diff --name-status <base>..HEAD` içindeki (`docs/walkthroughs/*` ve `docs/parking-lot.md` hariç) **her bir dosya** için `[ÜRETİLDİ | GÜNCELLENDİ | SİLİNDİ]` başlığı altında somut **Ne Değişti / Ne Üretildi?** ve **Neden Değişti / Neden Üretildi?** açıklamaları.

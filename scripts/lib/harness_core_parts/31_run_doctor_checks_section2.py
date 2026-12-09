@@ -265,7 +265,7 @@ def _run_doctor_checks_project(add_check, workspace, h_root):
             "gitignore",
             "FAIL",
             f"Harness output path(s) not git-ignored: {', '.join(missing_ignores)}",
-            "Fix: harness-doctor.sh --fix --only gitignore (appends the missing lines to .gitignore)",
+            f"Fix: \"{PLUGIN_ROOT}/scripts/harness-doctor.sh\" --fix --only gitignore (appends the missing lines to .gitignore)",
         )
     else:
         add_check("harness_outputs_gitignored", "gitignore", "OK", "Harness output paths are git-ignored")
@@ -277,7 +277,7 @@ def _run_doctor_checks_project(add_check, workspace, h_root):
             "rules",
             "FAIL",
             f"Rules missing from project .claude/rules/: {', '.join(missing_rules)}",
-            "Fix: harness-doctor.sh --fix --only rules (copies the plugin rules verbatim)",
+            f"Fix: \"{PLUGIN_ROOT}/scripts/harness-doctor.sh\" --fix --only rules (copies the plugin rules verbatim)",
         )
     elif differing_rules:
         add_check(
@@ -346,7 +346,7 @@ def _run_doctor_checks_section5(add_check, workspace):
                         "workspace",
                         "WARN",
                         "Git hooks directory (.git/hooks) is a symlink (not managed by harness)",
-                        "Fix: replace .git/hooks symlink with a regular directory or run scripts/hooks/session-start.sh",
+                        f"Fix: replace .git/hooks symlink with a regular directory or run \"{PLUGIN_ROOT}/scripts/hooks/session-start.sh\"",
                     )
                 else:
                     ref_tx = default_hooks_dir / "reference-transaction"
@@ -356,7 +356,7 @@ def _run_doctor_checks_section5(add_check, workspace):
                             "workspace",
                             "WARN",
                             "Git reference-transaction hook is a symlink (not managed by harness)",
-                            "Fix: replace symlink with a regular file or run scripts/hooks/session-start.sh",
+                            f"Fix: replace symlink with a regular file or run \"{PLUGIN_ROOT}/scripts/hooks/session-start.sh\"",
                         )
                     elif not ref_tx.is_file():
                         add_check(
@@ -364,7 +364,7 @@ def _run_doctor_checks_section5(add_check, workspace):
                             "workspace",
                             "WARN",
                             "Git reference-transaction hook not installed",
-                            "Fix: run scripts/hooks/session-start.sh to install reference-transaction hook",
+                            f"Fix: run \"{PLUGIN_ROOT}/scripts/hooks/session-start.sh\" to install reference-transaction hook",
                         )
                     else:
                         read_failed = False
@@ -390,7 +390,7 @@ def _run_doctor_checks_section5(add_check, workspace):
                                 "workspace",
                                 "WARN",
                                 "Unable to read Git reference-transaction hook",
-                                "Fix: verify file permissions or run scripts/hooks/session-start.sh",
+                                f"Fix: verify file permissions or run \"{PLUGIN_ROOT}/scripts/hooks/session-start.sh\"",
                             )
                         if not read_failed:
                             if not is_exec:
@@ -399,7 +399,7 @@ def _run_doctor_checks_section5(add_check, workspace):
                                     "workspace",
                                     "WARN",
                                     "Git reference-transaction hook is not executable",
-                                    "Fix: chmod +x or run scripts/hooks/session-start.sh",
+                                    f"Fix: chmod +x or run \"{PLUGIN_ROOT}/scripts/hooks/session-start.sh\"",
                                 )
                             elif REFERENCE_TRANSACTION_START_MARKER in hook_text:
                                 if not _is_reference_transaction_block_current(hook_text):
@@ -408,7 +408,7 @@ def _run_doctor_checks_section5(add_check, workspace):
                                         "workspace",
                                         "WARN",
                                         "Git reference-transaction hook is outdated",
-                                        "Fix: run scripts/hooks/session-start.sh to update reference-transaction hook",
+                                        f"Fix: run \"{PLUGIN_ROOT}/scripts/hooks/session-start.sh\" to update reference-transaction hook",
                                     )
                                 elif _REFERENCE_TRANSACTION_USER_CHAIN_MARKER in hook_text:
                                     add_check(
@@ -433,7 +433,7 @@ def _run_doctor_checks_section5(add_check, workspace):
                 "workspace",
                 "WARN",
                 "Unable to resolve git common hooks directory",
-                "Fix: run scripts/hooks/session-start.sh inside a valid git repository",
+                f"Fix: run \"{PLUGIN_ROOT}/scripts/hooks/session-start.sh\" inside a valid git repository",
             )
     else:
         add_check("git_hooks", "workspace", "INFO", "Not a git repository")
