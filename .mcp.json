@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "jev": {
+      "command": "/bin/bash",
+      "args": ["-c", "$HOME/.config/typesafe/run-jev-mcp.sh"]
+    },
+    "graphify": {
+      "command": "graphify",
+      "args": ["serve"]
+    },
+    "XcodeBuildMCP": {
+      "command": "npx",
+      "args": ["-y", "xcodebuildmcp@latest", "mcp"]
+    }
+  }
+}

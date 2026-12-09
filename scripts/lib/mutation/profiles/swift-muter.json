@@ -1,0 +1,1 @@
+{"id":"swift-muter","detect":["Package.swift","*.xcodeproj"],"extensions":[".swift"],"check":"command -v muter","run":"muter run --format stryker --output muter-report.json --files-to-mutate {changed_files}","report":"muter-report.json","parser":"stryker"}

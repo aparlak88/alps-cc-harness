@@ -1,0 +1,1 @@
+{"killed":6,"survived":[{"file":"src/a.ts","line":3,"mutator":"Boundary"},{"file":"src/a.ts","line":7,"mutator":"NegateCondition"}]}

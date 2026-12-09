@@ -1,0 +1,1 @@
+{"id":"python-mutmut","detect":["pyproject.toml","setup.py","requirements.txt"],"extensions":[".py"],"check":"command -v mutmut","run":"mutmut run && mutmut results --all true > mutmut-report.txt","report":"mutmut-report.txt","parser":"mutmut","filterReportToChanged":true,"allowedExitCodes":[0,2],"cleanupPaths":["mutants",".mutmut-cache","mutmut-report.txt"]}

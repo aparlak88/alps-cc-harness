@@ -1,0 +1,6 @@
+PASS "pkg/calc.go:10" (arithmetic/base) with checksum a1b2c3
+PASS "pkg/calc.go:14" (branch/if) with checksum d4e5f6
+FAIL "pkg/calc.go:22" (conditionals/negated) with checksum 7890ab
+TIMEOUT "pkg/calc.go:30" (loop/break) with checksum cdef12
+SKIP "pkg/calc.go:35" with checksum 345678
+The mutation score is 0.750000 (3 passed, 1 failed, 0 duplicated, 1 skipped, total is 4)

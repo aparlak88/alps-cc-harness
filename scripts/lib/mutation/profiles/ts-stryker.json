@@ -1,0 +1,1 @@
+{"id":"ts-stryker","detect":["package.json"],"extensions":[".ts",".tsx",".js",".jsx",".mjs",".cjs"],"check":"npx --no-install stryker --version","run":"npx --no-install stryker run --mutate {changed_files} --reporters json,clear-text","report":"reports/mutation/mutation.json","parser":"stryker","cleanupPaths":["reports/mutation",".stryker-tmp"]}

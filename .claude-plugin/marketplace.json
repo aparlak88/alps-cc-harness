@@ -1,0 +1,13 @@
+{
+  "name": "alps-cc-harness",
+  "owner": {
+    "name": "Alparslan Parlak"
+  },
+  "allowCrossMarketplaceDependenciesOn": ["claude-plugins-official", "knowledge-work-plugins"],
+  "plugins": [
+    {
+      "name": "alps-cc-harness",
+      "source": "./"
+    }
+  ]
+}

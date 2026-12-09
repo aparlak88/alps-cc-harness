@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mutations>
+<mutation detected='true' status='KILLED'><sourceFile>A.kt</sourceFile><mutatedClass>x.A</mutatedClass><lineNumber>5</lineNumber><mutator>org.pitest.mutationtest.engine.gregor.mutators.MathMutator</mutator></mutation>
+<mutation detected='false' status='SURVIVED'><sourceFile>A.kt</sourceFile><mutatedClass>x.A</mutatedClass><lineNumber>8</lineNumber><mutator>org.pitest.mutationtest.engine.gregor.mutators.NegateConditionalsMutator</mutator></mutation>
+<mutation detected='true' status='KILLED'><sourceFile>B.kt</sourceFile><mutatedClass>x.B</mutatedClass><lineNumber>2</lineNumber><mutator>org.pitest.mutationtest.engine.gregor.mutators.MathMutator</mutator></mutation>
+<mutation detected='true' status='TIMED_OUT'><sourceFile>B.kt</sourceFile><mutatedClass>x.B</mutatedClass><lineNumber>3</lineNumber><mutator>org.pitest.mutationtest.engine.gregor.mutators.MathMutator</mutator></mutation>
+</mutations>

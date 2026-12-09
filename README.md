@@ -1,0 +1,333 @@
+# Alps CC Engineering Harness (`alps-cc-harness` — `v1.0.0`)
+
+Claude Code ortamı için kurumsal düzeyde deterministik mühendislik harness eklentisi.
+
+Bu eklenti, yapay zeka ajanlarının rastgele davranışlarını, katman sızıntılarını, bağlam çürümesini (*context rot*), aşırı mühendisliği (*overengineering*) ve sinsi üretim hatalarını engellemek amacıyla endüstri standardı **Engineering Harness** prensipleriyle tasarlanmıştır.
+
+`alps-cc-harness`, `superpowers` geliştirme çerçevesini ve resmi Claude Code eklentilerini **değiştirmeden ve dosyalarını kopyalamadan** bağımlılık olarak sarmalar; Claude Code yaşam döngüsü kancaları (*hooks*), `jev` olasılıksal değerlendirme motoru, `context7` sürüm kilidi, üç parçalı yaşayan alan kanonu (*Domain Canon*), çok platformlu Clean Architecture kuralları ve derin PR denetim kapıları ekler.
+
+---
+
+## 1. Neden "Engineering Harness"?
+
+Büyük dil modelleri tek başlarına bırakıldığında kapsam kaymasına (*scope creep*), gereksiz soyutlama üretmeye (*enterprise mimicry*) ve bağlam doldukça kuralları unutmaya meyillidir.
+
+**Engineering Harness**, ajanın etrafına kurulan fiziksel güvenlik ve kalite çemberidir:
+- **Fiziksel Kancalar (`hooks/hooks.json`):** `main` dalına doğrudan üretim kodu yazılmasını, doğrulanmamış paket kurulmasını, harness çıktılarının git geçmişine eklenmesini ve eksik denetimle PR açılmasını kabuk düzeyinde engeller.
+- **Ana Oturum & İki Fazlı `opusplan` Duyarlı Model ve Efor Kilidi (`updatedInput`):** `SessionStart` sırasında kaydedilen ana oturum modelini (`opus`, `sonnet`, `opusplan`, `haiku`) ve aktif efor düzeyini okuyarak `Agent` alt ajan çağrılarında model (`inherit`, `opus`, `sonnet`, `haiku`) ve efor bütçelerini (`low`–`max` / `[EFFORT_PROFILE]`) kilitler; `opusplan` oturumlarında denetçileri `opus` katmanına yükseltir, `Workflow` betiklerindeki izin dışı `model:` tanımlarını reddeder ve Fable modelinin hiçbir koşulda kullanılmamasını garanti eder.
+- **Sessiz Başarı Kalkanı (`run-quiet.sh`):** Binlerce satırlık derleme ve test loglarını süzerek bağlam penceresini korur.
+- **Sıfır-Context Ön-Eleme (`jev`):** Geçmiş dersleri ve PR diff dosyalarını ana modelin context'ini kirletmeden sunucuda değerlendirir.
+- **Sıfır Gecikmeli Arka Plan Daemon'ı (`sidecars/harness-daemon/daemon.py`):** `graphify` güncellemelerini asenkron single-flight kuyruğuna alır; `harness-doctor`, `codeTreeSha` damgaları, spec paketleri, walkthrough doğrulaması ve iOS `.ips` crash raporlarını `.harness/cache/*.json` altında önceden hazırlar. `HARNESS_AUTO_START_DAEMON=1` varsayılanıyla soket yokken kancalar daemon'ı arka planda (stdio/pipe ayrık, `daemon.lock` tekilliğiyle) otomatik başlatır; daemon kapalıysa tüm kancalar sessizce yerel fallback'e (`scripts/lib/harness_core.py`) düşer (`HARNESS_DISABLE_DAEMON=1` ile devre dışı bırakılabilir).
+- **Paralel Git Worktree, İzole Oturum & Git-Dışı Harness Çıktıları:** Ana çalışma alanı `main` dalındayken kardeş Git worktree'lerde (`cd <worktree>`, `git -C <worktree>`, harici dosya yolu) çalışan paralel oturumlar otomatik olarak etkin worktree köküne ve dalına çözümlenir; `subagent-dispatch.json` yazma/tüketim işlemleri `fcntl.flock` ile kilitlenir, `stop-gate.sh` ise `session_id` ayrımıyla yalnızca PR açan oturumu durdurur. Harness çıktıları (`docs/superpowers/specs/`, `docs/superpowers/plans/`, `docs/walkthroughs/`, `docs/canon/`, `docs/parking-lot.md`, `.harness/`) asla git'e eklenmez; yerel `docs/walkthroughs/*.md` dosyaları `Ne`/`Neden` ve sözlük doğrulamasından geçirilerek denetlenir.
+- **Koşullu UI Kalite ve Anti-Slop Kapısı (`Impeccable`, `ui-pass.json`):** Web (`.html`, `.tsx`, `.css`, `.scss`, `.component.ts`) veya Native UI (`.xaml`, SwiftUI, Jetpack Compose) dosyaları değiştiğinde ve ortamda `impeccable` kurulu olduğunda `stamp-gate.sh ui` (`impeccable detect --json`, `P0=0, P1=0`, `DO_NOT_TRACK=1`, `IMPECCABLE_LIVE_COPY_AGENT=chat|off`) üzerinden `ui-pass.json` PR/merge kapısını devreye alır; saf backend projelerinde tamamen pasiftir.
+- **Birleşik Pre-PR Kapısı (`pr-review-pass.json`), 2 Turlu Devre Kesici (`exit 43`) ve Kod-Donması Sonrası Yerel Walkthrough:** Ayrı `canon-pass.json` / `security-pass.json` / `tdd-pass.json` zorunlulukları yerine tek bir salt-okunur `stamp-gate.sh review --kind pre-pr --auto-stamp` geçidi çalışır. 1. turdaki bulgular tek toplu düzeltmede (*batch fix*) çözülür; 2. tur yalnızca regresyon kontrolü yapar ve hâlâ `FAIL` dönerse **`exit 43`** devre kesicisi otomatik döngüyü durdurup kullanıcıya eskalasyon yapar (`--reset-rounds`, `--circuit-breaker-override`, manuel `PASS`, `mutation --llm-report` ve korumalı durum dosyası silme komutları `ask` kullanıcı onayına bağlıdır). `docs/walkthroughs/*.md` ise kod donduktan sonra yalnızca yerelde üretilir (`codeTreeSha` değişmez). (`canon-auditor` ve `security-reviewer` isteğe bağlı **on-demand** uzman alt ajanlar olarak korunur.)
+- **`quick_fix` Muafiyeti (`track.json`):** `jev_classify` ile `quick_fix` seçilen dallarda `stamp-gate.sh quick-fix` (`track.json`) dosya/satır sınırı olmaksızın Pre-PR inceleme ve Walkthrough törenini muaf tutar; otomatik **tek geçişli** Post-PR `pr-auditor` çalışmaya devam eder ve Boyut 7'de `N/A (quick_fix exempt)` raporlar.
+- **Harici `agy -p` (Gemini) İncelemesi ve Kullanıcı Onaylı OpenRouter Yedeği (`exit 42`):** İncelemenin kodu yazan model ailesinden farklı bir aileyle yapılması için Spec/Plan ve birleşik Pre-PR incelemeleri `agy -p` (`gemini-4-carbon-high`), TDD incelemeleri ise `agy -p` (`gemini-4-neon-medium`) ile yürütülür. `agy` erişilemediğinde veya hata verdiğinde sessiz fallback yapılmadan **`exit 42`** ve sebep JSON'ı döner; orkestratör `AskUserQuestion` ile kullanıcıya sorar ve onaylanırsa `--provider openrouter` ile devam eder.
+
+---
+
+## 2. Proje Kapsamlı Kurulum
+
+`alps-cc-harness` **yalnızca proje kapsamında (`--scope project`)** kurulumu destekler. Eklentiyi hedef proje dizininde aşağıdaki komutlarla kurun:
+
+```bash
+# Önce eklenti bağımlılıklarının kaynağı olan resmi marketplace'leri ekleyin
+claude plugin marketplace add anthropics/claude-plugins-official
+claude plugin marketplace add anthropics/knowledge-work-plugins
+
+# Ardından harness'i ekleyip kurun
+claude plugin marketplace add aparlak88/alps-cc-harness
+claude plugin install alps-cc-harness@alps-cc-harness --scope project
+```
+
+> **Not:** Resmi marketplace'ler eklenmeden harness kurulursa `dependency "...@claude-plugins-official" was not installed` uyarısı çıkar ve `alps-cc-harness` yüklenmez. Marketplace'ler eklendikten sonra bağımlılıklar kurulumda otomatik gelir; gelmezse §3'teki tek komutlu `harness-doctor --fix --only plugins` ile tamamlayabilirsiniz.
+
+### Etkinleştirme ve Kapsam Doğrulaması
+
+Kurulum, projenin `.claude/settings.json` (veya `.claude/settings.local.json`) dosyasındaki `enabledPlugins["alps-cc-harness@alps-cc-harness"]` kaydı üzerinden etkinleşir:
+
+```json
+{
+  "enabledPlugins": {
+    "alps-cc-harness@alps-cc-harness": true
+  }
+}
+```
+
+Her kanca, çalışma anında eklentinin `$CLAUDE_PROJECT_DIR/.claude/settings.json` veya `.claude/settings.local.json` içindeki `enabledPlugins` alanında etkin olduğunu doğrular. Eklenti yalnızca kullanıcı kapsamında (`~/.claude/settings.json`) etkinleştirilmişse tüm kancalar pasif geçer, `SessionStart` yalnızca proje kurulumunun desteklendiğini bildiren bir uyarı üretir ve `harness-doctor` `FAIL` verir.
+
+> [!NOTE]
+> - **Otomatik Arka Plan Daemon'ı:** `session-start.sh` ve kanca istemcileri (`HARNESS_AUTO_START_DAEMON=1` varsayılanıyla) `sidecars/harness-daemon/daemon.py` sürecini stdin/stdout/stderr'den tamamen ayrık biçimde (`daemon.lock` tekilliği korunarak) otomatik başlatır. Devre dışı bırakmak için `HARNESS_DISABLE_DAEMON=1` ayarlayın.
+> - **Git-Dışı Harness Çıktıları:** Harness'ın projede ürettiği `docs/superpowers/specs/`, `docs/superpowers/plans/`, `docs/walkthroughs/`, `docs/canon/`, `docs/parking-lot.md` ve `.harness/` yolları yalnızca yerelde tutulur ve **asla git'e eklenmez**. `pre-command-guard.sh` bu yolları hedefleyen `git add` (ör. `-f`) ve commit girişimlerini fiziksel olarak reddeder (`deny`).
+
+---
+
+## 3. Ön Gereksinimler
+
+Harness kurulumundan önce geliştirme makinenizde aşağıdaki araçların ve eklenti bağımlılıklarının hazır olması gerekir:
+
+1. **Sistem Araçları ve Platform İkilileri:**
+   - POSIX `bash`, `jq`, `git`, `python3`, `uv`, `node` (`>= 20`).
+   - GitHub CLI: `gh` (ve `gh auth status` ile doğrulanmış oturum).
+   - Kod grafiği ve LSP ikilileri: `graphify` (`uv tool install graphifyy`); C# projeleri için `csharp-ls` ve `csharplspmcp` (`dotnet tool install -g csharp-ls`, `dotnet tool install -g csharplspmcp`).
+   - Mobil geliştirme araçları (ilgili projelerde): iOS için `xcrun simctl`, Android için `adb` ve önerilen `android` CLI ikilisi (`PATH` üzerinde değilse `harness-doctor` `[WARN]` üretir).
+2. **Claude Code Eklenti Bağımlılıkları (`.claude-plugin/plugin.json`):**
+   - Marketplace kaynakları:
+     ```bash
+     claude plugin marketplace add anthropics/claude-plugins-official
+     claude plugin marketplace add anthropics/knowledge-work-plugins
+     ```
+   - Proje kapsamında (`claude plugin install <eklenti> --scope project`) kurulması gereken zorunlu bağımlılıklar:
+     - `superpowers@claude-plugins-official`
+     - `chrome-devtools-mcp@claude-plugins-official`
+     - `firebase@claude-plugins-official`
+     - `postman@claude-plugins-official`
+     - `playwright@claude-plugins-official`
+     - `context7@claude-plugins-official`
+     - `code-review@claude-plugins-official`
+     - `pr-review-toolkit@claude-plugins-official`
+     - `security-guidance@claude-plugins-official`
+     - `revenuecat@claude-plugins-official`
+     - `typescript-lsp@claude-plugins-official`
+     - `csharp-lsp@claude-plugins-official`
+     - `engineering@knowledge-work-plugins`
+3. **Impeccable (Opsiyonel — UI/Frontend Projeleri İçin Önerilen):**
+   - `npx impeccable install --scope=global` (kuruluysa ve dalda UI dosyası değişirse `ui-pass.json` sert PR/merge kapısı otomatik devreye girer; saf backend projelerinde tamamen pasiftir).
+   - > **Tek Komutla Otomatik Kurulum:** Eksik marketplace kaynaklarını ve tüm eklenti bağımlılıklarını proje kapsamında idempotent biçimde kurmak için `"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only plugins --dry-run` ile önizleme yapıp `"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only plugins --yes` çalıştırabilirsiniz.
+   - > **Not:** Kendi terminalinizde `${CLAUDE_PLUGIN_ROOT}` tanımlı değildir; komutlardaki bu ifadeyi eklentinin kurulu olduğu yolla değiştirin (GitHub marketplace kurulumunda `~/.claude/plugins/cache/alps-cc-harness/alps-cc-harness/<sürüm>`; oturumun `SessionStart` bağlamındaki `Harness scripts:` satırı mutlak betik yolunu da yazar). Dilerseniz doktoru doğrudan Claude'a oturum içinde çalıştırtabilirsiniz.
+
+---
+
+## 4. MCP Sunucuları Yapılandırması (`.mcp.json`)
+
+Eklenti kök dizinindeki `.mcp.json` dosyası, harness'a özgü zorunlu `jev` ve `graphify` sunucularını ve macOS/iOS projeleri için opsiyonel `XcodeBuildMCP` sunucusunu tanımlar:
+
+```json
+{
+  "mcpServers": {
+    "jev": {
+      "command": "/bin/bash",
+      "args": ["-c", "$HOME/.config/typesafe/run-jev-mcp.sh"]
+    },
+    "graphify": {
+      "command": "graphify",
+      "args": ["serve"]
+    },
+    "XcodeBuildMCP": {
+      "command": "npx",
+      "args": ["-y", "xcodebuildmcp@latest", "mcp"]
+    }
+  }
+}
+```
+
+`context7`, `playwright`, `revenuecat`, `typescript-lsp` ve `csharp-lsp` entegrasyonları doğrudan ilgili Claude Code eklenti bağımlılıkları tarafından sağlanır; `.mcp.json` içine ayrıca kopyalanmaz.
+
+---
+
+## 5. Güvenli `TYPESAFE_API_KEY` ve OpenRouter Yedeği Kurulumu
+
+### `TYPESAFE_API_KEY` (`jev` Motoru)
+
+`jev` olasılıksal değerlendirme motoru TypeSafe API anahtarına ihtiyaç duyar. Düz metin anahtarların repoya veya komut geçmişine sızmasını önlemek için güvenli sarmalayıcı desenini uygulayın:
+
+1. Anahtarınızı yalnızca sizin erişebileceğiniz güvenli dosyaya yazın:
+   ```bash
+   mkdir -p ~/.config/typesafe
+   echo "<YOUR_TYPESAFE_API_KEY>" > ~/.config/typesafe/key
+   chmod 600 ~/.config/typesafe/key
+   ```
+2. Güvenli sarmalayıcı betiğini oluşturun (`~/.config/typesafe/run-jev-mcp.sh`):
+   ```bash
+   cat << 'EOF' > ~/.config/typesafe/run-jev-mcp.sh
+   #!/usr/bin/env bash
+   set -euo pipefail
+   KEY_FILE="$HOME/.config/typesafe/key"
+   if [ -f "$KEY_FILE" ]; then
+     export TYPESAFE_API_KEY="$(cat "$KEY_FILE" | tr -d '[:space:]')"
+   fi
+   exec npx -y jev-mcp "$@"
+   EOF
+   chmod 700 ~/.config/typesafe/run-jev-mcp.sh
+   ```
+
+### OpenRouter Yedek İnceleme Yapılandırması (`.claude/settings.json` ve `.claude/settings.local.json` `env` Blokları)
+
+Birincil harici inceleme aracı olan `agy -p` erişilemediğinde (`exit 42`) kullanıcı onayıyla devreye giren OpenRouter yedeği için harness **asla kendi başına model seçmez**. Üç inceleme modeli, paylaşılan proje ayar dosyası `.claude/settings.json` içindeki `env` bloğunda tanımlanır:
+
+```json
+{
+  "enabledPlugins": {
+    "alps-cc-harness@alps-cc-harness": true
+  },
+  "env": {
+    "HARNESS_OPENROUTER_MODEL_SPEC_PLAN": "<VENDOR/SPEC_PLAN_MODEL_ID>",
+    "HARNESS_OPENROUTER_MODEL_PRE_PR": "<VENDOR/PRE_PR_MODEL_ID>",
+    "HARNESS_OPENROUTER_MODEL_TDD": "<VENDOR/TDD_MODEL_ID>"
+  }
+}
+```
+
+API anahtarı ise git'e girmeyen yerel `.claude/settings.local.json` dosyasının `env` bloğuna (veya kabuk ortamına) yazılır:
+
+```json
+{
+  "env": {
+    "OPENROUTER_API_KEY": "<YOUR_OPENROUTER_API_KEY>"
+  }
+}
+```
+
+`.claude/settings.local.json` dosyası mutlaka git tarafından yok sayılmalıdır: Claude Code dosyayı kendisi oluştururken `.gitignore`'a ekler; dosyayı elle oluşturduysanız `.claude/settings.local.json` satırını `.gitignore`'a kendiniz ekleyin. Anahtarı asla commit etmeyin.
+
+`harness-doctor`, `OPENROUTER_API_KEY` değerini hiçbir zaman ekrana veya günlüklere basmaz; ancak anahtar veya üç `HARNESS_OPENROUTER_MODEL_*` değişkeninden herhangi biri eksikse `FAIL` raporlar.
+
+> [!CAUTION]
+> Asla gerçek gizli anahtarınızı (`TYPESAFE_API_KEY`, `OPENROUTER_API_KEY`) git tarafından izlenen kaynak kodlara, paylaşılan ayar dosyalarına, dokümanlara veya genel kanallara eklemeyin.
+
+---
+
+## 6. Ortam Doğrulaması (`harness-doctor`)
+
+Kurulumu tamamladıktan sonra proje kapsamını, eklenti bağımlılıklarını, `.mcp.json` sunucularını, OpenRouter değişkenlerini, `.gitignore` kapsamını ve proje kurallarını doğrulamak için `harness-doctor` çalıştırın. Betikler projede değil, eklentinin kurulu olduğu dizindedir: `${CLAUDE_PLUGIN_ROOT}` bu dizini gösterir ve her oturumun `SessionStart` bağlamındaki `Harness scripts:` satırı mutlak yolu verir (kendi terminalinizde bu yolu kullanın):
+
+```bash
+# İnsan tarafından okunabilir renkli terminal çıktısı
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh
+
+# Belirli bir proje çalışma alanını dışarıdan denetlemek için
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --workspace /yol/proje
+
+# Makine tarafından okunabilir JSON çıktısı
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --json
+```
+
+Eksik eklenti bağımlılıklarını (proje kapsamında), harness çıktıları için zorunlu `.gitignore` satırlarını ve proje kurallarını (`.claude/rules/`) idempotent biçimde onarmak için:
+
+```bash
+# Yalnızca uygulanacak düzeltmeleri önizle (değişiklik yapmaz)
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --dry-run
+
+# Tüm grupları (plugins, gitignore, rules) onay sormadan onar
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --yes
+
+# Yalnızca tek bir grubu onar: plugins | gitignore | rules
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only plugins --yes
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only gitignore --yes
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only rules --yes
+
+# Eklenti bağımlılıkları için eşdeğer alt komut kullanımı
+"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh setup-deps --yes
+```
+
+- **Proje Kurallarının Kopyalanması (`.claude/rules/`):** Claude Code eklentileri kural dosyalarını doğrudan dağıtamadığından `--fix` (veya `--fix --only rules`), eklentideki `rules/*.md` dosyalarını (`AGENTS.md`, `android-kotlin.md`, `angular-typescript.md`, `dotnet-clean-arch.md`, `ios-swift.md`) projenin `.claude/rules/` dizinine kopyalar. Eksik dosya varsa `FAIL`, yerel kopya eklentideki sürümden farklıysa `WARN` üretilir; mevcut farklı dosyalar asla ezilmez.
+- **Git-Dışı Harness Çıktıları (`.gitignore`):** `harness-doctor`, projenin `.gitignore` dosyasının `docs/superpowers/specs/`, `docs/superpowers/plans/`, `docs/walkthroughs/`, `docs/canon/`, `docs/parking-lot.md` ve `.harness/` yollarını kapsadığını denetler (eksikse `FAIL`); `--fix` (veya `--fix --only gitignore`) eksik satırları otomatik ekler.
+
+---
+
+## 7. Yaşam Döngüsü ve Mimari Akış
+
+```mermaid
+flowchart TD
+    Start(["Oturum Başlatma"]) --> H1["SessionStart Hook (Proje Kapsamı, Dal, Model & Kanon Durumu)"]
+    H1 --> Orch["harness-orchestrator (jev_classify ile İş Boyutlandırma)"]
+    Orch -->|quick_fix| Quick["stamp-gate.sh quick-fix (track.json Muafiyeti)"]
+    Quick --> ExecQuick["Cerrahi TDD & run-quiet.sh"]
+    ExecQuick --> PR["gh pr create (Sert Kapı)"]
+    Orch -->|bug / small / full| Brain["superpowers:brainstorming / Plan"]
+    Brain --> Dep["dependency-versions (Context7 & Sürüm Kilidi)"]
+    Dep --> Arch["architecture-tradeoffs (ADR & Artı/Eksi Seçimi)"]
+    Arch --> Plan["superpowers:writing-plans (DDD & Fitness Testleri)"]
+    Plan --> Worktree["superpowers:using-git-worktrees (İzole Dal)"]
+    Worktree --> Exec["SDD / Yürütme (Ana Oturum Duyarlı Model Kilidi)"]
+    Exec --> Ready["pre-pr-readiness (Mutation -> UI -> 2-Tur pre-pr -> Yerel Walkthrough)"]
+    Ready --> PR
+    PR --> Stop["Stop Gate (Tek Geçişli pr-auditor Zorunluluğu)"]
+    Stop --> Review["review-pr (pr-auditor 7 Boyutlu Tek Geçiş + clear-pr-audit)"]
+    Review --> Done(["PR İncelemesi Tamamlandı"])
+```
+
+### Birleşik Pre-PR Kapısı, Harici İnceleme, `quick_fix` Muafiyeti ve Model Yönlendirme
+
+- **Birleşik 2 Turlu Pre-PR Kapısı (`pr-review-pass.json`, `exit 43`):** `pre-pr-readiness` sırasıyla `(1) run-quiet.sh` derleme/test/fitness koşusunu ve mutasyon kapısını (`mutation.json`), `(2)` UI değiştiyse + `impeccable` kuruluysa `stamp-gate.sh ui` (`ui-pass.json`) damgasını ve `(3)` `stamp-gate.sh review --kind pre-pr --auto-stamp` incelemesini yürütür. 1. turda Domain Canon, Clean Architecture, 7-Yüzey Güvenlik ve TDD kapsamı tek geçişte denetlenir; bulgu varsa tek toplu düzeltme (*batch fix*) commit edilir ve 2. tur yalnızca regresyon/kapanış kontrolü yapar. 2. turda da `FAIL` (veya 3 ardışık hata) olursa **`exit 43`** devre kesicisi tetiklenip döngü durdurulur (`--reset-rounds`, `--circuit-breaker-override`, manuel `PASS`, `mutation --llm-report` ve korumalı `.harness/state/` dosyalarını silme komutları `ask` onayına bağlıdır).
+- **Harici `agy -p` + Gemini İncelemesi ve OpenRouter Fallback (`exit 42`):** Harici incelemeler birincil olarak `agy -p` üzerinden Gemini modelleriyle yürütülür (`spec-plan` ve `pre-pr`: `gemini-4-carbon-high`; `tdd`: `gemini-4-neon-medium`). `agy` CLI kurulu değilse, erişilemezse veya zaman aşımına uğrarsa komut tur hakkı yakmadan ve sessiz fallback yapmadan `reason`/`fallback` JSON çıktısıyla **`exit 42`** döner. Ana ajan kullanıcıya `AskUserQuestion` ile sorar; kullanıcı onaylarsa aynı komut `--provider openrouter` bayrağıyla (`.claude/settings.json` `env` bloğundaki `HARNESS_OPENROUTER_MODEL_*` ve `OPENROUTER_API_KEY` kullanılarak) yeniden çalıştırılır. 2 turlu **`exit 43`** devre kesicisi her iki sağlayıcıda da aynı şekilde geçerlidir.
+- **Kod Donması Sonrası Yerel Walkthrough (`docs/walkthroughs/*.md`):** `pr-review-pass.json` (`PASS`) alındıktan **sonra** `docs/parking-lot.md` üzerindeki çözülmüş maddeler temizlenir ve tüm diff dosyalarını `Ne`/`Neden` açıklamalarıyla kapsayan 2-Mermaid Walkthrough **yalnızca yerelde** üretilir (harness çıktıları git'e eklenmez ve commit edilmez; `codeTreeSha` değişmez). Ardından `stamp-gate.sh verify-pr-stamps` ve temiz `git status` doğrulanarak `gh pr create` açılır.
+- **`quick_fix` Dal Muafiyeti (`track.json`) ve Tek Geçişli Post-PR:** `stamp-gate.sh quick-fix` (veya `track --class quick_fix`) kayıtlı dallarda `verify-pr-stamps`, `gh pr create` ve yerel `git merge` kapıları dosya/satır sınırı olmaksızın Pre-PR damgalarını ve Walkthrough'u atlar (Spec/Plan veya `pre-pr-review.json` varken geç `quick-fix` kaydı `ask` kullanıcı onayı gerektirir). `gh pr create` sonrası `stop-gate.sh` tüm dallarda tek geçişli `pr-auditor` denetimini zorunlu kılar (`quick_fix` için Boyut 7 Walkthrough `N/A (quick_fix exempt)` olur).
+- **Mutasyon Kapısı (`mutation.json`) ve Telemetri:** TDD yeşil olduktan sonra, Pre-PR incelemesinden **önce** `stamp-gate.sh mutation --auto-stamp` değişen kaynak dosyalarda mutasyon testi çalıştırır (7 yerleşik profil: `ts-stryker`, `dotnet-stryker`, `kotlin-pit`, `swift-muter`, `python-mutmut`, `go-mutesting`, `rust-cargo-mutants`; eşik varsayılan `70`). `pass` veya gerekçeli `skipped` sonucu `codeTreeSha`'ya bağlı `mutation.json` damgası üretir; `fail`/`error`/`needs_llm` asla damgalanmaz. 2. `FAIL` (veya 3 ardışık hata) **`exit 43`** devre kesicisini tetikler. Araç yoksa `needs_llm` döner: ajan 5–10 hedefli mutant üretir ve `ask` onayına bağlı `--llm-report` ile içeri alır (`mode: llm`). `verify-pr-stamps` bu damgayı zorunlu kılar (`quick_fix` muaf). Mutasyon ve Pre-PR kapı sonuçları `.harness/metrics.jsonl` dosyasına (git dışı) eklenir; `stamp-gate.sh lessons-suggest` yalnızca **önerilen** `lessons.md` satırlarını stdout'a basar, dosyaya yazmaz.
+- **Retro ve Mutant Belleği:** `stamp-gate.sh retro [--last N] [--out FILE]` metrik kayıtlarından Markdown retro raporu (kapı FAIL oranları, `exit 43` sayısı, skipped/llm payı, hayatta kalan mutatörler, **PROPOSED harness changes**, **Eşik kalibrasyonu önerisi** ve başarılı `mode: llm` koşuları için **Taslak mutasyon profili önerisi**) üretir; `lessons-suggest` tekrar eden mutantlar için TDD ipuçları önerir. Yalnızca öneri/stdout üretir; `.harness/mutation.json`, hook, guard ve kurallar asla otomatik değişmez — onaylanan öneriler `harness-retro` skill'iyle normal feature dalı + PR akışından geçer.
+- **On-Demand Uzman Alt Ajanlar (`canon-auditor` & `security-reviewer`):** Zorunlu PR kapısından çıkarılmıştır; derin Pre-Spec/Pre-Plan, `entropy-sweep` veya özel güvenlik/kanon denetimleri için isteğe bağlı (**on-demand**) olarak çağrılır.
+- **Ana Oturum Duyarlı Alt Ajan Model Yönlendirmesi, `Workflow` Koruması ve Fable Yasağı:** `Agent` aracı ve `Workflow` betikleri yalnızca `inherit | haiku | sonnet | opus` modellerini kabul eder. Fable modeli **hiçbir yerde kullanılmaz**: yasaklı bir modeli taşıyan `Agent` çağrıları ve izin verilen dört değer dışında `model:` içeren `Workflow` betikleri `pre-subagent-guard.sh` tarafından fiziksel olarak reddedilir (`deny`); ana oturum Fable ise `inherit` çözümlemesi `opus` yazar. Her dinamik `Agent` çağrısından önce `stamp-gate.sh dispatch` ile kaydedilen karmaşıklık katmanı, ana oturum modeline göre aşağıdaki tabloyla çözümlenir:
+
+  | Katman (varsayılan efor) | `opus` / `custom` | `sonnet` | `opusplan` | `haiku` / `unset` |
+  | :--- | :--- | :--- | :--- | :--- |
+  | `trivial_lookup` (`LOW`) | `haiku` | `haiku` | `haiku` | `haiku` |
+  | `bounded_execution` (`MEDIUM`) | `opus` | `inherit` | `inherit` | `sonnet` |
+  | `multi_module_integration` (`HIGH`, on-demand `canon-auditor` tabanı) | `inherit` | `opus` | `opus` | `opus` |
+  | `critical_architecture_or_audit` (`MAX`, on-demand `security-reviewer`; `pr-auditor` modelini bu katmandan alır, eforu varsayılan `HIGH`'tır) | `inherit` | `opus` | `opus` | `opus` |
+
+  Düşük eforlu (`low`) `opus` oturumu `sonnet` sütununu kullanır; `pr-auditor` varsayılan eforu `HIGH`'tır; ana oturum eforu `xhigh` veya `max` ise (ya da dispatch kaydı `XHIGH`/`MAX` ise) efor buna yükselir. `pre-subagent-guard.sh`, dispatch kuyruğunu `flock` ile atomik tüketip `updatedInput` üzerinden `model`, `effort` ve `[EFFORT_PROFILE: ...]` başlığını kilitler.
+- **Kararlı `detached-wt-*` Slug'ı:** Linked Git worktree'lerde `detached HEAD` durumunda `common.sh` ve `harness_core.py`, commit hash'ine bağlı değişen `detached-<7sha>` yerine worktree dizin adına sabitlenen `detached-wt-*` (`detached-wt-<ad>`) slug'ını üretir. Böylece işçi/worktree oturumunda yeni commit atıldığında `.harness/state/detached-wt-<ad>/` altındaki `context7` ve diğer damgalar bozulmaz.
+
+---
+
+## 8. Bileşenler Özeti
+
+| Kategori | Bileşen | Açıklama |
+| :--- | :--- | :--- |
+| **Kancalar (`hooks/hooks.json`)** | `session-start.sh` | Oturum başında proje kapsamını (`enabledPlugins`) doğrular; dal, aktif oturum modeli (`model`), kanon ve `tree-state.json` damga/devre-kesici durumunu `additionalContext` ile enjekte eder; soket yoksa `harness-daemon`'ı başlatır. |
+| | `pre-edit-guard.sh` | `Write\|Edit` çağrılarında `main` dalı üretim kodu kilidi, kardeş worktree çözümlemesi, `.harness/state/` korumalı durum dosyası yazma kilidi, doküman sonu sözlük kapısı ve güvenlik süzgeci. |
+| | `pre-command-guard.sh` | `Bash` çağrılarında `cd`/`git -C` worktree çözümlemesi, paket kurulum doğrulaması, harness çıktılarının git'e eklenme engeli (`deny`), logcat koruması, devre kesici / `--llm-report` / geç `quick_fix` `ask` kilidi ve `quick_fix` uyumlu sert PR açma kapısı. |
+| | `pre-subagent-guard.sh` | `Agent\|Workflow` eşleştiricisiyle ana oturum (`opus`, `sonnet`, `opusplan`, `haiku`) duyarlı model ve efor `updatedInput` kilidi, Fable ve izin dışı `model:` reddi (`deny`) ve `flock`-atomik `pendingQueues` tüketimi. |
+| | `post-command-hooks.sh` | Başarılı PR sonrası etkin worktree + `session_id` kayıtlı denetim bayrağı (`pr-audit-pending.json`) ve asenkron `graphify` güncellemesi. |
+| | `stop-gate.sh` | `session_id` izolasyonuyla yalnızca PR açan oturumda tek geçişli `pr-auditor` çalıştırılmadan çıkışı engeller (`decision: block`). |
+| **Arka Plan Daemon (`sidecars/harness-daemon/`)** | `daemon.py` | Sıfır gecikmeli Unix socket kanca motoru (`HARNESS_AUTO_START_DAEMON=1` otomatik başlatma, `daemon.lock` tekilliği), tekil kuyruklu asenkron `graphify`, doktor/`tree-state.json`/spec önbelleği ve iOS crash izleyici. |
+| **Ortak Çekirdek (`scripts/lib/`)** | `harness_core.py` | `harness-daemon` ile tüm yerel fallback kanca ve teşhis betikleri arasında paylaşılan tek doğruluk kaynağı. |
+| **Yardımcı Betikler (`scripts/`)** | `run-quiet.sh` | Derleme/test loglarını sessize alır; tek satır özet ve `.harness/logs/last.log` kaydı döner. |
+| | `mobile-logs.sh` | iOS Simulator `.ips` crash ve Android Emulator logcat süzgeci. |
+| | `stamp-gate.sh` | Birleşik Pre-PR damgası (`pr-review-pass.json`), mutasyon kapısı (`mutation.json`), `track` / `quick-fix` (`track.json`), koşullu `ui-pass.json`, on-demand `canon`/`security`/`tdd`, `agy -p` / OpenRouter (`review --kind spec-plan\|pre-pr\|tdd`, `exit 42` fallback + 2 turlu `exit 43` devre kesici), `retro`, `lessons-suggest` ve `dispatch` yöneticisi. |
+| | `harness-doctor.sh` | Proje kapsamı, 13 eklenti bağımlılığı, `.mcp.json`, `TYPESAFE_API_KEY`, OpenRouter `env` değişkenleri, `.gitignore`, `.claude/rules/`, koşullu `impeccable_ui`, Git hook bütünlüğü ve ortam sağlığı denetim/onarım aracı. |
+| **Proje Kuralları (`rules/`)** | `AGENTS.md` ve 4 platform kuralı | `harness-doctor.sh --fix` ile projenin `.claude/rules/` dizinine kopyalanan koşulsuz (`AGENTS.md`) ve `paths:` kapsamlı (`android-kotlin.md`, `angular-typescript.md`, `dotnet-clean-arch.md`, `ios-swift.md`) mimari kurallar. |
+| **Alt Ajanlar (`agents/`)** | `canon-auditor.md` | Domain glossary, flows ve Clean Architecture için on-demand uzman denetçi (`inherit`/`opus` + `HIGH` taban). |
+| | `security-reviewer.md` | `security-guidance` destekli, 7-yüzey PR diff güvenlik açığı ve secret taraması için on-demand uzman denetçi (`inherit`/`opus` + `MAX`). |
+| | `pr-auditor.md` | Niyet çapası ve `quick_fix` Walkthrough muafiyetli 7 boyutlu tek geçişli Post-PR denetçisi (`inherit`/`opus` + varsayılan `HIGH`; ana oturum eforu `XHIGH`/`MAX` ise `XHIGH`/`MAX`). |
+| **Skill'ler (`skills/`)** | 12 Süreç Skill'i | Orkestrasyon, birleşik Pre-PR, tek geçişli `review-pr`, mimari trade-off, sürüm kilidi, alan kanonu, entropi taraması, retro, doktor, E2E, mobil teşhis ve RevenueCat. |
+
+---
+
+## 9. İki Dilli Dil ve Doküman Sonu Sözlük Kuralı
+
+- **Kaynak Kod ve Dokümantasyon (`TSDoc`, `XMLDoc`, `DocC`, `KDoc`):** Kesinlikle **İngilizce**.
+- **Repo Markdown Dokümanları (`docs/`, PR Walkthrough, Spec, Plan):** Varsayılan olarak **Türkçe**.
+- **Doküman Sonu Sözlük Zorunluluğu:** Üretilen tüm teknik Markdown dokümanları (Spec, Plan, Walkthrough, `README.md`, `flows.md`, `lessons.md`) en son `## ` bölümü olarak `## Teknik Terimler Sözlüğü` tablosu içermek zorundadır.
+
+---
+
+## Teknik Terimler Sözlüğü
+
+| Terim | Açıklama |
+| :--- | :--- |
+| **Bound Context** | Domain-Driven Design (DDD) yaklaşımında bir iş modelinin ve terminolojisinin geçerli olduğu sınırlandırılmış alan. |
+| **Circuit Breaker (Devre Kesici — `exit 43`)** | Birleşik Pre-PR ve Spec/Plan incelemelerini en fazla 2 turla (`1. Tur Tam Denetim + 2. Tur Regresyon`) sınırlayıp 2. tur sonunda `FAIL` veya 3 ardışık hata oluşunca otomatik döngüyü kesen koruma. |
+| **Clean Architecture** | İş kurallarını (Domain ve Application) veritabanı, UI ve dış kütüphanelerden (Infrastructure) izole eden yazılım mimarisi. |
+| **Context Rot (Bağlam Çürümesi)** | Uzun terminal ve derleme çıktılarıyla yapay zeka modelinin çalışma belleğinin dolması ve kuralları unutmaya başlaması sorunu. |
+| **Engineering Harness** | Yapay zeka ajanlarının hata yapmasını ve kurallardan sapmasını engelleyen kancalar, kurallar ve denetim kapıları çerçevesi. |
+| **Flowchart** | Bileşenler arasındaki katman hiyerarşisini ve bağımlılık yönünü gösteren görsel akış şeması. |
+| **Harness Retro (`stamp-gate.sh retro`)** | Telemetriden (`.harness/metrics.jsonl`) kapı başarısızlıklarını özetleyen ve yalnızca metin olarak iyileştirme önerileri sunan, insan onaylı retro raporu. |
+| **Idempotency** | Aynı komut veya işlemin defalarca çalıştırıldığında sistemde ilk işlem haricinde ek bir yan etki üretmemesi güvencesi. |
+| **Impeccable (Conditional UI Gate)** | UI/Frontend dosyaları değiştiğinde ve Impeccable kurulu olduğunda `stamp-gate.sh ui` (`impeccable detect --json` / `P0=0, P1=0`) ile `ui-pass.json` damgasını zorunlu kılan; `DO_NOT_TRACK=1` ve `IMPECCABLE_LIVE_COPY_AGENT=chat\|off` korumalı opsiyonel modül. |
+| **jev (TypeSafe System One)** | Ajan kararlarını ve kod diff'lerini sunucu tarafında bağlam kirletmeden olasılıksal olarak puanlayan değerlendirme motoru. |
+| **LSP (Language Server Protocol)** | Derleyici düzeyinde tip kontrolü, referans sorgulama ve sembol tanılamalarını ajana sunan standart protokol. |
+| **MCP (Model Context Protocol)** | Yapay zeka ajanlarının harici araçlar, dil sunucuları ve platformlara bağlanmasını sağlayan açık protokol. |
+| **Mutation Gate (`mutation.json`)** | Kaynak koda küçük kasıtlı hatalar (mutant) enjekte edip testlerin bunları yakalama oranını (mutasyon skoru) ölçen, `codeTreeSha`'ya bağlı kalite kapısı. |
+| **OpenRouter** | Birincil `agy -p` inceleme sağlayıcısı erişilemediğinde (`exit 42`) `AskUserQuestion` üzerinden kullanıcı onayıyla devreye giren ve `.claude/settings.json` `env` bloğunda kullanıcı tarafından tanımlanan modellerle çalışan yedek inceleme sağlayıcısı. |
+| **opusplan** | Salt-okunur Planlama (`EnterPlanMode` — Opus Planner) ile hızlı Yürütme (`ExitPlanMode` — Sonnet Executor) fazları arasında geçiş yapan ve denetçi alt ajanları `opus` katmanına kilitleyen iki fazlı Claude Code oturum modu. |
+| **Outbox Pattern** | Veritabanı durum değişikliği ile buna bağlı olay bildirimlerinin aynı işlemde atomik olarak kaydedilip güvenle iletilmesi deseni. |
+| **Post-Freeze Walkthrough** | Tüm testler ve `pr-review-pass.json` incelemesi bitip kod sabitlendikten sonra `codeTreeSha` ve git geçmişi bozulmadan yerelde tek seferde üretilen mühendislik PR rehberi. |
+| **PreToolUse & PostToolUse** | Claude Code'da bir aracın çalışmasından hemen önce (Pre) ve tamamlanmasından hemen sonra (Post) tetiklenen yaşam döngüsü kancaları. |
+| **Sequence Diagram** | İstemci ile sunucu arasındaki mesajlaşma ve metot çağrı sırasını adım adım gösteren zaman eksenli UML diyagramı. |
+| **Subagent Dispatch** | Ana ajanın `Agent` alt ajanını çalıştırmadan önce işin karmaşıklığını sınıflandırıp uygun model ve efor profilini damgalaması süreci. |
+| **Track Exemption (`track.json` / `quick_fix`)** | `jev_classify` ile `quick_fix` olarak sınıflandırılan dalları dosya/satır sınırı olmaksızın Pre-PR damgaları ve Walkthrough zorunluluğundan muaf tutan dal bazlı durum kaydı. |
+| **Ubiquitous Language** | Ekip, dokümanlar ve kaynak kod arasında terim karmaşasını önlemek için kullanılan ortak ve tekil alan dili sözlüğü. |
+| **Unified Pre-PR Gate (`pr-review-pass.json`)** | Domain Canon, Clean Architecture, 7-Yüzey Güvenlik ve TDD kapsamını tek salt-okunur CLI geçişinde doğrulayan birleşik Pre-PR damgası. |
+| **Walkthrough** | Bir PR'ın mimari kararlarını, değişen katmanlarını ve doğrulama kanıtlarını görsel diyagramlarla anlatan yerel rehber doküman. |
+| **Workflow** | Claude Code'da JavaScript betikleri üzerinden aşamalı ajan orkestrasyonu sağlayan ve `pre-subagent-guard.sh` tarafından yalnızca `inherit \| haiku \| sonnet \| opus` modellerine izin verecek şekilde denetlenen araç. |

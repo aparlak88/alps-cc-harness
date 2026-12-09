@@ -1,0 +1,7 @@
+{"outcomes":[
+{"scenario":"Baseline","summary":"Success"},
+{"scenario":{"Mutant":{"file":"src/lib.rs","span":{"start":{"line":4,"column":5}},"replacement":"0","genre":"FnValue"}},"summary":"CaughtMutant"},
+{"scenario":{"Mutant":{"file":"src/lib.rs","span":{"start":{"line":8,"column":5}},"replacement":"1","genre":"BinaryOperator"}},"summary":"CaughtMutant"},
+{"scenario":{"Mutant":{"file":"src/lib.rs","span":{"start":{"line":12,"column":5}},"replacement":"true","genre":"ConditionalBoundary"}},"summary":"MissedMutant"},
+{"scenario":{"Mutant":{"file":"src/lib.rs","span":{"start":{"line":16,"column":5}},"replacement":"()","genre":"FnValue"}},"summary":"Timeout"},
+{"scenario":{"Mutant":{"file":"src/lib.rs","span":{"start":{"line":20,"column":5}},"replacement":"-1","genre":"FnValue"}},"summary":"Unviable"}]}

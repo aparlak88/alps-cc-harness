@@ -1,0 +1,1 @@
+{"id":"rust-cargo-mutants","detect":["Cargo.toml"],"extensions":[".rs"],"check":"cargo mutants --version","run":"cargo mutants {repeat:--file}","report":"mutants.out/outcomes.json","parser":"cargo-mutants","allowedExitCodes":[0,2,3],"cleanupPaths":["mutants.out"]}

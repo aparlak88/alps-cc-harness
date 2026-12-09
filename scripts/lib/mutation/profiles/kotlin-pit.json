@@ -1,0 +1,1 @@
+{"id":"kotlin-pit","detect":["build.gradle","build.gradle.kts"],"extensions":[".kt",".kts",".java"],"check":"test -x ./gradlew && ./gradlew tasks --all 2>/dev/null | grep -Eq '(^|:)pitest([[:space:]]|$)'","run":"./gradlew pitest","report":"build/reports/pitest/**/mutations.xml","parser":"pit","filterReportToChanged":true}

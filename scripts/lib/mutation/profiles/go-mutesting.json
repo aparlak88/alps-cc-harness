@@ -1,0 +1,1 @@
+{"id":"go-mutesting","detect":["go.mod"],"extensions":[".go"],"check":"command -v go-mutesting","run":"go-mutesting {changed_files_space} > go-mutesting-report.txt","report":"go-mutesting-report.txt","parser":"go-mutesting"}
