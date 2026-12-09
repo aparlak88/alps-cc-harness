@@ -44,7 +44,7 @@ def _list_installed_plugins(
     if claude_path:
         argv = [claude_path, "plugin", "list", "--json"]
         try:
-            res = cmd_runner(argv) if cmd_runner is not None else subprocess.run(argv, capture_output=True, text=True, timeout=10.0)
+            res = cmd_runner(argv) if cmd_runner is not None else subprocess.run(argv, capture_output=True, text=True, timeout=10.0, cwd=str(workspace))
             parsed = json.loads((res.stdout or "").strip()) if res is not None and res.returncode == 0 else None
         except Exception:
             parsed = None
@@ -178,7 +178,7 @@ def _run_doctor_checks_section3(add_check, h_root, has_env_key, key_file):
     else:
         add_check("csharp-ls", "lsp", "WARN", "csharp-ls not found in PATH", "Fix: dotnet tool install -g csharp-ls")
 
-    if shutil.which("graphify") or ("graphify" in mcp_servers):
+    if shutil.which("graphify"):  # the plugin .mcp.json always lists graphify; only the binary proves it runs
         add_check("graphify", "lsp", "OK", "graphify is available")
     else:
         add_check("graphify", "lsp", "WARN", "graphify not found in PATH", "Fix: uv tool install graphifyy")

@@ -463,6 +463,11 @@ class HarnessDaemonState:
             cfg_dir / "skills" / "impeccable" / "SKILL.md",
             ws_path / ".claude" / "skills" / "impeccable" / "SKILL.md",
             key_file,
+            # Inputs of the project-scope, OpenRouter-env, gitignore and rules doctor checks
+            ws_path / ".claude" / "settings.json",
+            ws_path / ".claude" / "settings.local.json",
+            ws_path / ".claude" / "rules",
+            ws_path / ".gitignore",
         ]
         if git_dir is not None:
             git_base = common_dir or git_dir
