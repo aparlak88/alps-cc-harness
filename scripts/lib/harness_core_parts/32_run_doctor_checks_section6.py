@@ -393,7 +393,8 @@ def run_doctor_fix(
                 try:
                     existing = target.read_text(errors="replace") if target.is_file() else ""
                     prefix = "" if not existing or existing.endswith("\n") else "\n"
-                    target.write_text(existing + prefix + "".join(f"{p}\n" for p in missing_ignores))
+                    present = {line.strip() for line in existing.splitlines()}
+                    target.write_text(existing + prefix + "".join(f"{p}\n" for p in missing_ignores if p not in present))
                 except OSError as exc:
                     return False, f"Unable to update {target}: {exc}", f"Add manually: {' '.join(missing_ignores)}"
                 return True, f"Appended {len(missing_ignores)} line(s) to {target}.", ""

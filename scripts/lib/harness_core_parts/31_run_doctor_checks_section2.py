@@ -86,7 +86,12 @@ def _missing_gitignore_paths(project: Path) -> Optional[list[str]]:
     """Return the harness output paths not ignored by version control in ``project``, or None outside a repository."""
     if not (project / ".git").exists():
         return None
-    return [p for p in HARNESS_OUTPUT_GITIGNORE_PATHS if _run_git(project, ["check-ignore", "-q", p]).returncode != 0]
+    # --no-index: a tracked path is still reported as ignored when a .gitignore rule covers it.
+    return [
+        p
+        for p in HARNESS_OUTPUT_GITIGNORE_PATHS
+        if _run_git(project, ["check-ignore", "-q", "--no-index", p + ".harness-probe" if p.endswith("/") else p]).returncode != 0
+    ]
 
 
 def _rules_status(project: Path, h_root: Path) -> tuple[list[str], list[str]]:

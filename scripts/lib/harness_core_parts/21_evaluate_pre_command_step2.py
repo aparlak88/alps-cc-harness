@@ -42,7 +42,7 @@ def _git_stages_harness_output(seg: list[str], git_subcmd: str, subcmd_idx: int,
     if git_subcmd not in ("add", "stage", "commit") or subcmd_idx < 0:
         return ""
     is_add = git_subcmd != "commit"
-    force = add_all = tracked_all = ancestor = False
+    force = add_all = tracked_all = ancestor = include = False
     paths: list[str] = []
     i, n, after_dd = subcmd_idx + 1, len(seg), False
     while i < n:
@@ -57,17 +57,21 @@ def _git_stages_harness_output(seg: list[str], git_subcmd: str, subcmd_idx: int,
             i += 0 if "=" in tok else 1
         elif is_add:
             short = "" if tok.startswith("--") else tok[1:]
-            force = force or tok == "--force" or "f" in short
-            add_all = add_all or tok == "--all" or "A" in short
-            tracked_all = tracked_all or tok == "--update" or "u" in short
+            force = force or _match_long_flag(tok, "--force", "--f")[0] or "f" in short
+            add_all = add_all or _match_long_flag(tok, "--all", "--a")[0] or "A" in short
+            tracked_all = tracked_all or _match_long_flag(tok, "--update", "--u")[0] or "u" in short
         elif tok in _GIT_COMMIT_VALUE_OPTS:
             i += 1
         elif tok == "--all":
             tracked_all = True
+        elif _match_long_flag(tok, "--include", "--inc")[0]:
+            include = True
         elif not tok.startswith("--"):
             for j, ch in enumerate(tok[1:], 1):
                 if ch == "a":
                     tracked_all = True
+                if ch == "i":
+                    include = True
                 if ch in "mFCct":
                     i += 1 if j == len(tok) - 1 else 0
                     break
@@ -79,14 +83,26 @@ def _git_stages_harness_output(seg: list[str], git_subcmd: str, subcmd_idx: int,
     except OSError:
         root, base = seg_ws, str(git_target_dir)
     for raw in paths:
+        path_base = base
         if raw.startswith(":"):
-            rel = "."
-        else:
-            literal = re.split(r"[*?\[]", raw, maxsplit=1)
-            lit = literal[0] if len(literal) == 1 else posixpath.dirname(literal[0])
-            cand = os.path.normpath(os.path.join(base, lit or "."))
-            cand = os.path.join(os.path.realpath(os.path.dirname(cand)), os.path.basename(cand))
-            rel = os.path.relpath(cand, str(root))
+            # Pathspec magic: ':(top,glob)x', ':/x', ':!x' -- skip exclusions, honour 'top', keep the path.
+            long_magic = re.match(r":\(([^)]*)\)(.*)$", raw, re.S)
+            if long_magic:
+                magic = {w.split("=", 1)[0].strip() for w in long_magic.group(1).split(",")}
+                raw = long_magic.group(2)
+            else:
+                short_magic = re.match(r":([/!^]*):?(.*)$", raw, re.S)
+                magic = {"top" if c == "/" else "exclude" for c in short_magic.group(1)}
+                raw = short_magic.group(2)
+            if "exclude" in magic:
+                continue
+            if "top" in magic:
+                path_base = str(root)
+        literal = re.split(r"[*?\[]", raw, maxsplit=1)
+        lit = literal[0] if len(literal) == 1 else posixpath.dirname(literal[0])
+        cand = os.path.normpath(os.path.join(path_base, lit or "."))
+        cand = os.path.join(os.path.realpath(os.path.dirname(cand)), os.path.basename(cand))
+        rel = os.path.relpath(cand, str(root))
         rel = rel.replace(os.sep, "/")
         if rel.startswith(".."):
             continue
@@ -94,6 +110,11 @@ def _git_stages_harness_output(seg: list[str], git_subcmd: str, subcmd_idx: int,
             return HARNESS_OUTPUTS_STAGED_REASON
         if rel == "." or any(p.startswith(rel + "/") for p in HARNESS_OUTPUT_PREFIXES):
             ancestor = True
+    if not is_add and (include or not paths):
+        # A commit without an --only pathspec records the whole index: deny already-staged harness outputs.
+        staged = _run_git(seg_ws, ["diff", "--cached", "--name-only", "--", *HARNESS_OUTPUT_PREFIXES])
+        if staged.returncode != 0 or staged.stdout.strip():
+            return HARNESS_OUTPUTS_STAGED_REASON
     if not ancestor:
         return ""
     # Tracked harness outputs (e.g. committed before the harness ignored them) are staged by add ./-A/-u and commit -a/<broad pathspec>.
@@ -108,7 +129,7 @@ def _git_stages_harness_output(seg: list[str], git_subcmd: str, subcmd_idx: int,
     if force:
         return HARNESS_OUTPUTS_STAGED_REASON
     probes = [p if not p.endswith("/") else p + ".harness-probe" for p in HARNESS_OUTPUT_PREFIXES]
-    res = _run_git(seg_ws, ["check-ignore", "--", *probes])
+    res = _run_git(seg_ws, ["check-ignore", "--no-index", "--", *probes])
     if res.returncode not in (0, 1):
         return _harness_outputs_not_ignored_reason()
     ignored = {line.strip() for line in res.stdout.splitlines()}

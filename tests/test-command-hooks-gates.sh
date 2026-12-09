@@ -1835,6 +1835,15 @@ test_harness_outputs_never_staged() {
   # 3. All six prefixes gitignored and no tracked outputs -> broad adds allowed
   printf '%s\n' docs/superpowers/specs/ docs/superpowers/plans/ docs/walkthroughs/ docs/canon/ docs/parking-lot.md .harness/ > "$repo/.gitignore"
   _check_staging "$repo" "git add .:::allow" "git commit -am wip:::allow"
+  _check_staging "$repo" "git add --for .:::deny" "git add ':(glob)docs/walkthroughs/*.md':::deny" \
+    "git add ':/docs/canon/glossary.md':::deny" "git add . ':!docs':::allow"
+
+  # 3b. Tracked-but-unmodified ignored output keeps broad adds allowed; an already-staged output blocks commit
+  mkdir -p "$repo/docs" && echo "lot" > "$repo/docs/parking-lot.md"
+  git -C "$repo" add -f docs/parking-lot.md
+  _check_staging "$repo" "git commit -m wip:::deny" "git commit src/a.ts -m wip:::allow"
+  git -C "$repo" commit -m "chore: legacy parking lot" --quiet
+  _check_staging "$repo" "git add .:::allow" "git commit -m wip:::allow"
 
   # 4. Already-tracked output (committed before it was ignored) modified -> commit -a / add -u / commit . denied
   mkdir -p "$repo/docs/walkthroughs"

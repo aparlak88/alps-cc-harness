@@ -480,6 +480,9 @@ test_harness_doctor_gitignore_and_rules_checks_and_fix() {
   _doctor_env "$tmp_repo"
   : > "$tmp_repo/.git/info/exclude"
   rm -rf "$tmp_repo/.claude/rules"
+  # A tracked legacy output must still count as ignored once .gitignore covers it
+  mkdir -p "$tmp_repo/docs" && echo "lot" > "$tmp_repo/docs/parking-lot.md"
+  git -C "$tmp_repo" add -f docs/parking-lot.md
 
   local bad_json rc_bad=0
   bad_json=$(_doctor_json "$tmp_repo") || rc_bad=$?
