@@ -1041,6 +1041,8 @@ class H(http.server.BaseHTTPRequestHandler):
         status = 500 if content.startswith("HTTP500") else 200
         if status == 500:
             out = json.dumps({"error": "upstream failed for " + self.headers.get("Authorization", "")}).encode()
+        elif content.startswith("ERROR200"):
+            out = json.dumps({"error": {"code": 502, "message": "provider overloaded"}}).encode()
         else:
             out = json.dumps({"choices": [{"message": {"role": "assistant", "content": content}}]}).encode()
         self.send_response(status)
@@ -1209,6 +1211,14 @@ EOF
   set -e
   assert_eq "42" "$rc_or_nokey" "OpenRouter without API key must exit 42"
   assert_json_field "$out_or_nokey" ".missingEnv" "OPENROUTER_API_KEY"
+  # The model may live only in the project settings env block (as harness-doctor reads it)
+  printf '{"env":{"HARNESS_OPENROUTER_MODEL_TDD":"vendor/settings-model"}}\n' > "$repo/.claude/settings.local.json"
+  set +e
+  out_or_nokey=$(env -u HARNESS_OPENROUTER_MODEL_TDD -u OPENROUTER_API_KEY \
+    "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider openrouter 2>/dev/null)
+  set -e
+  rm -f "$repo/.claude/settings.local.json"
+  assert_json_field "$out_or_nokey" ".missingEnv" "OPENROUTER_API_KEY"
 
   # Stub OpenRouter server: request shape, stamp written, round counting and exit 43 unchanged
   local stub_dir
@@ -1247,8 +1257,16 @@ EOF
   assert_json_field "$stub_dir/req.json" ".body.reasoning.effort" "medium"
 
   echo 'VERDICT_JSON: {"verdict":"FAIL","criticalCount":0,"importantCount":1,"summary":"r1 issue"}' > "$stub_dir/reply.txt"
+  mkdir -p "$repo/docs/canon" "$repo/docs/superpowers/plans"
+  echo "CANON-GLOSSARY-MARKER" > "$repo/docs/canon/glossary.md"
+  echo "PLAN-MARKER" > "$repo/docs/superpowers/plans/math-plan.md"
   local out_or_r1
-  out_or_r1=$(env "${or_env[@]}" "$STAMP_GATE" review --workspace "$repo" --kind pre-pr --provider openrouter --allow-file "src/Math.ts")
+  out_or_r1=$(env "${or_env[@]}" "$STAMP_GATE" review --workspace "$repo" --kind pre-pr --provider openrouter --allow-file "src/Math.ts" \
+    --plan "docs/superpowers/plans/math-plan.md")
+  # Untracked plan and canon (never in the diff) are inlined for the tool-less reviewer
+  assert_contains "$(jq -r '.body.messages[0].content' "$stub_dir/req.json")" "CANON-GLOSSARY-MARKER"
+  assert_contains "$(jq -r '.body.messages[0].content' "$stub_dir/req.json")" "PLAN-MARKER"
+  rm -rf "$repo/docs/canon" "$repo/docs/superpowers/plans"
   assert_json_field "$out_or_r1" ".round" "1"
   assert_json_field "$out_or_r1" ".completedRounds" "1"
   assert_json_field "$out_or_r1" ".provider" "openrouter"
@@ -1292,6 +1310,13 @@ EOF
   assert_json_field "$out_or_500" ".status" "openrouter_unavailable"
   assert_contains "$(printf '%s' "$out_or_500" | jq -r '.reason')" "HTTP 500"
   assert_not_contains "$out_or_500" "sk-or-secret-key"
+
+  # HTTP 200 carrying an error object surfaces the provider message
+  echo 'ERROR200' > "$stub_dir/reply.txt"
+  set +e
+  out_or_500=$(env "${or_env[@]}" "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider openrouter 2>/dev/null)
+  set -e
+  assert_contains "$(printf '%s' "$out_or_500" | jq -r '.reason')" "provider overloaded"
 
   # Upstream 302 is not followed (Bearer key never re-sent to Location) -> exit 42
   echo 'HTTP302' > "$stub_dir/reply.txt"

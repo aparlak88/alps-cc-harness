@@ -275,7 +275,16 @@ def _build_pre_pr_review_prompt(
         "Serialization boundaries, Firebase/Firestore rules (if present), Mobile Keychain/Keystore & ATS (if present), and CI/CD SHA pinning & permissions.\n"
         f"{tdd_section}\n"
         f"{verdict_footer}"
-        + (_inline_review_files(workspace, [diff_patch_path] if diff_patch_path else []) if inline else "")
+        + (
+            # Plan and canon are untracked harness outputs (spec §4.12), so they never appear in the diff patch.
+            _inline_review_files(
+                workspace,
+                [p for p in (diff_patch_path, clean_plan) if p]
+                + [c for c in ("docs/canon/glossary.md", "docs/canon/flows.md", "docs/canon/lessons.md") if (workspace / c).is_file()],
+            )
+            if inline
+            else ""
+        )
     )
 
 
@@ -352,11 +361,16 @@ def _resolve_cli_binary(env_var: str, default_name: str) -> str:
     return shutil.which(default_name) or ""
 
 
-def _openrouter_config_error(kind: str) -> Optional[dict[str, Any]]:
+def _openrouter_env(workspace: Path, name: str) -> str:
+    """Return OpenRouter setting ``name`` from the process env, else the project settings ``env`` blocks (as the doctor does)."""
+    return _doctor_env_value(harness_project_root(workspace), name)
+
+
+def _openrouter_config_error(kind: str, workspace: Path) -> Optional[dict[str, Any]]:
     """Return an ``openrouter_unavailable`` payload naming the first missing env var, or ``None`` when configured."""
     env_name = REVIEW_PROFILES[kind]["openrouterEnv"]
     for name in (env_name, "OPENROUTER_API_KEY"):
-        if not os.environ.get(name, "").strip():
+        if not _openrouter_env(workspace, name):
             return {
                 "status": "openrouter_unavailable",
                 "kind": kind,
@@ -368,15 +382,15 @@ def _openrouter_config_error(kind: str) -> Optional[dict[str, Any]]:
 
 
 def run_openrouter_review(
-    prompt: str, kind: str, timeout_sec: int, oversized_files: Optional[list[str]] = None
+    prompt: str, kind: str, timeout_sec: int, workspace: Path, oversized_files: Optional[list[str]] = None
 ) -> tuple[bool, str, str, Optional[dict[str, Any]], int]:
     """POST the review prompt to OpenRouter chat completions with the user-configured model; same tuple as the agy runner."""
-    config_err = _openrouter_config_error(kind)
+    config_err = _openrouter_config_error(kind, workspace)
     if config_err is not None:
         return False, "openrouter", "", config_err, REVIEW_AGY_UNAVAILABLE_EXIT
     profile = REVIEW_PROFILES[kind]
-    model = os.environ[profile["openrouterEnv"]].strip()
-    api_key = os.environ["OPENROUTER_API_KEY"].strip()
+    model = _openrouter_env(workspace, profile["openrouterEnv"])
+    api_key = _openrouter_env(workspace, "OPENROUTER_API_KEY")
 
     def _fail(reason: str) -> tuple[bool, str, str, Optional[dict[str, Any]], int]:
         reason = SECRET_REDACT_RE.sub("[REDACTED]", reason.replace(api_key, "[REDACTED]"))[:320]
@@ -425,9 +439,19 @@ def run_openrouter_review(
     except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
         return _fail(f"OpenRouter request failed: {exc}")
     try:
-        content = json.loads(raw)["choices"][0]["message"]["content"]
-    except (ValueError, KeyError, IndexError, TypeError):
+        payload = json.loads(raw)
+    except ValueError:
+        payload = None
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if isinstance(error, dict) and error.get("message"):
+        return _fail(f"OpenRouter error: {error['message']}")
+    try:
+        content = payload["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
         content = None
+    if isinstance(content, list):
+        # Content-part arrays: keep the text parts.
+        content = "".join(str(part.get("text") or "") for part in content if isinstance(part, dict))
     if not isinstance(content, str) or not content.strip():
         return _fail("OpenRouter response has no message content.")
     return True, "openrouter", content.strip(), None, 0
@@ -449,7 +473,7 @@ def _invoke_external_review_cli(
     agy failures return ``exit 42`` with ``fallback: openrouter`` so the orchestrator can ask the user.
     """
     if provider == "openrouter":
-        return run_openrouter_review(prompt_text, kind, timeout_sec, oversized_files)
+        return run_openrouter_review(prompt_text, kind, timeout_sec, workspace, oversized_files)
 
     clean_env = {k: v for k, v in os.environ.items() if k not in REVIEW_SCRUB_ENV_KEYS}
 

@@ -385,10 +385,10 @@ def run_external_review(
                 "status": "error",
                 "reason": f"--model/--effort are not accepted with --provider openrouter; the model comes from {profile['openrouterEnv']}",
             }, 1
-        config_err = _openrouter_config_error(kind)
+        config_err = _openrouter_config_error(kind, workspace)
         if config_err is not None:
             return config_err, REVIEW_AGY_UNAVAILABLE_EXIT
-        use_model = os.environ[profile["openrouterEnv"]].strip()
+        use_model = _openrouter_env(workspace, profile["openrouterEnv"])
         use_effort = profile["openrouterEffort"]
     else:
         use_model = (model or profile["agyModel"]).strip()
