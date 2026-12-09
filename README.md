@@ -1,4 +1,4 @@
-# Alps CC Engineering Harness (`alps-cc-harness` — `v1.0.0`)
+# Alps CC Engineering Harness (`alps-cc-harness` — `v1.0.1`)
 
 Claude Code ortamı için kurumsal düzeyde deterministik mühendislik harness eklentisi.
 
