@@ -445,12 +445,23 @@ def _main_worktree_root(workspace: Path) -> Path:
 
 
 def harness_project_root(workspace: Path) -> Path:
-    """Return the session project root: pinned scope, ``CLAUDE_PROJECT_DIR``, else the main worktree root of ``workspace``."""
+    """Return the session project root: pinned scope, ``CLAUDE_PROJECT_DIR``, else the main worktree root of ``workspace``.
+
+    A linked-worktree ``CLAUDE_PROJECT_DIR`` with no plugin setting of its own resolves to the main worktree
+    when that enables the plugin (its ``settings.local.json`` is usually gitignored).
+    """
     pinned = getattr(_HARNESS_PROJECT_SCOPE, "root", None)
     if pinned:
         return Path(pinned)
     env_root = os.environ.get("CLAUDE_PROJECT_DIR", "").strip()
-    return Path(env_root) if env_root else _main_worktree_root(workspace)
+    if not env_root:
+        return _main_worktree_root(workspace)
+    root = Path(env_root)
+    if all(_plugin_setting_in(p) is None for p in _claude_settings_files(root)[:2]):
+        main = _main_worktree_root(root)
+        if _project_plugin_enabled(main):
+            return main
+    return root
 
 
 def _is_covered_by_project(workspace: Path, project_root: Path) -> bool:
@@ -497,7 +508,7 @@ def _session_env(hook_input: dict[str, Any], name: str) -> str:
     return os.environ.get(name, "").strip()
 
 
-def read_effort_level(hook_input: dict[str, Any]) -> str:
+def read_effort_level(hook_input: dict[str, Any], workspace: Path) -> str:
     """Return the parent session effort level uppercased, or ``""`` when unset/auto."""
     raw = hook_input.get("effort")
     if isinstance(raw, dict):
@@ -506,8 +517,7 @@ def read_effort_level(hook_input: dict[str, Any]) -> str:
     if not value:
         value = _session_env(hook_input, "CLAUDE_EFFORT") or _session_env(hook_input, "CLAUDE_CODE_EFFORT_LEVEL")
     if not value:
-        project_dir = os.environ.get("CLAUDE_PROJECT_DIR") or str(hook_input.get("cwd") or "") or os.getcwd()
-        value = _first_settings_value(Path(project_dir), "effortLevel")
+        value = _first_settings_value(harness_project_root(workspace), "effortLevel")
     value = value.upper()
     return "" if value in ("AUTO", "UNSET") else value
 
@@ -515,7 +525,7 @@ def read_effort_level(hook_input: dict[str, Any]) -> str:
 def read_parent_model(hook_input: dict[str, Any], workspace: Path) -> str:
     """Return the SessionStart parent model from hook input, ``ANTHROPIC_MODEL``, or settings ``model``."""
     model = str(hook_input.get("model") or "").strip() or _session_env(hook_input, "ANTHROPIC_MODEL")
-    return model or _first_settings_value(workspace, "model")
+    return model or _first_settings_value(harness_project_root(workspace), "model")
 
 
 PARENT_SESSION_CAP = 20

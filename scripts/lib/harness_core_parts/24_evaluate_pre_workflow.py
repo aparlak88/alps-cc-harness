@@ -44,7 +44,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
     cur_conv = hook_session_id(hook_input)
     # Resumed sessions or entries evicted from parent-session.json fall back to the hook/env/settings model.
     parent_model = read_parent_session(workspace, cur_conv) or read_parent_model(hook_input, workspace)
-    parent_effort = detect_parent_effort_hint(read_effort_level(hook_input))
+    parent_effort = detect_parent_effort_hint(read_effort_level(hook_input, workspace))
     type_name = str(args.get("subagent_type") or "")
     # Claude Code exposes plugin agents as ``<plugin>:<agent>`` (e.g. ``alps-cc-harness:pr-auditor``).
     agent_name = subagent_base_name(type_name)

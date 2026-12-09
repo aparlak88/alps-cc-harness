@@ -151,7 +151,7 @@ cmd_dispatch() {
     effort="$explicit_effort"
   fi
 
-  model="$(harness_resolve_subagent_model "$parent_model" "$tier" "$(harness_detect_parent_effort_hint "${CLAUDE_EFFORT:-}")")"
+  model="$(harness_resolve_subagent_model "$parent_model" "$tier" "$(harness_detect_parent_effort_hint "${CLAUDE_EFFORT:-${CLAUDE_CODE_EFFORT_LEVEL:-}}")")"
 
   python3 -B "$(harness_core_python)" dispatch-register \
     --workspace "$WORKSPACE" \
@@ -220,7 +220,7 @@ cmd_select_model() {
 
   local family model effort_hint
   family="$(harness_classify_parent_model "$parent_model")"
-  effort_hint="$(harness_detect_parent_effort_hint "${CLAUDE_EFFORT:-}")"
+  effort_hint="$(harness_detect_parent_effort_hint "${CLAUDE_EFFORT:-${CLAUDE_CODE_EFFORT_LEVEL:-}}")"
   model="$(harness_resolve_subagent_model "$parent_model" "$tier" "$effort_hint")"
 
   jq -nc \

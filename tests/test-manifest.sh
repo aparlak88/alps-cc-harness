@@ -119,6 +119,12 @@ with h.harness_project_scope(h.harness_project_root(Path(sys.argv[2]))):
   assert_eq "False" "$(CLAUDE_PROJECT_DIR="$wt_parent/wt2" _ignored_from "$wt_parent/wt2" "$wt_parent/wt3")" "sibling worktree must be enforced from a linked-worktree session"
   assert_eq "False" "$(CLAUDE_PROJECT_DIR="$wt_parent/wt2" _bash_ignored "$repo")" "bash gate must follow CLAUDE_PROJECT_DIR"
   assert_eq "True" "$(_bash_ignored "$repo")" "project without enablement must stay ignored"
+  # Session started in a linked worktree; only the main worktree's gitignored settings.local.json enables the plugin
+  rm -rf "$wt_parent/wt2/.claude"
+  printf '%s\n' "$enabled" > "$repo/.claude/settings.local.json"
+  assert_eq "False" "$(CLAUDE_PROJECT_DIR="$wt_parent/wt2" _ignored_from "$wt_parent/wt2" "$wt_parent/wt2")" "linked-worktree session must fall back to the main worktree enablement"
+  assert_eq "False" "$(CLAUDE_PROJECT_DIR="$wt_parent/wt2" _bash_ignored "$wt_parent/wt2")" "bash gate: linked-worktree session must fall back to the main worktree enablement"
+  rm -f "$repo/.claude/settings.local.json"
   printf '%s\n' "$enabled" > "$repo/.claude/settings.json"
   out=$(_run_hook session-start.sh "$p_any")
   assert_contains "$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext')" "Active Git Branch: main" "project-scope session-start must emit harness status"

@@ -16,7 +16,8 @@ atomic_write_json() {
   mv -f "$tmp_file" "$state_dir/$filename"
 }
 
-# Return 0 if the plugin is enabled for project $1: an explicit settings.local.json value wins over settings.json.
+# Return 0 if the plugin is enabled for project $1 (an explicit settings.local.json value wins over settings.json),
+# 1 if explicitly disabled, 2 if unset.
 _harness_plugin_enabled_in() {
   local settings state
   for settings in "$1/.claude/settings.local.json" "$1/.claude/settings.json"; do
@@ -27,7 +28,7 @@ _harness_plugin_enabled_in() {
       false) return 1 ;;
     esac
   done
-  return 1
+  return 2
 }
 
 # Print the absolute git common dir of $1, or nothing outside git.
@@ -42,14 +43,24 @@ _harness_git_common_dir() {
   (unset CDPATH && cd -P -- "$common_dir" 2>/dev/null && pwd -P) || true
 }
 
-# Print the session project root: $CLAUDE_PROJECT_DIR, else the main worktree root of $1.
+# Print the session project root: $CLAUDE_PROJECT_DIR (or its main worktree when only that enables the plugin),
+# else the main worktree root of $1.
 harness_project_root() {
   local workspace="${1:-${WORKSPACE_ROOT:-$PWD}}"
+  local common_dir top="" rc=0
   if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then
+    # A linked-worktree session lacks the main worktree's (often gitignored) settings that enable the plugin.
+    _harness_plugin_enabled_in "$CLAUDE_PROJECT_DIR" || rc=$?
+    if [ "$rc" -eq 2 ]; then
+      common_dir="$(_harness_git_common_dir "$CLAUDE_PROJECT_DIR")"
+      if [ "${common_dir##*/}" = ".git" ] && _harness_plugin_enabled_in "${common_dir%/.git}"; then
+        printf '%s\n' "${common_dir%/.git}"
+        return 0
+      fi
+    fi
     printf '%s\n' "$CLAUDE_PROJECT_DIR"
     return 0
   fi
-  local common_dir top=""
   common_dir="$(_harness_git_common_dir "$workspace")"
   if [ "${common_dir##*/}" = ".git" ]; then
     printf '%s\n' "${common_dir%/.git}"
