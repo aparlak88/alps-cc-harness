@@ -408,7 +408,7 @@ test_dirty_working_tree_fails_closed_and_never_stamps() {
   [ ! -f "$(stamp_file "$r")" ] || { echo "mid-run HEAD move must never stamp" >&2; return 1; }
 }
 
-test_dirty_agents_submodule_gitlink_does_not_block_mutation_gate() {
+test_dirty_claude_submodule_gitlink_does_not_block_mutation_gate() {
   local sub_up; sub_up="$(make_temp_repo)"
   echo '{}' > "$sub_up/plugin.json"
   git -C "$sub_up" add plugin.json && git -C "$sub_up" commit -qm "sub v1"
@@ -417,23 +417,23 @@ test_dirty_agents_submodule_gitlink_does_not_block_mutation_gate() {
   mkdir -p "$r/src"
   echo 'export const a = 1;' > "$r/src/a.ts"
   git -C "$r" add -A && git -C "$r" commit -qm init
-  git -C "$r" -c protocol.file.allow=always submodule add -q "$sub_up" .agents/plugins/alps-cc-harness
+  git -C "$r" -c protocol.file.allow=always submodule add -q -f "$sub_up" .claude/plugins/alps-cc-harness
   git -C "$r" commit -qm "add harness submodule"
   git -C "$r" checkout -qb feat
   echo 'export const a = 2;' > "$r/src/a.ts"
   echo 'test' > "$r/src/a.test.ts"
   git -C "$r" add -A && git -C "$r" commit -qm change
 
-  # Advance submodule pointer without committing gitlink in host repo (M .agents/plugins/alps-cc-harness)
-  echo '{"v":2}' > "$r/.agents/plugins/alps-cc-harness/plugin.json"
-  git -C "$r/.agents/plugins/alps-cc-harness" add plugin.json
-  git -C "$r/.agents/plugins/alps-cc-harness" -c user.name="Harness Test" -c user.email="harness@test.local" commit -qm "sub v2"
-  assert_contains "$(git -C "$r" status --porcelain)" ".agents/plugins/alps-cc-harness"
+  # Advance submodule pointer without committing gitlink in host repo (M .claude/plugins/alps-cc-harness)
+  echo '{"v":2}' > "$r/.claude/plugins/alps-cc-harness/plugin.json"
+  git -C "$r/.claude/plugins/alps-cc-harness" add plugin.json
+  git -C "$r/.claude/plugins/alps-cc-harness" -c user.name="Harness Test" -c user.email="harness@test.local" commit -qm "sub v2"
+  assert_contains "$(git -C "$r" status --porcelain)" ".claude/plugins/alps-cc-harness"
 
   write_override "$r" "$FIX/stryker.json"
   local rc=0
   gate "$r" --auto-stamp >/dev/null || rc=$?
-  assert_eq 0 "$rc" "dirty .agents/plugins/... submodule gitlink must not exit 2"
+  assert_eq 0 "$rc" "dirty .claude/plugins/... submodule gitlink must not exit 2"
   assert_json_field "$(stamp_file "$r")" .status pass
   assert_json_field "$r/.harness/state/feat/mutation-rounds.json" .consecutiveErrors 0
 }

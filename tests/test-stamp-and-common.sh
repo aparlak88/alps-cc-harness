@@ -1520,14 +1520,14 @@ EOF
   [ ! -f "$state_dir/tdd-pass.json" ] || { echo "Dirty working tree must not write tdd-pass.json" >&2; return 1; }
   git -C "$repo" checkout -- tests/Math.test.ts
 
-  # 12. C4 & C5: dotfile/dot-dir exemptions (.agent/.agents gitlink submodules included) & deletion-only code branch still requires TDD stamp
+  # 12. C4 & C5: dotfile/dot-dir exemptions (.claude gitlink submodules included) & deletion-only code branch still requires TDD stamp
   local dot_chk
-  dot_chk=$(python3 -B -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import harness_core; req, files = harness_core.requires_tdd_stamp(harness_core.Path("."), [".gitignore", ".impeccable/cfg.json", ".superpowers/s.json", ".harness/state/x.json", ".agent/skills/x.sh", ".agents/plugins/alps-cc-harness", "./docs/a.md", "./.github/workflows/ci.yml"]); print(json.dumps({"req": req, "files": files}))' "$REPO_ROOT/scripts/lib")
+  dot_chk=$(python3 -B -c 'import json, sys; sys.path.insert(0, sys.argv[1]); import harness_core; req, files = harness_core.requires_tdd_stamp(harness_core.Path("."), [".gitignore", ".impeccable/cfg.json", ".superpowers/s.json", ".harness/state/x.json", ".claude/skills/x.sh", ".claude/plugins/alps-cc-harness", "./docs/a.md", "./.github/workflows/ci.yml"]); print(json.dumps({"req": req, "files": files}))' "$REPO_ROOT/scripts/lib")
   assert_json_field "$dot_chk" ".req" "true"
   assert_eq "1" "$(printf '%s\n' "$dot_chk" | jq '.files | length')" "Only .github/workflows/ci.yml should remain non-exempt"
   assert_json_field "$dot_chk" ".files[0]" ".github/workflows/ci.yml" "Dotfile prefix must be preserved intact"
 
-  # Dirty .agents/plugins/... submodule gitlink pointer must not trigger _has_dirty_code_working_tree or block pre-pr review
+  # Dirty .claude/plugins/... submodule gitlink pointer must not trigger _has_dirty_code_working_tree or block pre-pr review
   local sub_upstream host_repo dirty_sub_chk out_sub_prepr
   sub_upstream=$(make_temp_repo)
   echo "v1" > "$sub_upstream/plugin.json"
@@ -1537,19 +1537,19 @@ EOF
   echo "# Host" > "$host_repo/README.md"
   git -C "$host_repo" add README.md
   git -C "$host_repo" commit -m "init" --quiet
-  git -C "$host_repo" -c protocol.file.allow=always submodule add --quiet "$sub_upstream" .agents/plugins/alps-cc-harness
+  git -C "$host_repo" -c protocol.file.allow=always submodule add --quiet -f "$sub_upstream" .claude/plugins/alps-cc-harness
   git -C "$host_repo" commit -m "chore: add harness submodule" --quiet
   git -C "$host_repo" checkout -b "feat/sub-gitlink" --quiet
   mkdir -p "$host_repo/src"
   echo "x = 1" > "$host_repo/src/app.py"
   git -C "$host_repo" add src/app.py
   git -C "$host_repo" commit -m "feat: add app" --quiet
-  echo "v2" > "$host_repo/.agents/plugins/alps-cc-harness/plugin.json"
-  git -C "$host_repo/.agents/plugins/alps-cc-harness" add plugin.json
-  git -C "$host_repo/.agents/plugins/alps-cc-harness" -c user.name="Harness Test" -c user.email="harness@test.local" commit -m "v2" --quiet
-  assert_contains "$(git -C "$host_repo" status --porcelain)" ".agents/plugins/alps-cc-harness"
+  echo "v2" > "$host_repo/.claude/plugins/alps-cc-harness/plugin.json"
+  git -C "$host_repo/.claude/plugins/alps-cc-harness" add plugin.json
+  git -C "$host_repo/.claude/plugins/alps-cc-harness" -c user.name="Harness Test" -c user.email="harness@test.local" commit -m "v2" --quiet
+  assert_contains "$(git -C "$host_repo" status --porcelain)" ".claude/plugins/alps-cc-harness"
   dirty_sub_chk=$(python3 -B -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import harness_core; print("dirty" if harness_core._has_dirty_code_working_tree(Path(sys.argv[2])) else "clean")' "$REPO_ROOT/scripts/lib" "$host_repo")
-  assert_eq "clean" "$dirty_sub_chk" "Modified .agents/plugins/... submodule gitlink must be exempt from _has_dirty_code_working_tree"
+  assert_eq "clean" "$dirty_sub_chk" "Modified .claude/plugins/... submodule gitlink must be exempt from _has_dirty_code_working_tree"
   out_sub_prepr=$(HARNESS_AGY_BIN="$mock_agy" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$host_repo")
   assert_json_field "$out_sub_prepr" ".verdict" "PASS"
   assert_json_field "$out_sub_prepr" ".stamped" "true"
