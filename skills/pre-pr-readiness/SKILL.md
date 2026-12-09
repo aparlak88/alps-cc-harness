@@ -67,7 +67,7 @@ Bu adım **yalnızca** dal farkında üretim UI dosyaları (`.html`, `.tsx`, `.c
 ### Adım 3: Birleşik 2 Turlu Pre-PR İncelemesi (`stamp-gate.sh review --kind pre-pr --auto-stamp`)
 Domain Canon (`glossary`, `flows`, `lessons`), Clean Architecture + İngilizce `REMEDIATION:`, YAGNI / Rule of Three, `allowedFiles` kapsam kilidi, 7-Yüzey Güvenlik ve (kod/betik değiştiyse) TDD davranışsal test kapsamı **tek bir birleşik incelemede** denetlenir (salt doküman PR'larında TDD bölümü otomatik `N/A` olur; Walkthrough henüz yazılmadığı için bu incelemeden bilinçli olarak hariç tutulur):
 
-1. **1. Tur — Tam Denetim (`agy -p` `gemini-4-carbon-high`):**
+1. **1. Tur — Tam Denetim (`agy -p`; model/efor `HARNESS_AGY_MODEL_PRE_PR`/`HARNESS_AGY_EFFORT_PRE_PR`, varsayılan `gemini-4-neon-medium`/`medium`):**
    ```bash
    "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review \
      --kind pre-pr \

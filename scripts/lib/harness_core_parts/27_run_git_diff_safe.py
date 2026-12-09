@@ -361,6 +361,48 @@ def _resolve_cli_binary(env_var: str, default_name: str) -> str:
     return shutil.which(default_name) or ""
 
 
+# Per-run agy settings: deny every MCP tool and every write/command tool, allow only file reads. The review prompt
+# already inlines the diff and context, so the model never needs MCP or mutation; this only narrows permissions.
+AGY_READ_ONLY_SETTINGS: dict[str, Any] = {
+    "permissions": {
+        "allow": ["read_file(*)"],
+        "deny": ["mcp(*)", "command(*)", "write_file(*)", "edit_file(*)"],
+    }
+}
+_AGY_SETTINGS_SUPPORT: dict[str, bool] = {}
+
+
+def _agy_supports_settings(agy_bin: str, env: dict[str, str]) -> bool:
+    """Return True when ``agy --help`` lists a ``--settings`` flag (cached per binary; False on any probe failure)."""
+    cached = _AGY_SETTINGS_SUPPORT.get(agy_bin)
+    if cached is not None:
+        return cached
+    try:
+        res = subprocess.run(
+            [agy_bin, "--help"], stdin=subprocess.DEVNULL, env=env, capture_output=True, text=True, timeout=15
+        )
+        supported = re.search(r"(?<![\w-])--settings\b", f"{res.stdout}\n{res.stderr}") is not None
+    except (OSError, subprocess.SubprocessError):
+        supported = False
+    _AGY_SETTINGS_SUPPORT[agy_bin] = supported
+    return supported
+
+
+def _is_agy_permission_denial(*streams: Optional[str]) -> bool:
+    """Return True when agy output reports a tool permission that headless mode auto-denied."""
+    text = "\n".join(s for s in streams if s).lower()
+    return "permission" in text and "auto-denied" in text
+
+
+def _resolve_agy_model_effort(workspace: Path, kind: str, model: str, effort: str) -> tuple[str, str]:
+    """Return the agy ``(model, effort)``: explicit flags, else this review's ``HARNESS_AGY_*_<KIND>`` keys, else defaults."""
+    profile = REVIEW_PROFILES[kind]
+    project = harness_project_root(workspace)
+    use_model = (model or "").strip() or _doctor_env_value(project, profile["agyModelEnv"]) or profile["agyModel"]
+    use_effort = (effort or "").strip() or _doctor_env_value(project, profile["agyEffortEnv"]) or profile["agyEffort"]
+    return use_model.strip(), use_effort.strip()
+
+
 def _openrouter_env(workspace: Path, name: str) -> str:
     """Return OpenRouter setting ``name`` from the process env, else the project settings ``env`` blocks (as the doctor does)."""
     return _doctor_env_value(harness_project_root(workspace), name)
@@ -498,12 +540,13 @@ def _invoke_external_review_cli(
         agy_bin,
         "--model",
         use_model,
-        "--mode",
-        "plan",
         "--disable-slash-commands",
         "--output-format",
         "text",
     ]
+    # ``--mode plan`` is inert while slash commands are disabled; read-only comes from the per-run settings.
+    if _agy_supports_settings(agy_bin, clean_env):
+        cmd.extend(["--settings", json.dumps(AGY_READ_ONLY_SETTINGS, separators=(",", ":"))])
     if use_effort:
         cmd.extend(["--effort", use_effort])
     cmd.append(f"--print={prompt_text}")
@@ -523,5 +566,8 @@ def _invoke_external_review_cli(
         return _agy_fail(f"Failed to execute agy CLI: {exc}")
 
     if res.returncode != 0 or not (res.stdout or "").strip():
-        return _agy_fail(_summarize_cli_failure(res.returncode, res.stderr, res.stdout), res.returncode)
+        summary = _summarize_cli_failure(res.returncode, res.stderr, res.stdout)
+        if _is_agy_permission_denial(res.stderr, res.stdout):
+            summary = f"agy headless permission denied (mcp/tool): {summary}"
+        return _agy_fail(summary, res.returncode)
     return True, "agy-cli", res.stdout.strip(), None, 0

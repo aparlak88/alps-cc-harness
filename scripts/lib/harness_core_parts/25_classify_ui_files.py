@@ -357,23 +357,36 @@ VALID_TRACK_CLASSES = frozenset(
     ("quick_fix", "bug_investigation", "small_change", "full_project", "pr_review", "entropy_sweep")
 )
 VALID_PR_REVIEW_PROVIDERS = frozenset(("agy-cli", "openrouter", "manual"))
+# Default agy -p model/effort for every review; each review overrides them with its own
+# HARNESS_AGY_MODEL_<KIND> / HARNESS_AGY_EFFORT_<KIND> key (process env, else the project settings ``env`` blocks).
+AGY_DEFAULT_MODEL = "gemini-4-neon-medium"
+AGY_DEFAULT_EFFORT = "medium"
 REVIEW_PROFILES: dict[str, dict[str, str]] = {
     "spec-plan": {
-        "agyModel": "gemini-4-carbon-high",
+        "agyModel": AGY_DEFAULT_MODEL,
+        "agyEffort": AGY_DEFAULT_EFFORT,
+        "agyModelEnv": "HARNESS_AGY_MODEL_SPEC_PLAN",
+        "agyEffortEnv": "HARNESS_AGY_EFFORT_SPEC_PLAN",
         "openrouterEnv": "HARNESS_OPENROUTER_MODEL_SPEC_PLAN",
         "openrouterEffort": "medium",
         "stateFile": "spec-plan-review.json",
         "reportFile": "spec-plan-review.md",
     },
     "pre-pr": {
-        "agyModel": "gemini-4-carbon-high",
+        "agyModel": AGY_DEFAULT_MODEL,
+        "agyEffort": AGY_DEFAULT_EFFORT,
+        "agyModelEnv": "HARNESS_AGY_MODEL_PRE_PR",
+        "agyEffortEnv": "HARNESS_AGY_EFFORT_PRE_PR",
         "openrouterEnv": "HARNESS_OPENROUTER_MODEL_PRE_PR",
         "openrouterEffort": "high",
         "stateFile": "pre-pr-review.json",
         "reportFile": "pre-pr-review.md",
     },
     "tdd": {
-        "agyModel": "gemini-4-neon-medium",
+        "agyModel": AGY_DEFAULT_MODEL,
+        "agyEffort": AGY_DEFAULT_EFFORT,
+        "agyModelEnv": "HARNESS_AGY_MODEL_TDD",
+        "agyEffortEnv": "HARNESS_AGY_EFFORT_TDD",
         "openrouterEnv": "HARNESS_OPENROUTER_MODEL_TDD",
         "openrouterEffort": "high",
         "stateFile": "tdd-review.json",
