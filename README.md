@@ -31,9 +31,16 @@ Büyük dil modelleri tek başlarına bırakıldığında kapsam kaymasına (*sc
 `alps-cc-harness` **yalnızca proje kapsamında (`--scope project`)** kurulumu destekler. Eklentiyi hedef proje dizininde aşağıdaki komutlarla kurun:
 
 ```bash
+# Önce eklenti bağımlılıklarının kaynağı olan resmi marketplace'leri ekleyin
+claude plugin marketplace add anthropics/claude-plugins-official
+claude plugin marketplace add anthropics/knowledge-work-plugins
+
+# Ardından harness'i ekleyip kurun
 claude plugin marketplace add aparlak88/alps-cc-harness
 claude plugin install alps-cc-harness@alps-cc-harness --scope project
 ```
+
+> **Not:** Resmi marketplace'ler eklenmeden harness kurulursa `dependency "...@claude-plugins-official" was not installed` uyarısı çıkar ve `alps-cc-harness` yüklenmez. Marketplace'ler eklendikten sonra bağımlılıklar kurulumda otomatik gelir; gelmezse §3'teki tek komutlu `harness-doctor --fix --only plugins` ile tamamlayabilirsiniz.
 
 ### Etkinleştirme ve Kapsam Doğrulaması
 
@@ -87,6 +94,7 @@ Harness kurulumundan önce geliştirme makinenizde aşağıdaki araçların ve e
 3. **Impeccable (Opsiyonel — UI/Frontend Projeleri İçin Önerilen):**
    - `npx impeccable install --scope=global` (kuruluysa ve dalda UI dosyası değişirse `ui-pass.json` sert PR/merge kapısı otomatik devreye girer; saf backend projelerinde tamamen pasiftir).
    - > **Tek Komutla Otomatik Kurulum:** Eksik marketplace kaynaklarını ve tüm eklenti bağımlılıklarını proje kapsamında idempotent biçimde kurmak için `"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only plugins --dry-run` ile önizleme yapıp `"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only plugins --yes` çalıştırabilirsiniz.
+   - > **Not:** Kendi terminalinizde `${CLAUDE_PLUGIN_ROOT}` tanımlı değildir; komutlardaki bu ifadeyi eklentinin kurulu olduğu yolla değiştirin (GitHub marketplace kurulumunda `~/.claude/plugins/cache/alps-cc-harness/alps-cc-harness/<sürüm>`; oturumun `SessionStart` bağlamındaki `Harness scripts:` satırı mutlak betik yolunu da yazar). Dilerseniz doktoru doğrudan Claude'a oturum içinde çalıştırtabilirsiniz.
 
 ---
 
@@ -169,6 +177,8 @@ API anahtarı ise git'e girmeyen yerel `.claude/settings.local.json` dosyasını
   }
 }
 ```
+
+`.claude/settings.local.json` dosyası mutlaka git tarafından yok sayılmalıdır: Claude Code dosyayı kendisi oluştururken `.gitignore`'a ekler; dosyayı elle oluşturduysanız `.claude/settings.local.json` satırını `.gitignore`'a kendiniz ekleyin. Anahtarı asla commit etmeyin.
 
 `harness-doctor`, `OPENROUTER_API_KEY` değerini hiçbir zaman ekrana veya günlüklere basmaz; ancak anahtar veya üç `HARNESS_OPENROUTER_MODEL_*` değişkeninden herhangi biri eksikse `FAIL` raporlar.
 
