@@ -1097,7 +1097,7 @@ test_agy_review_openrouter_fallback_and_tdd_stamp_gate() {
   git -C "$repo" add src/Math.ts tests/Math.test.ts docs/superpowers/specs/math-spec.md
   git -C "$repo" commit -m "feat: add Math and test" --quiet
 
-  # 1. Default provider is agy -p with the profile Gemini model (read-only flags, sensitive env scrubbed, --print=<prompt>)
+  # 1. Default provider is agy -p with the default Gemini model/effort (read-only flags, sensitive env scrubbed, --print=<prompt>)
   cat << EOF > "$mock_agy"
 #!/usr/bin/env bash
 printf 'CLAUDECODE=%s\nTYPESAFE_API_KEY=%s\nGITHUB_TOKEN=%s\nAWS_SECRET_ACCESS_KEY=%s\nOPENAI_API_KEY=%s\nSTRIPE_SECRET_KEY=%s\nOPENROUTER_API_KEY=%s\nARGS=%s\n' \
@@ -1113,7 +1113,7 @@ EOF
     "$STAMP_GATE" review --workspace "$repo" --kind spec-plan --target "docs/superpowers/specs/math-spec.md" --auto-stamp)
   assert_json_field "$out_spec_ok" ".status" "ok"
   assert_json_field "$out_spec_ok" ".provider" "agy-cli"
-  assert_json_field "$out_spec_ok" ".model" "gemini-4-carbon-high"
+  assert_json_field "$out_spec_ok" ".model" "gemini-4-neon-medium"
   assert_json_field "$out_spec_ok" ".verdict" "PASS"
   assert_json_field "$out_spec_ok" ".stamped" "false" "spec-plan --auto-stamp must never write tdd-pass.json"
   [ ! -f "$repo/.harness/state/feat-review-tdd/tdd-pass.json" ] || { echo "spec-plan --auto-stamp must not create tdd-pass.json" >&2; return 1; }
@@ -1128,8 +1128,10 @@ EOF
   assert_not_contains "$logged_spec" "sk-openai"
   assert_not_contains "$logged_spec" "sk-stripe"
   assert_not_contains "$logged_spec" "sk-or-must-not-leak"
-  assert_contains "$logged_spec" "--model gemini-4-carbon-high"
-  assert_contains "$logged_spec" "--mode plan"
+  assert_contains "$logged_spec" "--model gemini-4-neon-medium"
+  assert_contains "$logged_spec" "--effort medium"
+  assert_not_contains "$logged_spec" "--mode plan"
+  assert_not_contains "$logged_spec" "--dangerously-skip-permissions"
   assert_contains "$logged_spec" "--disable-slash-commands"
   assert_contains "$logged_spec" "--print=You are performing a read-only Spec & Implementation Plan Review"
   assert_contains "$logged_spec" "docs/superpowers/specs/math-spec.md"
@@ -2597,7 +2599,7 @@ EOF
   out_agy_prepr=$(HARNESS_AGY_BIN="$mock_agy" "$STAMP_GATE" review --kind pre-pr --provider agy --reset-rounds --auto-stamp --workspace "$repo")
   assert_json_field "$out_agy_prepr" ".status" "ok"
   assert_json_field "$out_agy_prepr" ".provider" "agy-cli"
-  assert_json_field "$out_agy_prepr" ".model" "gemini-4-carbon-high"
+  assert_json_field "$out_agy_prepr" ".model" "gemini-4-neon-medium"
   assert_json_field "$out_agy_prepr" ".round" "1"
   assert_json_field "$out_agy_prepr" ".stamped" "true"
   assert_json_field "$state_dir/pr-review-pass.json" ".provider" "agy-cli"

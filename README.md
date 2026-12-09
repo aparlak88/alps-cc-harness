@@ -1,4 +1,4 @@
-# Alps CC Engineering Harness (`alps-cc-harness` — `v1.0.0`)
+# Alps CC Engineering Harness (`alps-cc-harness` — `v1.0.1`)
 
 Claude Code ortamı için kurumsal düzeyde deterministik mühendislik harness eklentisi.
 
@@ -22,7 +22,7 @@ Büyük dil modelleri tek başlarına bırakıldığında kapsam kaymasına (*sc
 - **Koşullu UI Kalite ve Anti-Slop Kapısı (`Impeccable`, `ui-pass.json`):** Web (`.html`, `.tsx`, `.css`, `.scss`, `.component.ts`) veya Native UI (`.xaml`, SwiftUI, Jetpack Compose) dosyaları değiştiğinde ve ortamda `impeccable` kurulu olduğunda `stamp-gate.sh ui` (`impeccable detect --json`, `P0=0, P1=0`, `DO_NOT_TRACK=1`, `IMPECCABLE_LIVE_COPY_AGENT=chat|off`) üzerinden `ui-pass.json` PR/merge kapısını devreye alır; saf backend projelerinde tamamen pasiftir.
 - **Birleşik Pre-PR Kapısı (`pr-review-pass.json`), 2 Turlu Devre Kesici (`exit 43`) ve Kod-Donması Sonrası Yerel Walkthrough:** Ayrı `canon-pass.json` / `security-pass.json` / `tdd-pass.json` zorunlulukları yerine tek bir salt-okunur `stamp-gate.sh review --kind pre-pr --auto-stamp` geçidi çalışır. 1. turdaki bulgular tek toplu düzeltmede (*batch fix*) çözülür; 2. tur yalnızca regresyon kontrolü yapar ve hâlâ `FAIL` dönerse **`exit 43`** devre kesicisi otomatik döngüyü durdurup kullanıcıya eskalasyon yapar (`--reset-rounds`, `--circuit-breaker-override`, manuel `PASS`, `mutation --llm-report` ve korumalı durum dosyası silme komutları `ask` kullanıcı onayına bağlıdır). `docs/walkthroughs/*.md` ise kod donduktan sonra yalnızca yerelde üretilir (`codeTreeSha` değişmez). (`canon-auditor` ve `security-reviewer` isteğe bağlı **on-demand** uzman alt ajanlar olarak korunur.)
 - **`quick_fix` Muafiyeti (`track.json`):** `jev_classify` ile `quick_fix` seçilen dallarda `stamp-gate.sh quick-fix` (`track.json`) dosya/satır sınırı olmaksızın Pre-PR inceleme ve Walkthrough törenini muaf tutar; otomatik **tek geçişli** Post-PR `pr-auditor` çalışmaya devam eder ve Boyut 7'de `N/A (quick_fix exempt)` raporlar.
-- **Harici `agy -p` (Gemini) İncelemesi ve Kullanıcı Onaylı OpenRouter Yedeği (`exit 42`):** İncelemenin kodu yazan model ailesinden farklı bir aileyle yapılması için Spec/Plan ve birleşik Pre-PR incelemeleri `agy -p` (`gemini-4-carbon-high`), TDD incelemeleri ise `agy -p` (`gemini-4-neon-medium`) ile yürütülür. `agy` erişilemediğinde veya hata verdiğinde sessiz fallback yapılmadan **`exit 42`** ve sebep JSON'ı döner; orkestratör `AskUserQuestion` ile kullanıcıya sorar ve onaylanırsa `--provider openrouter` ile devam eder.
+- **Harici `agy -p` (Gemini) İncelemesi ve Kullanıcı Onaylı OpenRouter Yedeği (`exit 42`):** İncelemenin kodu yazan model ailesinden farklı bir aileyle yapılması için Spec/Plan, birleşik Pre-PR ve TDD incelemeleri varsayılan olarak `agy -p` ile `gemini-4-neon-medium` modeli ve `medium` efor seviyesiyle yürütülür. Her incelemenin modeli ve eforu `.claude/settings.local.json` dosyasından ayrı ayrı değiştirilebilir (bkz. §5). `agy` erişilemediğinde veya hata verdiğinde sessiz fallback yapılmadan **`exit 42`** ve sebep JSON'ı döner; orkestratör `AskUserQuestion` ile kullanıcıya sorar ve onaylanırsa `--provider openrouter` ile devam eder.
 
 ---
 
@@ -151,6 +151,25 @@ Eklenti kök dizinindeki `.mcp.json` dosyası, harness'a özgü zorunlu `jev` ve
    chmod 700 ~/.config/typesafe/run-jev-mcp.sh
    ```
 
+### `agy` İnceleme Modeli ve Efor Ayarı (`.claude/settings.local.json` `env` Bloğu)
+
+Her harici incelemenin (`spec-plan`, `pre-pr`, `tdd`) `agy -p` modeli ve efor seviyesi ayrı anahtarlarla belirlenir. Anahtar tanımlı değilse varsayılan `gemini-4-neon-medium` modeli ve `medium` efor kullanılır. Öncelik sırası: komut satırındaki `--model`/`--effort` > kabuk ortamı > `.claude/settings.local.json` > `.claude/settings.json` > varsayılan.
+
+```json
+{
+  "env": {
+    "HARNESS_AGY_MODEL_SPEC_PLAN": "gemini-4-neon-medium",
+    "HARNESS_AGY_EFFORT_SPEC_PLAN": "medium",
+    "HARNESS_AGY_MODEL_PRE_PR": "gemini-4-neon-medium",
+    "HARNESS_AGY_EFFORT_PRE_PR": "medium",
+    "HARNESS_AGY_MODEL_TDD": "gemini-4-neon-medium",
+    "HARNESS_AGY_EFFORT_TDD": "medium"
+  }
+}
+```
+
+Örneğin yalnızca Pre-PR incelemesini daha güçlü bir modelle çalıştırmak için `HARNESS_AGY_MODEL_PRE_PR` değerini `gemini-4-carbon-high`, `HARNESS_AGY_EFFORT_PRE_PR` değerini `high` yapmanız yeterlidir. `-` ile başlayan değerler reddedilir.
+
 ### OpenRouter Yedek İnceleme Yapılandırması (`.claude/settings.json` ve `.claude/settings.local.json` `env` Blokları)
 
 Birincil harici inceleme aracı olan `agy -p` erişilemediğinde (`exit 42`) kullanıcı onayıyla devreye giren OpenRouter yedeği için harness **asla kendi başına model seçmez**. Üç inceleme modeli, paylaşılan proje ayar dosyası `.claude/settings.json` içindeki `env` bloğunda tanımlanır:
@@ -250,7 +269,7 @@ flowchart TD
 ### Birleşik Pre-PR Kapısı, Harici İnceleme, `quick_fix` Muafiyeti ve Model Yönlendirme
 
 - **Birleşik 2 Turlu Pre-PR Kapısı (`pr-review-pass.json`, `exit 43`):** `pre-pr-readiness` sırasıyla `(1) run-quiet.sh` derleme/test/fitness koşusunu ve mutasyon kapısını (`mutation.json`), `(2)` UI değiştiyse + `impeccable` kuruluysa `stamp-gate.sh ui` (`ui-pass.json`) damgasını ve `(3)` `stamp-gate.sh review --kind pre-pr --auto-stamp` incelemesini yürütür. 1. turda Domain Canon, Clean Architecture, 7-Yüzey Güvenlik ve TDD kapsamı tek geçişte denetlenir; bulgu varsa tek toplu düzeltme (*batch fix*) commit edilir ve 2. tur yalnızca regresyon/kapanış kontrolü yapar. 2. turda da `FAIL` (veya 3 ardışık hata) olursa **`exit 43`** devre kesicisi tetiklenip döngü durdurulur (`--reset-rounds`, `--circuit-breaker-override`, manuel `PASS`, `mutation --llm-report` ve korumalı `.harness/state/` dosyalarını silme komutları `ask` onayına bağlıdır).
-- **Harici `agy -p` + Gemini İncelemesi ve OpenRouter Fallback (`exit 42`):** Harici incelemeler birincil olarak `agy -p` üzerinden Gemini modelleriyle yürütülür (`spec-plan` ve `pre-pr`: `gemini-4-carbon-high`; `tdd`: `gemini-4-neon-medium`). `agy` CLI kurulu değilse, erişilemezse veya zaman aşımına uğrarsa komut tur hakkı yakmadan ve sessiz fallback yapmadan `reason`/`fallback` JSON çıktısıyla **`exit 42`** döner. Ana ajan kullanıcıya `AskUserQuestion` ile sorar; kullanıcı onaylarsa aynı komut `--provider openrouter` bayrağıyla (`.claude/settings.json` `env` bloğundaki `HARNESS_OPENROUTER_MODEL_*` ve `OPENROUTER_API_KEY` kullanılarak) yeniden çalıştırılır. 2 turlu **`exit 43`** devre kesicisi her iki sağlayıcıda da aynı şekilde geçerlidir.
+- **Harici `agy -p` + Gemini İncelemesi ve OpenRouter Fallback (`exit 42`):** Harici incelemeler birincil olarak `agy -p` üzerinden Gemini modelleriyle yürütülür (varsayılan: her inceleme için `gemini-4-neon-medium` / `medium`; `HARNESS_AGY_MODEL_*` / `HARNESS_AGY_EFFORT_*` ile incelemeye özel değiştirilebilir). `agy` yalnızca o çalıştırmaya özel, salt okunur bir `--settings` JSON'ı ile çağrılır: tüm MCP araçları (`mcp(*)`), komut çalıştırma ve dosya yazma/düzenleme araçları reddedilir, yalnızca `read_file(*)` izinlidir; `--dangerously-skip-permissions` asla kullanılmaz. Başsız (headless) modda bir araç izni otomatik reddedilirse sebep `agy headless permission denied (mcp/tool)` olarak raporlanır. `agy` CLI kurulu değilse, erişilemezse veya zaman aşımına uğrarsa komut tur hakkı yakmadan ve sessiz fallback yapmadan `reason`/`fallback` JSON çıktısıyla **`exit 42`** döner. Ana ajan kullanıcıya `AskUserQuestion` ile sorar; kullanıcı onaylarsa aynı komut `--provider openrouter` bayrağıyla (`.claude/settings.json` `env` bloğundaki `HARNESS_OPENROUTER_MODEL_*` ve `OPENROUTER_API_KEY` kullanılarak) yeniden çalıştırılır. 2 turlu **`exit 43`** devre kesicisi her iki sağlayıcıda da aynı şekilde geçerlidir.
 - **Kod Donması Sonrası Yerel Walkthrough (`docs/walkthroughs/*.md`):** `pr-review-pass.json` (`PASS`) alındıktan **sonra** `docs/parking-lot.md` üzerindeki çözülmüş maddeler temizlenir ve tüm diff dosyalarını `Ne`/`Neden` açıklamalarıyla kapsayan 2-Mermaid Walkthrough **yalnızca yerelde** üretilir (harness çıktıları git'e eklenmez ve commit edilmez; `codeTreeSha` değişmez). Ardından `stamp-gate.sh verify-pr-stamps` ve temiz `git status` doğrulanarak `gh pr create` açılır.
 - **`quick_fix` Dal Muafiyeti (`track.json`) ve Tek Geçişli Post-PR:** `stamp-gate.sh quick-fix` (veya `track --class quick_fix`) kayıtlı dallarda `verify-pr-stamps`, `gh pr create` ve yerel `git merge` kapıları dosya/satır sınırı olmaksızın Pre-PR damgalarını ve Walkthrough'u atlar (Spec/Plan veya `pre-pr-review.json` varken geç `quick-fix` kaydı `ask` kullanıcı onayı gerektirir). `gh pr create` sonrası `stop-gate.sh` tüm dallarda tek geçişli `pr-auditor` denetimini zorunlu kılar (`quick_fix` için Boyut 7 Walkthrough `N/A (quick_fix exempt)` olur).
 - **Mutasyon Kapısı (`mutation.json`) ve Telemetri:** TDD yeşil olduktan sonra, Pre-PR incelemesinden **önce** `stamp-gate.sh mutation --auto-stamp` değişen kaynak dosyalarda mutasyon testi çalıştırır (7 yerleşik profil: `ts-stryker`, `dotnet-stryker`, `kotlin-pit`, `swift-muter`, `python-mutmut`, `go-mutesting`, `rust-cargo-mutants`; eşik varsayılan `70`). `pass` veya gerekçeli `skipped` sonucu `codeTreeSha`'ya bağlı `mutation.json` damgası üretir; `fail`/`error`/`needs_llm` asla damgalanmaz. 2. `FAIL` (veya 3 ardışık hata) **`exit 43`** devre kesicisini tetikler. Araç yoksa `needs_llm` döner: ajan 5–10 hedefli mutant üretir ve `ask` onayına bağlı `--llm-report` ile içeri alır (`mode: llm`). `verify-pr-stamps` bu damgayı zorunlu kılar (`quick_fix` muaf). Mutasyon ve Pre-PR kapı sonuçları `.harness/metrics.jsonl` dosyasına (git dışı) eklenir; `stamp-gate.sh lessons-suggest` yalnızca **önerilen** `lessons.md` satırlarını stdout'a basar, dosyaya yazmaz.

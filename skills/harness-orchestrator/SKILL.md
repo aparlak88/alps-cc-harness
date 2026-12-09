@@ -136,10 +136,10 @@ Uygulama tamamlandığında:
 Spec/Plan onayı öncesi ve PR öncesi birleşik denetimler birincil olarak `agy -p` ile Gemini modelleri üzerinden yürütülür (inceleme, kodu yazan model ailesinden farklı bir aileyle yapılır):
 
 ```bash
-# 1. Spec / Plan İncelemesi (gemini-4-carbon-high — maks. 2 tur full->regression, kayıt: spec-plan-review.json)
+# 1. Spec / Plan İncelemesi (HARNESS_AGY_MODEL_SPEC_PLAN, varsayılan gemini-4-neon-medium/medium — maks. 2 tur full->regression, kayıt: spec-plan-review.json)
 "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind spec-plan --target "docs/superpowers/specs/<spec>.md" --target "docs/superpowers/plans/<plan>.md"
 
-# 2. Birleşik Pre-PR İncelemesi (gemini-4-carbon-high — maks. 2 tur, temizse pr-review-pass.json damgalar)
+# 2. Birleşik Pre-PR İncelemesi (HARNESS_AGY_MODEL_PRE_PR, varsayılan gemini-4-neon-medium/medium — maks. 2 tur, temizse pr-review-pass.json damgalar)
 "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --plan "docs/superpowers/plans/<plan>.md" --allow-file "src/..." --auto-stamp
 ```
 

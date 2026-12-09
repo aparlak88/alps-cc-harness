@@ -391,10 +391,9 @@ def run_external_review(
         use_model = _openrouter_env(workspace, profile["openrouterEnv"])
         use_effort = profile["openrouterEffort"]
     else:
-        use_model = (model or profile["agyModel"]).strip()
-        use_effort = (effort or "").strip()
+        use_model, use_effort = _resolve_agy_model_effort(workspace, kind, model, effort)
         if not use_model or use_model.startswith("-") or use_effort.startswith("-"):
-            return {"status": "error", "reason": "Invalid --model or --effort argument (must not start with '-')"}, 1
+            return {"status": "error", "reason": "Invalid agy model or effort (--model/--effort or HARNESS_AGY_MODEL_*/HARNESS_AGY_EFFORT_*; must not start with '-')"}, 1
 
     if kind == "pre-pr":
         return _run_pre_pr_external_review(
