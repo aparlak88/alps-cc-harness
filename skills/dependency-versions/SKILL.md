@@ -9,6 +9,8 @@ Bağımlılık: `context7@claude-plugins-official` plugin'i (`resolve-library-id
 
 Bu skill, modelin kendi eğitim verisinden hayali, eski veya var olmayan paket sürümleri ve API imzaları uydurmasını engellemek için paket yönetişimi uygular.
 
+**Sıralama:** Yeni bir teknoloji veya ürün seçimi söz konusuysa bu skill, `architecture-tradeoffs` ile 2–3 seçenek sunulup kullanıcı onayı alındıktan **sonra** ve yalnızca **onaylanan seçenek** için çalışır; elenen alternatifler için `context7` sorgusu yapılmaz.
+
 `pre-command-guard.sh` kancası, doğrulanmamış hiçbir 3. parti paketin (`npm install`, `pnpm add`, `dotnet add package`, `uv add` vb.) yüklenmesine izin vermez.
 
 ---

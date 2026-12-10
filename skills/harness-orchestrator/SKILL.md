@@ -36,8 +36,11 @@ Eğer sınıflandırma güven skoru `< 0.80` ise en güvenli yol olan `full_proj
 | :--- | :--- | :--- | :--- | :--- |
 | **`quick_fix` (Trivial)** | Atlanır | `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh quick-fix` (`track.json` + mikro `allowedFiles`) | TDD ile cerrahi düzeltme | Pre-PR & Walkthrough muaf; temiz `git status`, `.md` sözlük kontrolü ve otomatik **tek geçişli (`single-pass`) `pr-auditor`** |
 | **`bug_investigation` (Bugfix)** | Atlanır (`systematic-debugging`) | Kök neden sonrası kısa plan | TDD ile düzeltme | Koşullu `ui-pass.json`, 2 turlu `pr-review-pass.json`, kod donması sonrası Walkthrough, tek geçişli `pr-auditor` |
-| **`small_change` (Standard)** | Atlanır (mimari trade-off yoksa) | Kısa Plan (`<= 5` görev) | SDD veya Inline TDD | Koşullu `ui-pass.json`, 2 turlu `pr-review-pass.json`, kod donması sonrası Walkthrough, tek geçişli `pr-auditor` |
+| **`small_change` (Standard)** | Atlanır (mimari trade-off yoksa; teknoloji seçimi varsa `architecture-tradeoffs` yine zorunlu) | Kısa Plan (`<= 5` görev) | SDD veya Inline TDD | Koşullu `ui-pass.json`, 2 turlu `pr-review-pass.json`, kod donması sonrası Walkthrough, tek geçişli `pr-auditor` |
 | **`full_project` (Architectural)** | Zorunlu (`brainstorming` + `ADR`) | Kapsamlı DDD Planı (`writing-plans`) | SDD (İzole Worktree) | Koşullu `ui-pass.json`, 2 turlu `pr-review-pass.json`, kod donması sonrası Walkthrough, tek geçişli `pr-auditor` |
+
+> [!IMPORTANT]
+> **Önce Seçenekler Kuralı (`architecture-tradeoffs`):** Rota ne olursa olsun (Spec atlanan `small_change` ve `bug_investigation` dahil), bir teknoloji, ürün, kütüphane, altyapı bileşeni veya mimari desen önerilecekse (ör. managed servis değişimi, platform migration) ajan **tek seçenekle gelmez**: 2–3 gerçekçi alternatifi artı/eksi ile sunar ve `AskUserQuestion` ile onay alır. Teknoloji seçimi her zaman bir trade-off sayılır. Onaydan sonra, gerekiyorsa yalnızca onaylanan seçenek için `context7` ile güncel doküman çekilir (`dependency-versions`) ve iş ancak bundan sonra başlar.
 
 > [!IMPORTANT]
 > **PR Sınır Kapıları:**
@@ -125,7 +128,7 @@ Uygulama tamamlandığında:
 ## 8. İki Fazlı `opusplan` (`Planner ↔ Executor`) ve `Workflow` Modu
 
 - **İki Fazlı `opusplan` oturumu (plan modunda Opus Planner ↔ yürütmede Sonnet Executor):**
-  1. **Planner Fazı (Salt-Okunur):** `jev_classify`, kod tabanı keşfi, `jev_check` (`ADR`), `context7` doküman sorguları ve `AskUserQuestion` kararlarını tamamlayıp `Re-plan if:` tetikleyicileriyle `ExitPlanMode` üzerinden yürütmeye devredin.
+  1. **Planner Fazı (Salt-Okunur):** `jev_classify`, kod tabanı keşfi, `jev_check` (`ADR`), 2–3 seçenekli `AskUserQuestion` kararı ve **onaylanan seçenek için** `context7` doküman sorgularını tamamlayıp `Re-plan if:` tetikleyicileriyle `ExitPlanMode` üzerinden yürütmeye devredin.
   2. **Executor Fazı:** İzole `feat/*` dalı/worktree açıp Spec/Plan/kod yazın, `stamp-gate.sh` ve `run-quiet.sh` doğrulamalarını çalıştırın; başarısız doğrulama veya plan dışı karar gereksiniminde `EnterPlanMode` ile Planner'a dönün.
 - **`Workflow` Koruması:** `hooks/hooks.json` (`Agent|Workflow`) `Workflow` betiklerindeki `model:` değerlerini metin taramasıyla denetler; `inherit | haiku | sonnet | opus` dışındaki bir değer görülürse çağrı reddedilir.
 
