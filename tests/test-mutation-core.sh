@@ -732,4 +732,186 @@ P
   assert_json_field "$out" .timeout 1
 }
 
+# --- dotnet-stryker profile: dynamic working directory, {solution}, paths, root, ambiguity ---
+
+# Stub `dotnet`: `stryker --version` fails like Stryker 5.x, `--help` succeeds,
+# a run records cwd + args and emits a Stryker JSON report into --output.
+make_dotnet_stub() { # dir
+  local bin="$1/bin"; mkdir -p "$bin"
+  cat > "$bin/dotnet" <<STUB
+#!/usr/bin/env bash
+[ "\$1" = "stryker" ] || exit 9
+shift
+case "\${1:-}" in
+  --version) echo "Missing value for option 'version'" >&2; exit 1 ;;
+  --help) echo "$1/help-called" >/dev/null; : > "$1/help-called"; exit 0 ;;
+esac
+{ pwd; printf '%s\\n' "\$@"; } > "$1/run-args"
+mkdir -p StrykerOutput/20260101/reports
+cp "$FIX/stryker.json" StrykerOutput/20260101/reports/mutation-report.json
+STUB
+  chmod +x "$bin/dotnet"
+}
+
+make_dotnet_repo() { # slnx-dir-name [sln-name]
+  local r; r="$(make_temp_repo)"
+  local d="$1" sln="${2:-X.slnx}"
+  mkdir -p "$r/$d/src" "$r/$d/tests/Kedo.Testing" "$r/tools"
+  echo '<Solution/>' > "$r/$d/$sln"
+  echo 'class A {}' > "$r/$d/src/A.cs"
+  echo 'class T {}' > "$r/$d/tests/Kedo.Testing/T.cs"
+  echo 'echo' > "$r/tools/readme.txt"
+  git -C "$r" add -A && git -C "$r" commit -qm init
+  git -C "$r" checkout -qb feat/net
+  echo 'class A { int x; }' > "$r/$d/src/A.cs"
+  git -C "$r" add -A && git -C "$r" commit -qm change
+  echo "$r"
+}
+
+test_dotnet_subdir_solution_workdir_and_args() {
+  local r; r="$(make_dotnet_repo backend)"
+  local stub; stub="$(make_temp_repo)"; make_dotnet_stub "$stub"
+  local j; j="$(python3 "$MUT/detect.py" "$r")"
+  assert_json_field "$j" .id dotnet-stryker
+  assert_json_field "$j" ._root "$r/backend"
+  assert_json_field "$j" .timeout 5400
+  local out rc=0
+  out="$(PATH="$stub/bin:$PATH" python3 "$MUT/run.py" --workspace "$r" --base main --threshold 50)" || rc=$?
+  assert_eq 0 "$rc" "run from detected sub-directory succeeds: $out"
+  assert_json_field "$out" .status pass
+  assert_eq "$(cd "$r/backend" && pwd -P)" "$(head -1 "$stub/run-args")" "stryker ran inside backend/"
+  local args; args="$(tail -n +2 "$stub/run-args" | tr '\n' ' ')"
+  assert_contains "$args" "--solution X.slnx"
+  assert_contains "$args" "--mutate src/A.cs"
+  assert_contains "$args" "--mutate !**/tests/**"
+  assert_contains "$args" "--output StrykerOutput"
+  [ ! -e "$r/backend/StrykerOutput" ] || { echo "StrykerOutput must be cleaned inside backend/"; return 1; }
+  [ ! -e "$r/StrykerOutput" ] || { echo "nothing may land in repo root"; return 1; }
+}
+
+test_dotnet_directory_name_is_not_hardcoded() {
+  local r; r="$(make_dotnet_repo server App.sln)"
+  local j; j="$(python3 "$MUT/detect.py" "$r")"
+  assert_json_field "$j" ._root "$r/server"
+  python3 - "$MUT" "$r/server" <<'P'
+import sys
+sys.path.insert(0, sys.argv[1])
+import run
+assert run.find_solution(sys.argv[2], {}) == ("App.sln", None)
+P
+}
+
+test_dotnet_csproj_only_drops_solution_flag() {
+  python3 - "$MUT" <<'P'
+import sys, json, os
+sys.path.insert(0, sys.argv[1])
+import run, detect
+prof = detect.load_profiles()["dotnet-stryker"]
+cmd = run.render_command(prof["run"], ["src/A.cs"], solution=None, exclude=prof["exclude"])
+assert "--solution" not in cmd, cmd
+assert "--mutate src/A.cs" in cmd and "--mutate '!**/tests/**'" in cmd, cmd
+cmd = run.render_command(prof["run"], ["src/A.cs"], solution="X.slnx", exclude=prof["exclude"])
+assert "--solution X.slnx" in cmd, cmd
+assert run.render_command("t {solution}", [], solution="X.sln") == "t X.sln"
+assert run.render_command("t {solution}", []) == "t "
+assert run.render_command("t {exclude:--mutate}", [], exclude=[]) == "t "
+P
+}
+
+test_dotnet_check_uses_help_not_version() {
+  python3 - "$MUT" <<'P'
+import sys
+sys.path.insert(0, sys.argv[1])
+import detect
+chk = detect.load_profiles()["dotnet-stryker"]["check"]
+assert chk == "dotnet stryker --help", chk
+P
+  local r; r="$(make_dotnet_repo backend)"
+  local stub; stub="$(make_temp_repo)"; make_dotnet_stub "$stub"
+  PATH="$stub/bin:$PATH" python3 "$MUT/run.py" --workspace "$r" --base main --threshold 50 >/dev/null || true
+  [ -f "$stub/help-called" ] || { echo "check must invoke --help (stub saw no --help)"; return 1; }
+  # a stub whose --help fails still falls back to needs_llm
+  local bad; bad="$(make_temp_repo)"; mkdir -p "$bad/bin"
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$bad/bin/dotnet"; chmod +x "$bad/bin/dotnet"
+  local out; out="$(PATH="$bad/bin:$PATH" python3 "$MUT/run.py" --workspace "$r" --base main --llm-fallback)"
+  assert_json_field "$out" .status needs_llm
+}
+
+test_workdir_relative_paths_drop_outside_files() {
+  python3 - "$MUT" <<'P'
+import sys, os
+sys.path.insert(0, sys.argv[1])
+import run
+ws = "/repo"
+assert run.workdir_relative(ws, "/repo/backend", ["backend/src/A.cs"]) == ["src/A.cs"]
+assert run.workdir_relative(ws, "/repo/backend", ["backend/src/A.cs", "tools/B.cs", "backendish/C.cs"]) == ["src/A.cs"]
+assert run.workdir_relative(ws, "/repo", ["a/b.cs"]) == ["a/b.cs"]
+cmd = run.render_command("t {repeat:--mutate} {changed_files} {changed_files_space}",
+                         run.workdir_relative(ws, "/repo/backend", ["backend/src/A.cs", "x/Y.cs"]))
+assert cmd == "t --mutate src/A.cs src/A.cs src/A.cs", cmd
+P
+}
+
+test_override_root_selects_deep_directory() {
+  local r; r="$(make_temp_repo)"
+  mkdir -p "$r/src/backend" "$r/.harness"
+  echo '<Solution/>' > "$r/src/backend/Deep.slnx"
+  assert_eq "none" "$(detect_id "$r")" "two levels deep is not auto-detected"
+  echo '{"profile":"dotnet-stryker","root":"src/backend"}' > "$r/.harness/mutation.json"
+  local j; j="$(python3 "$MUT/detect.py" "$r")"
+  assert_json_field "$j" .id dotnet-stryker
+  assert_json_field "$j" ._root "$r/src/backend"
+  assert_json_field "$j" .check "dotnet stryker --help"
+  echo '{"profile":"dotnet-stryker","root":"../outside"}' > "$r/.harness/mutation.json"
+  assert_contains "$(python3 "$MUT/detect.py" "$r")" "escapes"
+  echo '{"profile":"dotnet-stryker","root":"nope"}' > "$r/.harness/mutation.json"
+  assert_contains "$(python3 "$MUT/detect.py" "$r")" "not a directory"
+  echo '{"profile":"dotnet-stryker","root":"/abs"}' > "$r/.harness/mutation.json"
+  assert_contains "$(python3 "$MUT/detect.py" "$r")" "relative"
+}
+
+test_override_without_root_uses_marker_directory() {
+  local r; r="$(make_dotnet_repo backend)"
+  mkdir -p "$r/.harness"
+  echo '{"profile":"dotnet-stryker","timeout":60}' > "$r/.harness/mutation.json"
+  local j; j="$(python3 "$MUT/detect.py" "$r")"
+  assert_json_field "$j" ._root "$r/backend" "override resolves the same directory as marker detection"
+  assert_json_field "$j" .timeout 60
+  assert_json_field "$j" '.exclude[0]' '!**/tests/**'
+}
+
+test_multiple_same_profile_matches_is_explicit_error() {
+  local r; r="$(make_temp_repo)"
+  mkdir -p "$r/backend" "$r/tools"
+  touch "$r/backend/A.slnx" "$r/tools/B.csproj"
+  local j; j="$(python3 "$MUT/detect.py" "$r")"
+  assert_contains "$j" "_error"
+  assert_contains "$j" "matches multiple directories (backend, tools)"
+  assert_contains "$j" '\"root\"'
+  # run surfaces it as an error, never silently picking the first
+  git -C "$r" add -A && git -C "$r" commit -qm init
+  git -C "$r" checkout -qb feat/x
+  echo 'class A {}' > "$r/backend/A.cs"; git -C "$r" add -A && git -C "$r" commit -qm c
+  local out rc=0
+  out="$(python3 "$MUT/run.py" --workspace "$r" --base main)" || rc=$?
+  assert_eq 2 "$rc"
+  assert_json_field "$out" .status error
+  assert_contains "$out" "multiple directories"
+  # root in the override resolves the ambiguity
+  mkdir -p "$r/.harness"
+  echo '{"profile":"dotnet-stryker","root":"backend"}' > "$r/.harness/mutation.json"
+  assert_json_field "$(python3 "$MUT/detect.py" "$r")" ._root "$r/backend"
+  # ambiguity also applies to an override without root
+  echo '{"profile":"dotnet-stryker"}' > "$r/.harness/mutation.json"
+  assert_contains "$(python3 "$MUT/detect.py" "$r")" "matches multiple directories"
+}
+
+test_multi_language_subdirs_keep_first_alphabetical_behavior() {
+  local r; r="$(make_temp_repo)"
+  mkdir -p "$r/backend" "$r/admin"
+  touch "$r/backend/A.slnx"; echo '{}' > "$r/admin/package.json"
+  assert_eq "ts-stryker" "$(detect_id "$r")" "different profiles: first sub-directory (admin) wins, no error"
+}
+
+
 run_tests
