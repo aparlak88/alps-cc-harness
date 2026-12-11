@@ -72,6 +72,12 @@ test_detect_one_level_deep() {
   assert_eq "dotnet-stryker" "$(detect_id "$d")"
 }
 
+test_detect_slnx() {
+  local d; d="$(make_temp_repo)"
+  touch "$d/App.slnx"
+  assert_eq "dotnet-stryker" "$(detect_id "$d")" ".slnx solution is detected"
+}
+
 test_detect_override_precedence() {
   local d; d="$(make_temp_repo)"
   touch "$d/package.json"
