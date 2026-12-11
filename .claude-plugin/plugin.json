@@ -1,6 +1,6 @@
 {
   "name": "alps-cc-harness",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Engineering harness plugin for Claude Code: lifecycle hooks, background daemon, jev calibration, context7 version lock, triple-part canon, clean architecture rules, and mobile diagnostics.",
   "author": {
     "name": "Alparslan Parlak"
