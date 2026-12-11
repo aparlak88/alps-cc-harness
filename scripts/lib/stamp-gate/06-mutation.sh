@@ -15,6 +15,10 @@ cmd_mutation() {
         py_args+=(--reset-rounds)
         shift
         ;;
+      --dry-run)
+        py_args+=(--dry-run)
+        shift
+        ;;
       --threshold)
         [ $# -ge 2 ] || { echo "Error: --threshold requires a number" >&2; exit 1; }
         py_args+=(--threshold "$2")

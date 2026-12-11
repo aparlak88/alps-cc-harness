@@ -176,19 +176,29 @@ def render_command(template, rel_files, solution=None, exclude=None, project=Non
 
 def run_proc(cmd, cwd, timeout):
     """Run one shell command; on timeout kill its whole process group (no stray Stryker).
-    Returns (returncode|None, timed_out)."""
-    p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         text=True, start_new_session=True)
+    Returns (returncode|None, timed_out, combined stdout+stderr)."""
+    p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, errors="replace", start_new_session=True)
     try:
-        p.communicate(timeout=max(1, timeout))
-        return p.returncode, False
+        out, _ = p.communicate(timeout=max(1, timeout))
+        return p.returncode, False, out or ""
     except subprocess.TimeoutExpired:
         try:
             os.killpg(p.pid, signal.SIGKILL)
         except OSError:
             pass
-        p.communicate()
-        return None, True
+        out, _ = p.communicate()
+        return None, True, out or ""
+
+
+def tail_lines(text, n=25):
+    lines = [ln[:300] for ln in (text or "").strip().splitlines()]
+    return lines[-n:]
+
+
+def solution_files(directory):
+    return sorted(os.path.basename(p) for pat in ("*.slnx", "*.sln")
+                  for p in glob.glob(os.path.join(directory, pat)))
 
 
 def _int_field(prof, key, default):
@@ -198,6 +208,31 @@ def _int_field(prof, key, default):
     if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
         return None, "'%s' must be a positive number of seconds" % key
     return int(v), None
+
+
+def config_error(res, args, reason, **kw):
+    """Validation problem found before any tool process started: does not count towards the
+    stamp-gate consecutive-error circuit breaker (errorKind=config)."""
+    res.update(status="error", mode="error", reason=reason, errorKind="config", **kw)
+    return finish(res, args, 2)
+
+
+def _rel(path, start):
+    return os.path.relpath(path, start).replace(os.sep, "/")
+
+
+def unit_spec(root, prof, g, idx, u, exclude):
+    """Command, working directory and log path of one run unit. cwd is the project directory
+    ("project", default) or the root ("root"); every path is made relative to that cwd (the
+    harness-generated paths may contain '..')."""
+    cwd = root if prof.get("unitCwd", "project") == "root" else os.path.join(root, os.path.dirname(u["project"]))
+    unit_out = "%s/%s/%d-%s" % (prof["outputDir"], g["name"], idx, re.sub(
+        r"[^A-Za-z0-9._-]", "_", os.path.splitext(os.path.basename(u["project"]))[0]))
+    cmd = render_command(prof["groupRun"], u["mutate"], exclude=exclude,
+                         project=_rel(os.path.join(root, u["project"]), cwd),
+                         test_projects=[_rel(os.path.join(root, t), cwd) for t in g["testProjects"]],
+                         output=_rel(os.path.join(root, unit_out), cwd))
+    return {"cwd": cwd, "command": cmd, "outputDir": unit_out, "log": unit_out + "/stryker.log"}
 
 
 def run_groups(args, prof, ws, root, files, tool_files):
@@ -212,22 +247,55 @@ def run_groups(args, prof, ws, root, files, tool_files):
                         and out_dir.strip() and prof["report"].startswith(out_dir + "/")):
         err = ("groups need profile fields 'groupRun' and 'outputDir' (report must live under outputDir); "
                "use \"profile\": \"dotnet-stryker\"")
+    if not err and prof.get("unitCwd", "project") not in ("project", "root"):
+        err = "'unitCwd' must be \"project\" or \"root\""
     if err:
-        res.update(status="error", mode="error", reason=err)
-        return finish(res, args, 2)
+        return config_error(res, args, err)
     pl = groups_mod.plan(root, prof, rel_files)
     if "error" in pl:
-        res.update(status="error", mode="error", reason=pl["error"])
-        return finish(res, args, 2)
+        return config_error(res, args, pl["error"])
     res["skippedProjects"] = pl["skippedProjects"]
     res["unmappedFiles"] = pl["unmappedFiles"]
+    exclude = prof.get("exclude") if isinstance(prof.get("exclude"), list) else []
+    allowed = prof.get("allowedExitCodes", [0, 1])
+
+    # Plan every unit and check the solution context BEFORE any process starts.
+    specs = {}
+    for g in pl["groups"]:
+        for idx, u in enumerate(g["units"], 1):
+            sp = unit_spec(root, prof, g, idx, u, exclude)
+            sols = solution_files(sp["cwd"])
+            if sols:
+                where = _rel(sp["cwd"], ws) or "."
+                return config_error(
+                    res, args,
+                    "group %s, project %s: working directory '%s' contains solution file %s, so Stryker switches "
+                    "to solution mode and rejects --project/--test-project. Fix: move the solution file out of "
+                    "that directory, or set \"unitCwd\" (\"project\" = project directory, \"root\" = override "
+                    "root) / \"root\" so the run directory has no .sln/.slnx."
+                    % (g["name"], u["project"], where, ", ".join(sols)))
+            specs[(g["name"], idx)] = sp
+
+    if getattr(args, "dry_run", False):
+        res.update(status="dry_run", mode="dry_run", reason="dry run: nothing was executed",
+                   timeout=None, groups=[
+                       {"name": g["name"], "projects": g["projects"], "testProjects": g["testProjects"],
+                        "reason": g["reason"], "status": "run" if g["units"] else "skipped",
+                        "units": [dict(project=u["project"], files=u["files"],
+                                       cwd=_rel(specs[(g["name"], i)]["cwd"], ws) or ".",
+                                       command=specs[(g["name"], i)]["command"],
+                                       log=_rel(os.path.join(root, specs[(g["name"], i)]["log"]), ws))
+                                  for i, u in enumerate(g["units"], 1)]}
+                       for g in pl["groups"]],
+                   totalTimeout=total_timeout, groupTimeout=group_timeout)
+        return finish(res, args, 0)
+
     cleanup_candidates = [p for p in (prof.get("cleanupPaths") or [])
                           if isinstance(p, str) and p and not os.path.exists(os.path.join(root, p))]
     clean_stale_reports(root, prof["report"])
-    exclude = prof.get("exclude") if isinstance(prof.get("exclude"), list) else []
-    allowed = prof.get("allowedExitCodes", [0, 1])
     started = time.monotonic()
     summaries, results = [], []
+    res["toolRan"] = False
     try:
         for g in pl["groups"]:
             summ = {"name": g["name"], "status": "skipped", "reason": g["reason"], "durationSec": 0,
@@ -245,32 +313,48 @@ def run_groups(args, prof, ws, root, files, tool_files):
                     gr.update(status="error", reason="total timeout (%ds) exhausted before this group ran"
                               % total_timeout)
                     break
-                unit_out = "%s/%s/%d-%s" % (out_dir, g["name"], idx, re.sub(
-                    r"[^A-Za-z0-9._-]", "_", os.path.splitext(os.path.basename(u["project"]))[0]))
-                cmd = render_command(template, u["mutate"], exclude=exclude, project=u["project"],
-                                     test_projects=g["testProjects"], output=unit_out)
-                code, timed_out = run_proc(cmd, root, min(remaining_total, remaining_group))
+                sp = specs[(g["name"], idx)]
+                res["toolRan"] = True
+                code, timed_out, output = run_proc(sp["command"], sp["cwd"],
+                                                   min(remaining_total, remaining_group))
+                log_abs = os.path.join(root, sp["log"])
+                try:
+                    os.makedirs(os.path.dirname(log_abs), exist_ok=True)
+                    with open(log_abs, "w") as fh:
+                        fh.write("$ (cwd: %s)\n$ %s\n\n%s" % (sp["cwd"], sp["command"], output))
+                except OSError:
+                    pass
+                fail = None
                 if timed_out:
                     which = "group timeout (%ss)" % group_timeout if (
                         group_timeout and remaining_group <= remaining_total) else "total timeout (%ss)" % total_timeout
-                    gr.update(status="error", reason="%s exceeded while mutating %s" % (which, u["project"]))
-                    break
-                if code not in allowed:
-                    gr.update(status="error", reason="mutation tool crashed with exit code %s on %s (allowed: %s)"
-                              % (code, u["project"], allowed))
-                    break
-                rep = resolve_report_path(root, unit_out + prof["report"][len(out_dir):])
-                if not rep:
-                    gr.update(status="error", reason="report not produced for %s: %s/**"
-                              % (u["project"], unit_out))
-                    break
-                try:
-                    with open(rep) as fh:
-                        parsed = parsers.parse(prof["parser"], fh.read())
-                except OSError as e:
-                    parsed = {"error": "report not readable: %s" % e}
-                if "error" in parsed:
-                    gr.update(status="error", reason="%s: %s" % (u["project"], parsed["error"]))
+                    fail = "%s exceeded while mutating %s" % (which, u["project"])
+                elif code not in allowed:
+                    fail = "mutation tool crashed with exit code %s on %s (allowed: %s)" % (
+                        code, u["project"], allowed)
+                else:
+                    rep = resolve_report_path(root, sp["outputDir"] + prof["report"][len(out_dir):])
+                    if not rep:
+                        fail = "report not produced for %s: %s/**" % (u["project"], sp["outputDir"])
+                    else:
+                        try:
+                            with open(rep) as fh:
+                                parsed = parsers.parse(prof["parser"], fh.read())
+                        except OSError as e:
+                            parsed = {"error": "report not readable: %s" % e}
+                        if "error" in parsed:
+                            fail = "%s: %s" % (u["project"], parsed["error"])
+                if fail:
+                    # Keep the log for diagnosis outside the work tree: leftover files under
+                    # StrykerOutput would make the next gate run refuse a "dirty" tree.
+                    kept = os.path.join(ws, ".harness", "mutation-logs", g["name"],
+                                        os.path.basename(sp["outputDir"]) + ".log")
+                    try:
+                        os.makedirs(os.path.dirname(kept), exist_ok=True)
+                        shutil.copyfile(log_abs, kept)
+                    except OSError:
+                        kept = log_abs
+                    gr.update(status="error", reason=fail, logFile=_rel(kept, ws), logTail=tail_lines(output))
                     break
                 if parsed.get("no_mutants"):
                     continue
@@ -280,6 +364,8 @@ def run_groups(args, prof, ws, root, files, tool_files):
             summ["durationSec"] = round(time.monotonic() - g_start, 2)
             summ["status"] = gr["status"]
             summ["reason"] = gr.get("reason", "")
+            if gr["status"] == "error":
+                summ["logFile"], summ["logTail"] = gr.get("logFile"), gr.get("logTail", [])
             if gr["status"] == "ok":
                 m = groups_mod.merge([gr])
                 summ.update(killed=m["killed"], timeout=m["timeout"], survived=len(m["survived"]),
@@ -295,8 +381,14 @@ def run_groups(args, prof, ws, root, files, tool_files):
     m = groups_mod.merge(results)
     res.update(killed=m["killed"], timeout=m["timeout"], survived=m["survived"])
     if failed:
+        parts = []
+        for s in failed:
+            parts.append("%s: %s" % (s["name"], s["reason"]))
+            if s.get("logTail"):
+                parts.append("[last %d lines of %s]\n%s" % (len(s["logTail"]), s["logFile"],
+                                                            "\n".join(s["logTail"])))
         res.update(status="error", mode="error", score=None, partialScore=m["score"],
-                   reason="group(s) failed: " + "; ".join("%s: %s" % (s["name"], s["reason"]) for s in failed))
+                   reason="group(s) failed: " + "; ".join(parts))
         return finish(res, args, 2)
     if not m["total"]:
         why = "; ".join("%s: %s" % (s["name"], s["reason"]) for s in summaries if s["reason"])
@@ -309,7 +401,6 @@ def run_groups(args, prof, ws, root, files, tool_files):
                % (m["score"], ">=" if ok else "<", args.threshold, m["killed"] + m["timeout"], m["total"],
                   len([s for s in summaries if s["status"] == "ok"])))
     return finish(res, args, 0 if ok else 1)
-
 
 def resolve_report_path(root, report_pattern):
     full = os.path.join(root, report_pattern)
@@ -362,10 +453,12 @@ def main(argv=None):
     ap.add_argument("--json-out")
     ap.add_argument("--llm-fallback", action="store_true")
     ap.add_argument("--llm-report")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="validate config and print groups/units/commands/cwd; run nothing")
     args = ap.parse_args(argv)
     if not (1 <= args.threshold <= 100):
         return finish(
-            base_result(args, status="error", mode="error",
+            base_result(args, status="error", mode="error", errorKind="config",
                         reason="threshold must be between 1 and 100 (got %s)" % args.threshold),
             args,
             2,
@@ -383,7 +476,7 @@ def main(argv=None):
         res["changedFiles"] = files
         prof = detect_mod.detect(ws)
         if isinstance(prof, dict) and "_error" in prof:
-            res.update(status="error", mode="error", reason=prof["_error"])
+            res.update(status="error", mode="error", reason=prof["_error"], errorKind="config")
             return finish(res, args, 2)
         if prof is not None:
             tool_files_llm = filter_profile_files(ws, files, prof)
@@ -422,7 +515,8 @@ def main(argv=None):
     prof = detect_mod.detect(ws)
     if isinstance(prof, dict) and "_error" in prof:
         return finish(
-            base_result(args, status="error", mode="error", reason=prof["_error"], changedFiles=files),
+            base_result(args, status="error", mode="error", reason=prof["_error"], changedFiles=files,
+                        errorKind="config"),
             args,
             2,
         )
@@ -454,14 +548,14 @@ def main(argv=None):
                     return finish(res, args, 0)
                 return finish(
                     base_result(args, status="error", mode="error", reason=mixed_reason,
-                                changedFiles=files, uncoveredFiles=uncovered),
+                                changedFiles=files, uncoveredFiles=uncovered, errorKind="config"),
                     args,
                     2,
                 )
             try:
-                chk = subprocess.run(prof.get("check", "true"), shell=True, cwd=prof["_root"],
-                                     capture_output=True, text=True, timeout=30)
-                chk_ok = chk.returncode == 0
+                chk_ok = True if args.dry_run else subprocess.run(
+                    prof.get("check", "true"), shell=True, cwd=prof["_root"],
+                    capture_output=True, text=True, timeout=30).returncode == 0
             except subprocess.TimeoutExpired:
                 chk_ok = False
             if not chk_ok:
@@ -484,16 +578,27 @@ def main(argv=None):
     if groups_mod.grouping_enabled(prof):
         return run_groups(args, prof, ws, root, files, tool_files)
     report_pattern = prof["report"]
+    rel_files = workdir_relative(ws, root, tool_files)
+    if args.dry_run:
+        sol_d, sol_err_d = find_solution(root, prof)
+        if sol_err_d and "{solution" in prof["run"]:
+            return finish(base_result(args, status="error", mode="error", reason=sol_err_d,
+                                      changedFiles=tool_files, errorKind="config"), args, 2)
+        excl = prof.get("exclude") if isinstance(prof.get("exclude"), list) else []
+        return finish(base_result(
+            args, status="dry_run", mode="dry_run", tool=prof["id"], changedFiles=tool_files,
+            reason="dry run: nothing was executed",
+            units=[{"cwd": os.path.relpath(root, ws).replace(os.sep, "/"),
+                    "command": render_command(prof["run"], rel_files, solution=sol_d, exclude=excl)}]), args, 0)
     cleanup_candidates = [
         p for p in (prof.get("cleanupPaths") or [])
         if isinstance(p, str) and p and not os.path.exists(os.path.join(root, p))
     ]
     clean_stale_reports(root, report_pattern)
-    rel_files = workdir_relative(ws, root, tool_files)
     solution, sol_err = find_solution(root, prof)
     if sol_err and "{solution" in prof["run"]:
         return finish(base_result(args, status="error", mode="error", reason=sol_err,
-                                  changedFiles=tool_files), args, 2)
+                                  changedFiles=tool_files, errorKind="config"), args, 2)
     exclude = prof.get("exclude")
     if not isinstance(exclude, list):
         exclude = []

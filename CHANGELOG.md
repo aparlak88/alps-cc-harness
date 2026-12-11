@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.0.5
+
+### Fixed
+- **Group mode failed in any repo with a `.sln`/`.slnx` in the run directory.** Stryker 5.x switches to solution mode when the cwd holds a solution file and then rejects `--test-project` ("Test projects cannot be specified when running Stryker in solution context"). Every group ended with `report not produced`.
+  - New override field **`unitCwd`**: `"project"` (default) runs each unit from its source project's directory, `"root"` from the override `root` (1.0.4 layout). `--project`, `--test-project`, `--output` are rewritten relative to that cwd (harness-generated paths may contain `..`, e.g. `--test-project ../../tests/T/T.csproj`; `--mutate` was already project-relative). Why `"project"` is the default: a project directory practically never contains a solution file, so it works for the usual `backend/X.slnx` layout without any config change, while `root` stays available for repos without a solution file.
+  - User-supplied paths are still validated: `..`, absolute paths and globs/symlinks resolving outside `root` are rejected.
+  - If the chosen cwd still contains a `.sln`/`.slnx`, the gate stops **before** starting Stryker with an explicit message (folder, file, how to fix).
+
+### Added
+- **Diagnostics:** the combined stdout/stderr of each Stryker run is written to `StrykerOutput/<group>/<n>-<project>/stryker.log`. On a failed unit the last 25 lines go into the group summary (`logTail`, `logFile`) and into `reason`. Successful runs clean everything with `cleanupPaths`. Failed units' logs are copied to `.harness/mutation-logs/<group>/<n>-<project>.log` (git-excluded) before cleanup, because leaving files under `StrykerOutput` would make the next gate run refuse a "dirty" working tree.
+- **Dry run:** `stamp-gate.sh mutation --dry-run` (runner: `run.py --dry-run`) validates the configuration and prints status `dry_run` with groups, units, each unit's full command, cwd and log path. It starts no tool (not even the availability check) and does not touch stamps, rounds, `consecutiveErrors` or metrics.
+
+### Changed
+- **Circuit breaker:** results carry `errorKind: "config"` for problems found before any tool started (invalid override, unmatched glob, invalid threshold/timeouts, solution-context detection, ambiguous solution/profile, mixed-language files). These still exit 2 / `status: error` but do **not** increment `consecutiveErrors`. Errors after the tool ran (crash, timeout, missing report) count as before; unknown errors count too (fail-safe).
+
+### Example override (`backend/Kedo.slnx`, tests under `backend/tests`)
+```json
+{
+  "profile": "dotnet-stryker",
+  "root": "backend",
+  "skipTrivialProjects": true,
+  "groups": [
+    {"name": "core",
+     "projects": ["src/BuildingBlocks/Kedo.BuildingBlocks/Kedo.BuildingBlocks.csproj"],
+     "testProjects": ["tests/Kedo.UnitTests/Kedo.UnitTests.csproj"]}
+  ]
+}
+```
+Each unit runs as `cd backend/src/BuildingBlocks/Kedo.BuildingBlocks && dotnet stryker --project Kedo.BuildingBlocks.csproj --test-project ../../../tests/Kedo.UnitTests/Kedo.UnitTests.csproj --mutate '**/…' --output ../../../StrykerOutput/core/1-Kedo.BuildingBlocks …`. Check it first with `stamp-gate.sh mutation --dry-run`.
+
+### Notes
+- Not verified against a real dotnet-stryker 5.x install (no .NET SDK in the CI/dev sandbox); the solution-context behaviour is reproduced by a stub modelled on the observed message. Verify the first real run with `--dry-run`, then a normal run.
+
 ## 1.0.4
 
 ### Added (`dotnet-stryker`, opt-in; without the fields below the 1.0.3 behaviour is unchanged)

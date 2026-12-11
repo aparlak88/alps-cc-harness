@@ -35,9 +35,13 @@ def _str_list(value, label):
 def expand(root, patterns):
     """Glob patterns (relative to root, `**` supported) -> sorted unique root-relative files."""
     out = set()
+    real_root = os.path.realpath(root)
     for pat in patterns:
         for p in glob.glob(os.path.join(root, pat), recursive=True):
             if os.path.isfile(p):
+                real = os.path.realpath(p)
+                if real != real_root and not real.startswith(real_root + os.sep):
+                    raise ValueError("path resolves outside the working directory (symlink?): %s" % pat)
                 out.add(_posix(os.path.relpath(p, root)))
     return sorted(out)
 
@@ -247,6 +251,13 @@ def project_triviality(root, csproj_rel):
 
 # ---------------------------------------------------------------------------- planning
 def plan(root, prof, rel_files):
+    try:
+        return _plan(root, prof, rel_files)
+    except ValueError as exc:
+        return {"error": str(exc)}
+
+
+def _plan(root, prof, rel_files):
     """Build the run plan. Returns {"error": str} on invalid config, else
     {groups:[{name,projects,testProjects,units,reason}], skippedProjects, unmappedFiles}."""
     inc, err = _str_list(prof.get("projects"), "'projects'")
