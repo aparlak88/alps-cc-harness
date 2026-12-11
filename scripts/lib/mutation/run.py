@@ -8,11 +8,14 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import detect as detect_mod  # noqa: E402
+import groups as groups_mod  # noqa: E402
 import parsers  # noqa: E402
 
 SRC_EXT = (
@@ -106,7 +109,8 @@ def judge(res, parsed, args):
 
 _PLACEHOLDER_RE = re.compile(
     r"\{changed_files_space\}|\{changed_files\}|\{repeat:([^}]+)\}"
-    r"|\{solution(?::([^}]+))?\}|\{exclude:([^}]+)\}")
+    r"|\{solution(?::([^}]+))?\}|\{exclude:([^}]+)\}"
+    r"|\{project:([^}]+)\}|\{test_project:([^}]+)\}|\{output\}")
 DEFAULT_EXCLUDE = ()
 
 
@@ -136,7 +140,8 @@ def find_solution(root, prof):
     return (names[0] if names else None), None
 
 
-def render_command(template, rel_files, solution=None, exclude=None):
+def render_command(template, rel_files, solution=None, exclude=None, project=None,
+                   test_projects=None, output=None):
     quoted = [shlex.quote(f) for f in rel_files]
     exclude = list(exclude or DEFAULT_EXCLUDE)
     joined_comma = shlex.quote(",".join(rel_files))
@@ -153,6 +158,13 @@ def render_command(template, rel_files, solution=None, exclude=None):
                 return ""
             flag = (match.group(2) or "").strip()
             return ("%s %s" % (flag, shlex.quote(solution))) if flag else shlex.quote(solution)
+        if tok.startswith("{project:"):
+            return "%s %s" % (match.group(4).strip(), shlex.quote(project)) if project else ""
+        if tok.startswith("{test_project:"):
+            flag = match.group(5).strip()
+            return " ".join("%s %s" % (flag, shlex.quote(t)) for t in (test_projects or []))
+        if tok == "{output}":
+            return shlex.quote(output or "")
         if tok.startswith("{exclude:"):
             flag = match.group(3).strip()
             return " ".join("%s %s" % (flag, shlex.quote(str(x))) for x in exclude)
@@ -160,6 +172,143 @@ def render_command(template, rel_files, solution=None, exclude=None):
         return " ".join("%s %s" % (flag, q) for q in quoted)
 
     return _PLACEHOLDER_RE.sub(_replace, template)
+
+
+def run_proc(cmd, cwd, timeout):
+    """Run one shell command; on timeout kill its whole process group (no stray Stryker).
+    Returns (returncode|None, timed_out)."""
+    p = subprocess.Popen(cmd, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, start_new_session=True)
+    try:
+        p.communicate(timeout=max(1, timeout))
+        return p.returncode, False
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        p.communicate()
+        return None, True
+
+
+def _int_field(prof, key, default):
+    v = prof.get(key, default)
+    if v is None:
+        return None, None
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+        return None, "'%s' must be a positive number of seconds" % key
+    return int(v), None
+
+
+def run_groups(args, prof, ws, root, files, tool_files):
+    """Sequential group runs (one Stryker process at a time), weighted report merge."""
+    res = base_result(args, mode="tool", tool=prof["id"], changedFiles=tool_files)
+    rel_files = workdir_relative(ws, root, tool_files)
+    total_timeout, err = _int_field(prof, "timeout", 1800)
+    group_timeout, err2 = _int_field(prof, "groupTimeout", None)
+    err = err or err2
+    template, out_dir = prof.get("groupRun"), prof.get("outputDir")
+    if not err and not (isinstance(template, str) and template.strip() and isinstance(out_dir, str)
+                        and out_dir.strip() and prof["report"].startswith(out_dir + "/")):
+        err = ("groups need profile fields 'groupRun' and 'outputDir' (report must live under outputDir); "
+               "use \"profile\": \"dotnet-stryker\"")
+    if err:
+        res.update(status="error", mode="error", reason=err)
+        return finish(res, args, 2)
+    pl = groups_mod.plan(root, prof, rel_files)
+    if "error" in pl:
+        res.update(status="error", mode="error", reason=pl["error"])
+        return finish(res, args, 2)
+    res["skippedProjects"] = pl["skippedProjects"]
+    res["unmappedFiles"] = pl["unmappedFiles"]
+    cleanup_candidates = [p for p in (prof.get("cleanupPaths") or [])
+                          if isinstance(p, str) and p and not os.path.exists(os.path.join(root, p))]
+    clean_stale_reports(root, prof["report"])
+    exclude = prof.get("exclude") if isinstance(prof.get("exclude"), list) else []
+    allowed = prof.get("allowedExitCodes", [0, 1])
+    started = time.monotonic()
+    summaries, results = [], []
+    try:
+        for g in pl["groups"]:
+            summ = {"name": g["name"], "status": "skipped", "reason": g["reason"], "durationSec": 0,
+                    "projects": g["projects"], "testProjects": g["testProjects"],
+                    "killed": 0, "survived": 0, "timeout": 0, "score": None}
+            summaries.append(summ)
+            if not g["units"]:
+                continue
+            g_start = time.monotonic()
+            gr = {"name": g["name"], "status": "ok", "killed": 0, "timeout": 0, "survived": []}
+            for idx, u in enumerate(g["units"], 1):
+                remaining_total = total_timeout - (time.monotonic() - started)
+                remaining_group = (group_timeout - (time.monotonic() - g_start)) if group_timeout else remaining_total
+                if remaining_total <= 0:
+                    gr.update(status="error", reason="total timeout (%ds) exhausted before this group ran"
+                              % total_timeout)
+                    break
+                unit_out = "%s/%s/%d-%s" % (out_dir, g["name"], idx, re.sub(
+                    r"[^A-Za-z0-9._-]", "_", os.path.splitext(os.path.basename(u["project"]))[0]))
+                cmd = render_command(template, u["mutate"], exclude=exclude, project=u["project"],
+                                     test_projects=g["testProjects"], output=unit_out)
+                code, timed_out = run_proc(cmd, root, min(remaining_total, remaining_group))
+                if timed_out:
+                    which = "group timeout (%ss)" % group_timeout if (
+                        group_timeout and remaining_group <= remaining_total) else "total timeout (%ss)" % total_timeout
+                    gr.update(status="error", reason="%s exceeded while mutating %s" % (which, u["project"]))
+                    break
+                if code not in allowed:
+                    gr.update(status="error", reason="mutation tool crashed with exit code %s on %s (allowed: %s)"
+                              % (code, u["project"], allowed))
+                    break
+                rep = resolve_report_path(root, unit_out + prof["report"][len(out_dir):])
+                if not rep:
+                    gr.update(status="error", reason="report not produced for %s: %s/**"
+                              % (u["project"], unit_out))
+                    break
+                try:
+                    with open(rep) as fh:
+                        parsed = parsers.parse(prof["parser"], fh.read())
+                except OSError as e:
+                    parsed = {"error": "report not readable: %s" % e}
+                if "error" in parsed:
+                    gr.update(status="error", reason="%s: %s" % (u["project"], parsed["error"]))
+                    break
+                if parsed.get("no_mutants"):
+                    continue
+                gr["killed"] += parsed["killed"]
+                gr["timeout"] += parsed["timeout"]
+                gr["survived"].extend(parsed["survived"])
+            summ["durationSec"] = round(time.monotonic() - g_start, 2)
+            summ["status"] = gr["status"]
+            summ["reason"] = gr.get("reason", "")
+            if gr["status"] == "ok":
+                m = groups_mod.merge([gr])
+                summ.update(killed=m["killed"], timeout=m["timeout"], survived=len(m["survived"]),
+                            score=m["score"])
+                if not m["total"]:
+                    summ["reason"] = "no mutants (0) in changed files"
+            results.append(gr)
+    finally:
+        clean_stale_reports(root, prof["report"])
+        clean_artifact_paths(root, cleanup_candidates)
+    res["groups"] = summaries
+    failed = [s for s in summaries if s["status"] == "error"]
+    m = groups_mod.merge(results)
+    res.update(killed=m["killed"], timeout=m["timeout"], survived=m["survived"])
+    if failed:
+        res.update(status="error", mode="error", score=None, partialScore=m["score"],
+                   reason="group(s) failed: " + "; ".join("%s: %s" % (s["name"], s["reason"]) for s in failed))
+        return finish(res, args, 2)
+    if not m["total"]:
+        why = "; ".join("%s: %s" % (s["name"], s["reason"]) for s in summaries if s["reason"])
+        res.update(status="skipped", mode="skipped", score=None, killed=0, timeout=0, survived=[],
+                   reason="no mutatable code in changed files (0 mutants)" + (" - " + why if why else ""))
+        return finish(res, args, 0)
+    ok = m["score"] >= args.threshold
+    res.update(score=m["score"], status="pass" if ok else "fail",
+               reason="weighted score %.2f %s threshold %s (%d/%d mutants over %d group(s))"
+               % (m["score"], ">=" if ok else "<", args.threshold, m["killed"] + m["timeout"], m["total"],
+                  len([s for s in summaries if s["status"] == "ok"])))
+    return finish(res, args, 0 if ok else 1)
 
 
 def resolve_report_path(root, report_pattern):
@@ -332,6 +481,8 @@ def main(argv=None):
         return finish(base_result(args, reason=reason, changedFiles=files), args, 0)
 
     root = prof["_root"]
+    if groups_mod.grouping_enabled(prof):
+        return run_groups(args, prof, ws, root, files, tool_files)
     report_pattern = prof["report"]
     cleanup_candidates = [
         p for p in (prof.get("cleanupPaths") or [])
