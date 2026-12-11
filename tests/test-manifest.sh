@@ -8,7 +8,7 @@ test_claude_plugin_manifest() {
   local manifest="$REPO_ROOT/.claude-plugin/plugin.json"
   [ -f "$manifest" ] || { echo ".claude-plugin/plugin.json does not exist" >&2; return 1; }
   assert_json_field "$manifest" ".name" "alps-cc-harness"
-  assert_json_field "$manifest" ".version" "1.0.1"
+  assert_json_field "$manifest" ".version" "1.0.2"
   [ ! -e "$REPO_ROOT/plugin.json" ] || { echo "root plugin.json must not exist" >&2; return 1; }
   [ ! -e "$REPO_ROOT/hooks.json" ] || { echo "root hooks.json must not exist" >&2; return 1; }
 }
