@@ -28,12 +28,20 @@ while [ $# -gt 0 ]; do
   esac
 done
 stem="$(basename "$proj" .csproj)"
+# Real Stryker 5.x: a .sln/.slnx in the cwd forces solution mode, which rejects --test-project.
+if [ "${#tests[@]}" -gt 0 ] && ls ./*.sln ./*.slnx >/dev/null 2>&1; then
+  echo "cwd=$(pwd)" >> "$STUB_DIR/solution-context.log"
+  echo "Test projects cannot be specified when running Stryker in solution context." >&2
+  exit 1
+fi
 if ! mkdir "$STUB_DIR/lock" 2>/dev/null; then echo "OVERLAP $stem" >> "$STUB_DIR/calls.log"; fi
-echo "start $stem $(python3 -c 'import time;print(time.time())') tests=${tests[*]}" >> "$STUB_DIR/calls.log"
+echo "start $stem $(python3 -c 'import time;print(time.time())') tests=${tests[*]} proj=$proj cwd=$(pwd)" >> "$STUB_DIR/calls.log"
 [ -f "$STUB_DIR/sleep/$stem" ] && sleep "$(cat "$STUB_DIR/sleep/$stem")" || sleep 0.3
 echo "end $stem $(python3 -c 'import time;print(time.time())') out=$out" >> "$STUB_DIR/calls.log"
 if [ ! -f "$STUB_DIR/fail/$stem" ]; then
   mkdir -p "$out/reports"; cp "$STUB_DIR/reports/$stem.json" "$out/reports/mutation-report.json"
+else
+  echo "stryker: initial test run failed (boom-$stem)" >&2
 fi
 rmdir "$STUB_DIR/lock" 2>/dev/null || true
 exit 0
@@ -126,9 +134,9 @@ assert [e[0] for e in ev] == ["start", "end", "start", "end"], ev
 assert float(ev[1][2]) <= float(ev[2][2]), "second group started before first ended"
 P
   # multiple test projects -> repeated --test-project; each group has its own output dir
-  assert_contains "$(grep '^start Pers' "$stub/calls.log")" "tests=tests/Integ/Integ.csproj tests/Unit/Unit.csproj"
-  assert_contains "$(grep '^end Core' "$stub/calls.log")" "out=StrykerOutput/core/"
-  assert_contains "$(grep '^end Pers' "$stub/calls.log")" "out=StrykerOutput/persistence/"
+  assert_contains "$(grep '^start Pers' "$stub/calls.log")" "tests=../../tests/Integ/Integ.csproj ../../tests/Unit/Unit.csproj"
+  assert_contains "$(grep '^end Core' "$stub/calls.log")" "out=../../StrykerOutput/core/"
+  assert_contains "$(grep '^end Pers' "$stub/calls.log")" "out=../../StrykerOutput/persistence/"
   [ ! -e "$r/backend/StrykerOutput" ] || { echo "StrykerOutput must be cleaned"; return 1; }
 }
 
@@ -372,6 +380,175 @@ assert cmd == ("s --project src/A/A.csproj --test-project t/U.csproj --test-proj
                "--mutate '**/A.cs' --mutate '!**/tests/**' --output StrykerOutput/g/1-A"), cmd
 assert run.render_command("x {project:--project}|{output}", []) == "x |''"
 P
+}
+
+# --- 1.0.5: solution context, diagnostics, dry-run, counters -------------------------------
+
+make_slnx_repo() { # backend/X.slnx at the root dir, projects below it
+  local r; r="$(make_temp_repo)"
+  mkdir -p "$r/backend/src/A" "$r/backend/tests/T" "$r/.harness"
+  echo '<Solution/>' > "$r/backend/X.slnx"
+  echo '<Project/>' > "$r/backend/src/A/A.csproj"; echo '<Project/>' > "$r/backend/tests/T/T.csproj"
+  echo 'public class A { public int F(int x) { return x + 1; } }' > "$r/backend/src/A/A.cs"
+  git -C "$r" add -A && git -C "$r" commit -qm init
+  git -C "$r" checkout -qb feat
+  echo '// c' >> "$r/backend/src/A/A.cs"
+  git -C "$r" add -A && git -C "$r" commit -qm change
+  echo "$r"
+}
+SLNX_CFG='{"profile":"dotnet-stryker","root":"backend","groups":[{"name":"g","projects":["src/A/A.csproj"],"testProjects":["tests/T/T.csproj"]}]}'
+
+test_unit_runs_from_project_dir_outside_solution_context() {
+  local r; r="$(make_slnx_repo)"
+  local stub; stub="$(make_temp_repo)"; make_group_stub "$stub"; mk_report "$stub/reports/A.json" 9 1
+  write_groups_override "$r" "$SLNX_CFG"
+  local out rc=0
+  out="$(run_gate "$r" "$stub")" || rc=$?
+  assert_eq 0 "$rc" "must not hit solution context: $out"
+  assert_json_field "$out" .status pass
+  assert_json_field "$out" .score 90
+  [ ! -e "$stub/solution-context.log" ] || { echo "stryker ran in solution context"; return 1; }
+  local line; line="$(grep '^start A ' "$stub/calls.log")"
+  assert_contains "$line" "cwd=$(cd "$r/backend/src/A" && pwd -P)"
+  assert_contains "$line" "proj=A.csproj"
+  assert_contains "$line" "tests=../../tests/T/T.csproj"
+  assert_contains "$(grep '^end A ' "$stub/calls.log")" "out=../../StrykerOutput/g/1-A"
+  [ ! -e "$r/backend/StrykerOutput" ] || { echo "StrykerOutput must be cleaned on success (logs included)"; return 1; }
+}
+
+test_unit_cwd_root_in_solution_dir_is_explicit_config_error() {
+  local r; r="$(make_slnx_repo)"
+  local stub; stub="$(make_temp_repo)"; make_group_stub "$stub"; mk_report "$stub/reports/A.json" 1 0
+  write_groups_override "$r" '{"profile":"dotnet-stryker","root":"backend","unitCwd":"root","groups":[{"name":"g","projects":["src/A/A.csproj"],"testProjects":["tests/T/T.csproj"]}]}'
+  local out rc=0
+  out="$(run_gate "$r" "$stub")" || rc=$?
+  assert_eq 2 "$rc"
+  assert_json_field "$out" .status error
+  assert_json_field "$out" .errorKind config
+  assert_contains "$(echo "$out" | jq -r .reason)" "backend"
+  assert_contains "$(echo "$out" | jq -r .reason)" "X.slnx"
+  assert_contains "$(echo "$out" | jq -r .reason)" "unitCwd"
+  [ ! -e "$stub/calls.log" ] || { echo "stryker must not start"; return 1; }
+  # a solution file inside the project directory is detected too (default unitCwd)
+  write_groups_override "$r" "$SLNX_CFG"
+  echo '<Solution/>' > "$r/backend/src/A/Local.sln"
+  rc=0; out="$(run_gate "$r" "$stub")" || rc=$?
+  assert_eq 2 "$rc"
+  assert_contains "$(echo "$out" | jq -r .reason)" "backend/src/A"
+  assert_contains "$(echo "$out" | jq -r .reason)" "Local.sln"
+  [ ! -e "$stub/calls.log" ] || { echo "stryker must not start"; return 1; }
+}
+
+test_unit_cwd_root_keeps_104_layout_without_solution_file() {
+  local r; r="$(make_slnx_repo)"; rm "$r/backend/X.slnx"
+  git -C "$r" add -A && git -C "$r" commit -qm "no sln" -q
+  local stub; stub="$(make_temp_repo)"; make_group_stub "$stub"; mk_report "$stub/reports/A.json" 4 0
+  write_groups_override "$r" '{"profile":"dotnet-stryker","root":"backend","unitCwd":"root","groups":[{"name":"g","projects":["src/A/A.csproj"],"testProjects":["tests/T/T.csproj"]}]}'
+  local out rc=0
+  out="$(run_gate "$r" "$stub")" || rc=$?
+  assert_eq 0 "$rc" "$out"
+  assert_contains "$(grep '^start A ' "$stub/calls.log")" "tests=tests/T/T.csproj proj=src/A/A.csproj"
+  assert_contains "$(grep '^end A ' "$stub/calls.log")" "out=StrykerOutput/g/1-A"
+  write_groups_override "$r" '{"profile":"dotnet-stryker","root":"backend","unitCwd":"sideways","groups":[{"name":"g","projects":["src/A/A.csproj"],"testProjects":["tests/T/T.csproj"]}]}'
+  rc=0; out="$(run_gate "$r" "$stub")" || rc=$?
+  assert_eq 2 "$rc"; assert_contains "$(echo "$out" | jq -r .reason)" "unitCwd"
+}
+
+test_user_paths_stay_inside_root_but_generated_dotdot_is_fine() {
+  local r; r="$(make_slnx_repo)"
+  mkdir -p "$r/outside"; echo '<Project/>' > "$r/outside/Out.csproj"
+  ln -s "$r/outside" "$r/backend/tests/link"
+  local stub; stub="$(make_temp_repo)"; make_group_stub "$stub"; mk_report "$stub/reports/A.json" 1 0
+  local cfg out rc
+  for cfg in \
+    '"projects":["src/A/A.csproj"],"testProjects":["../outside/Out.csproj"]' \
+    '"projects":["src/A/A.csproj"],"testProjects":["tests/../../outside/Out.csproj"]' \
+    '"projects":["src/A/A.csproj"],"testProjects":["tests/link/Out.csproj"]' \
+    '"projects":["/etc/*.csproj"],"testProjects":["tests/T/T.csproj"]'; do
+    write_groups_override "$r" "{\"profile\":\"dotnet-stryker\",\"root\":\"backend\",\"groups\":[{\"name\":\"g\",$cfg}]}"
+    rc=0; out="$(run_gate "$r" "$stub")" || rc=$?
+    assert_eq 2 "$rc" "must reject: $cfg -> $out"
+    assert_json_field "$out" .errorKind config
+  done
+  [ ! -e "$stub/calls.log" ] || { echo "no run on rejected paths"; return 1; }
+  python3 - "$MUT" <<'P'
+import sys
+sys.path.insert(0, sys.argv[1])
+import run
+g = {"name": "g", "testProjects": ["tests/T/T.csproj", "tests/U/U.csproj"]}
+u = {"project": "src/B/A/A.csproj", "mutate": ["**/X.cs"]}
+prof = {"unitCwd": "project", "outputDir": "StrykerOutput", "groupRun": "s {project:--project} {test_project:--test-project} {repeat:--mutate} --output {output}"}
+sp = run.unit_spec("/r", prof, g, 1, u, [])
+assert sp["cwd"] == "/r/src/B/A", sp
+assert sp["command"] == "s --project A.csproj --test-project ../../../tests/T/T.csproj --test-project ../../../tests/U/U.csproj --mutate '**/X.cs' --output ../../../StrykerOutput/g/1-A", sp["command"]
+sp = run.unit_spec("/r", dict(prof, unitCwd="root"), g, 1, u, [])
+assert sp["cwd"] == "/r" and "--project src/B/A/A.csproj" in sp["command"] and "--output StrykerOutput/g/1-A" in sp["command"]
+P
+}
+
+test_failure_reports_stderr_tail_and_keeps_log() {
+  local r; r="$(make_slnx_repo)"
+  local stub; stub="$(make_temp_repo)"; make_group_stub "$stub"; : > "$stub/fail/A"
+  write_groups_override "$r" "$SLNX_CFG"
+  local out rc=0
+  out="$(run_gate "$r" "$stub")" || rc=$?
+  assert_eq 2 "$rc"
+  assert_json_field "$out" .status error
+  assert_json_field "$out" '.errorKind // "tool"' tool
+  assert_contains "$(echo "$out" | jq -r .reason)" "boom-A"
+  assert_contains "$(echo "$out" | jq -r '.groups[0].logTail | join("\n")')" "boom-A"
+  local log; log="$r/$(echo "$out" | jq -r '.groups[0].logFile')"
+  assert_contains "$log" ".harness/mutation-logs/g/1-A.log"
+  [ ! -e "$r/backend/StrykerOutput" ] || { echo "StrykerOutput cleaned even on failure (log copied under .harness)"; return 1; }
+  assert_contains "$(cat "$log")" "boom-A"
+  [ -z "$(git -C "$r" status --porcelain | grep -v "\.harness")" ] || { echo "work tree must stay clean after a failed run"; return 1; }
+}
+
+test_dry_run_prints_plan_and_runs_nothing() {
+  local r; r="$(make_slnx_repo)"
+  local stub; stub="$(make_temp_repo)"; make_group_stub "$stub"; mk_report "$stub/reports/A.json" 1 0
+  write_groups_override "$r" "$SLNX_CFG"
+  local out rc=0
+  out="$(run_gate "$r" "$stub" --dry-run)" || rc=$?
+  assert_eq 0 "$rc" "$out"
+  assert_json_field "$out" .status dry_run
+  assert_json_field "$out" '.groups[0].units[0].cwd' "backend/src/A"
+  assert_contains "$(echo "$out" | jq -r '.groups[0].units[0].command')" "--test-project ../../tests/T/T.csproj"
+  assert_contains "$(echo "$out" | jq -r '.groups[0].units[0].command')" "--project A.csproj"
+  assert_contains "$(echo "$out" | jq -r '.groups[0].units[0].log')" "stryker.log"
+  [ ! -e "$stub/calls.log" ] && [ ! -e "$r/backend/StrykerOutput" ] || { echo "dry-run must run nothing"; return 1; }
+  # config problems are reported by dry-run as well
+  write_groups_override "$r" '{"profile":"dotnet-stryker","root":"backend","groups":[{"name":"g","projects":["src/Nope/*.csproj"],"testProjects":["tests/T/T.csproj"]}]}'
+  rc=0; out="$(run_gate "$r" "$stub" --dry-run)" || rc=$?
+  assert_eq 2 "$rc"; assert_json_field "$out" .status error
+}
+
+test_stamp_gate_dry_run_and_error_counters() {
+  local gate="$REPO_ROOT/scripts/stamp-gate.sh"
+  export HARNESS_DISABLE_DAEMON=1
+  local r; r="$(make_slnx_repo)"; git -C "$r" branch -m feat 2>/dev/null || true
+  local stub; stub="$(make_temp_repo)"; make_group_stub "$stub"; mk_report "$stub/reports/A.json" 5 0
+  local rounds="$r/.harness/state/feat/mutation-rounds.json"
+  g() { PATH="$stub/bin:$PATH" STUB_DIR="$stub" "$gate" mutation --workspace "$r" "$@"; }
+  # dry-run: no state at all
+  write_groups_override "$r" "$SLNX_CFG"
+  local out rc=0
+  out="$(g --dry-run)" || rc=$?
+  assert_eq 0 "$rc" "$out"; assert_json_field "$out" .status dry_run
+  [ ! -e "$rounds" ] && [ ! -e "$stub/calls.log" ] || { echo "dry-run must not touch counters or run"; return 1; }
+  # config errors (x4 > breaker limit) never consume the counter
+  write_groups_override "$r" '{"profile":"dotnet-stryker","root":"backend","groups":[{"name":"g","projects":["src/Nope/*.csproj"],"testProjects":["tests/T/T.csproj"]}]}'
+  local i
+  for i in 1 2 3 4; do rc=0; out="$(g)" || rc=$?; assert_eq 2 "$rc" "config error #$i is plain exit 2: $out"; done
+  assert_json_field "$rounds" .consecutiveErrors 0
+  assert_json_field "$rounds" .circuitBreakerTripped false
+  # real tool errors do count
+  write_groups_override "$r" "$SLNX_CFG"; : > "$stub/fail/A"
+  rc=0; out="$(g)" || rc=$?
+  assert_eq 2 "$rc"; assert_json_field "$rounds" .consecutiveErrors 1
+  # and recovery resets
+  rm "$stub/fail/A"; rc=0; out="$(g)" || rc=$?
+  assert_eq 0 "$rc" "$out"; assert_json_field "$rounds" .consecutiveErrors 0
 }
 
 run_tests

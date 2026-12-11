@@ -1,4 +1,4 @@
-# Alps CC Engineering Harness (`alps-cc-harness` — `v1.0.4`)
+# Alps CC Engineering Harness (`alps-cc-harness` — `v1.0.5`)
 
 Claude Code ortamı için kurumsal düzeyde deterministik mühendislik harness eklentisi.
 
@@ -295,6 +295,8 @@ flowchart TD
   ]
 }
 ```
+
+- **Mutasyon Grupları: Çözüm Bağlamı, Tanı ve `--dry-run` (v1.0.5):** Stryker 5.x, çalışma klasöründe `.sln`/`.slnx` görürse çözüm moduna geçer ve `--test-project` kabul etmez. Bu yüzden her grup birimi varsayılan olarak kaynak projenin kendi klasöründen koşar (`"unitCwd": "project"`); `--project`, `--test-project`, `--output` yolları o klasöre göre otomatik üretilir (`../../tests/T/T.csproj` gibi `..` içerebilir, kullanıcı yapılandırmasındaki `..` / kök dışı yollar yine reddedilir). `"unitCwd": "root"` 1.0.4 düzenini (override `root` klasörü) korur. Seçilen klasörde hâlâ çözüm dosyası varsa Stryker başlamadan klasör/dosya/çözüm yolu içeren açık hata verilir. Her koşunun stdout+stderr çıktısı `StrykerOutput/<grup>/<n>-<proje>/stryker.log` dosyasına yazılır; hata olursa son 25 satır `reason` ve grup özetine (`logTail`, `logFile`) eklenir ve log git dışı `.harness/mutation-logs/<grup>/<n>-<proje>.log` yoluna kopyalanır (`StrykerOutput` yine temizlenir; aksi halde bırakılan dosyalar sonraki koşuda "kirli ağaç" hatası verirdi). `stamp-gate.sh mutation --dry-run` yapılandırmayı doğrular ve her birim için komut, cwd ve log yolunu basar; Stryker'ı, kontrol komutunu, damgaları, tur/hata sayaçlarını ve metrikleri çalıştırmaz/değiştirmez. **Devre kesici:** araç başlamadan bulunan yapılandırma hataları (geçersiz override, eşleşmeyen glob, çözüm bağlamı vb.; JSON'da `errorKind: "config"`) `consecutiveErrors` sayacını artırmaz; araç çalıştıktan sonraki gerçek hatalar (çökme, timeout, rapor yok) artırır. Gerçek dotnet-stryker 5.x ile doğrulanmadı (testler stub kullanır); ilk gerçek koşudan önce `--dry-run` önerilir.
 
 - **Retro ve Mutant Belleği:** `stamp-gate.sh retro [--last N] [--out FILE]` metrik kayıtlarından Markdown retro raporu (kapı FAIL oranları, `exit 43` sayısı, skipped/llm payı, hayatta kalan mutatörler, **PROPOSED harness changes**, **Eşik kalibrasyonu önerisi** ve başarılı `mode: llm` koşuları için **Taslak mutasyon profili önerisi**) üretir; `lessons-suggest` tekrar eden mutantlar için TDD ipuçları önerir. Yalnızca öneri/stdout üretir; `.harness/mutation.json`, hook, guard ve kurallar asla otomatik değişmez — onaylanan öneriler `harness-retro` skill'iyle normal feature dalı + PR akışından geçer.
 - **On-Demand Uzman Alt Ajanlar (`canon-auditor` & `security-reviewer`):** Zorunlu PR kapısından çıkarılmıştır; derin Pre-Spec/Pre-Plan, `entropy-sweep` veya özel güvenlik/kanon denetimleri için isteğe bağlı (**on-demand**) olarak çağrılır.

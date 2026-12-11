@@ -62,6 +62,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_mut.add_argument("--threshold", default="70")
     p_mut.add_argument("--llm-report", default="")
     p_mut.add_argument("--reset-rounds", action="store_true")
+    p_mut.add_argument("--dry-run", action="store_true")
 
     p_less = sub.add_parser("lessons-suggest")
     p_less.add_argument("--workspace", default=".")
@@ -226,6 +227,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             threshold=args.threshold,
             llm_report=args.llm_report,
             reset_rounds=args.reset_rounds,
+            dry_run=args.dry_run,
         )
         if out_text:
             print(out_text)

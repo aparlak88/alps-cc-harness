@@ -78,11 +78,15 @@ def _write_mutation_rounds(state_dir: Path, branch: str, st: dict[str, Any], las
     atomic_write_json(state_dir, MUTATION_ROUNDS_FILE, payload)
 
 
-def _run_mutation_tool(workspace: Path, base: str, threshold: str, llm_report: str) -> tuple[dict[str, Any], int]:
+def _run_mutation_tool(
+    workspace: Path, base: str, threshold: str, llm_report: str, dry_run: bool = False
+) -> tuple[dict[str, Any], int]:
     """Invoke ``scripts/lib/mutation/run.py``; return ``(result_json, exit_code)``."""
     runner = PLUGIN_ROOT / "scripts" / "lib" / "mutation" / "run.py"
     cmd = [sys.executable, "-B", str(runner), "--workspace", str(workspace), "--base", base, "--threshold", threshold]
     cmd += ["--llm-report", llm_report] if llm_report else ["--llm-fallback"]
+    if dry_run:
+        cmd.append("--dry-run")
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     except subprocess.TimeoutExpired:
@@ -93,7 +97,9 @@ def _run_mutation_tool(workspace: Path, base: str, threshold: str, llm_report: s
         res = json.loads(proc.stdout)
     except ValueError:
         res = None
-    if not isinstance(res, dict) or res.get("status") not in ("pass", "fail", "skipped", "needs_llm", "error"):
+    if not isinstance(res, dict) or res.get("status") not in (
+        "pass", "fail", "skipped", "needs_llm", "error", "dry_run"
+    ):
         reason = (proc.stderr or proc.stdout or "mutation runner produced no valid result").strip()[:300]
         return {"status": "error", "reason": reason}, 2
     return res, proc.returncode
@@ -105,6 +111,7 @@ def mutation_gate_run(
     threshold: str = "70",
     llm_report: str = "",
     reset_rounds: bool = False,
+    dry_run: bool = False,
 ) -> tuple[int, str, str]:
     """Run the mutation gate; stamp ``mutation.json`` on pass/skipped; enforce the 2-round circuit breaker.
 
@@ -117,6 +124,12 @@ def mutation_gate_run(
         return 1, "", f"Error: mutation --threshold must be a number (got '{threshold}')"
     if llm_report and not Path(llm_report).is_absolute():
         llm_report = str((workspace / llm_report).resolve())
+
+    if dry_run:
+        # Read-only: validates config and prints groups/units/commands/cwd. Touches no stamp, round
+        # counter, consecutive-error counter or metrics, and starts no mutation tool.
+        res, rc = _run_mutation_tool(workspace, _resolve_base_branch(workspace) or "main", threshold, "", dry_run=True)
+        return (0 if res.get("status") == "dry_run" else (rc or 2)), json.dumps(res, indent=2, ensure_ascii=False), ""
 
     live_head = get_head_oid(workspace)
     if live_head == "UNBORN":
@@ -201,6 +214,11 @@ def mutation_gate_run(
             else:
                 rc = 1
                 notice = "Mutation gate FAIL: strengthen tests for survived mutants (one fix round remains)."
+        elif status == "error" and res.get("errorKind") == "config":
+            # Validation problem (bad override, unmatched glob, solution context...) found before the
+            # tool ran: the user is still tuning the setup, so no counter is consumed.
+            rc = 2
+            notice = "Mutation configuration error (not counted towards the circuit breaker): fix .harness/mutation.json."
         elif status == "error":
             st["consecutiveErrors"] += 1
             rc = 2
