@@ -104,11 +104,41 @@ def judge(res, parsed, args):
     return 0 if ok else 1
 
 
-_PLACEHOLDER_RE = re.compile(r"\{changed_files_space\}|\{changed_files\}|\{repeat:([^}]+)\}")
+_PLACEHOLDER_RE = re.compile(
+    r"\{changed_files_space\}|\{changed_files\}|\{repeat:([^}]+)\}"
+    r"|\{solution(?::([^}]+))?\}|\{exclude:([^}]+)\}")
+DEFAULT_EXCLUDE = ()
 
 
-def render_command(template, rel_files):
+def workdir_relative(ws, root, files):
+    """Repo-relative paths -> paths relative to the tool working directory `root`;
+    files outside `root` are dropped."""
+    root_abs = os.path.abspath(root)
+    out = []
+    for f in files:
+        f_abs = os.path.abspath(os.path.join(ws, f))
+        if f_abs == root_abs or f_abs.startswith(root_abs + os.sep):
+            out.append(os.path.relpath(f_abs, root_abs))
+    return out
+
+
+def find_solution(root, prof):
+    """Solution file (.slnx/.sln) of the working directory: override `solution` field,
+    else the single match. Returns (name|None, error|None)."""
+    explicit = prof.get("solution")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit, None
+    names = sorted(os.path.basename(p) for pat in ("*.slnx", "*.sln")
+                   for p in glob.glob(os.path.join(root, pat)))
+    if len(names) > 1:
+        return None, ("multiple solution files in %s (%s); set \"solution\" in .harness/mutation.json"
+                      % (root, ", ".join(names)))
+    return (names[0] if names else None), None
+
+
+def render_command(template, rel_files, solution=None, exclude=None):
     quoted = [shlex.quote(f) for f in rel_files]
+    exclude = list(exclude or DEFAULT_EXCLUDE)
     joined_comma = shlex.quote(",".join(rel_files))
     joined_space = " ".join(quoted)
 
@@ -118,6 +148,14 @@ def render_command(template, rel_files):
             return joined_comma
         if tok == "{changed_files_space}":
             return joined_space
+        if tok.startswith("{solution"):
+            if not solution:
+                return ""
+            flag = (match.group(2) or "").strip()
+            return ("%s %s" % (flag, shlex.quote(solution))) if flag else shlex.quote(solution)
+        if tok.startswith("{exclude:"):
+            flag = match.group(3).strip()
+            return " ".join("%s %s" % (flag, shlex.quote(str(x))) for x in exclude)
         flag = match.group(1).strip()
         return " ".join("%s %s" % (flag, q) for q in quoted)
 
@@ -300,8 +338,15 @@ def main(argv=None):
         if isinstance(p, str) and p and not os.path.exists(os.path.join(root, p))
     ]
     clean_stale_reports(root, report_pattern)
-    rel_files = [os.path.relpath(os.path.join(ws, f), root) for f in tool_files]
-    cmd = render_command(prof["run"], rel_files)
+    rel_files = workdir_relative(ws, root, tool_files)
+    solution, sol_err = find_solution(root, prof)
+    if sol_err and "{solution" in prof["run"]:
+        return finish(base_result(args, status="error", mode="error", reason=sol_err,
+                                  changedFiles=tool_files), args, 2)
+    exclude = prof.get("exclude")
+    if not isinstance(exclude, list):
+        exclude = []
+    cmd = render_command(prof["run"], rel_files, solution=solution, exclude=exclude)
     res = base_result(args, mode="tool", tool=prof["id"], changedFiles=tool_files)
     try:
         try:
