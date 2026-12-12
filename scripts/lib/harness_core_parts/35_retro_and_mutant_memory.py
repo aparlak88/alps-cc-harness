@@ -293,6 +293,20 @@ def retro_report(workspace: Path, last: int = 0) -> str:
                 mut_modes["skipped"] += 1
             elif verdict == "needs_llm" or mode == "llm":
                 mut_modes["llm"] += 1
+    # v1.0.6: full vs incremental vs carried (test-only) mutation runs; records without runKind are 1.0.5 full runs.
+    kinds: dict[str, dict[str, Any]] = {}
+    for rec in records:
+        if rec.get("gate") != "mutation" or str(rec.get("verdict") or "").lower() not in ("pass", "fail"):
+            continue
+        kind = _sanitize_retro_text(rec.get("runKind") or "full") or "full"
+        k = kinds.setdefault(kind, {"n": 0, "secs": [], "rerun": 0, "carried": 0})
+        k["n"] += 1
+        if _is_num(rec.get("durationSec")):
+            k["secs"].append(float(rec["durationSec"]))
+        if _is_num(rec.get("rerunFileCount")):
+            k["rerun"] += int(rec["rerunFileCount"])
+        if _is_num(rec.get("carriedFileCount")):
+            k["carried"] += int(rec["carriedFileCount"])
     stats = _survivor_stats(records)
     by_mutator: dict[str, int] = {}
     for (mutator, _mod), ent in stats.items():
@@ -316,6 +330,22 @@ def retro_report(workspace: Path, last: int = 0) -> str:
         f"- Toplam mutasyon koşusu: {mut_modes['total']}",
         f"- skipped/llm payı: {_pct(mut_modes['skipped'] + mut_modes['llm'], mut_modes['total'])} "
         f"(skipped {mut_modes['skipped']}, llm {mut_modes['llm']})",
+        "",
+        "## Mutasyon koşu türleri (tam / artımlı / taşınan)",
+        "",
+    ]
+    if kinds:
+        out += ["| Tür | Koşu | Ort. süre (sn) | Toplam süre (sn) | Yeniden koşan dosya | Taşınan dosya |", "|---|---|---|---|---|---|"]
+        for kind in sorted(kinds):
+            k = kinds[kind]
+            avg = f"{sum(k['secs']) / len(k['secs']):.0f}" if k["secs"] else "n/a"
+            out.append(f"| {kind} | {k['n']} | {avg} | {sum(k['secs']):.0f} | {k['rerun']} | {k['carried']} |")
+        full_secs, inc_secs = kinds.get("full", {}).get("secs", []), kinds.get("incremental", {}).get("secs", [])
+        if full_secs and inc_secs:
+            out += ["", f"- Artımlı koşu ortalaması tam koşunun {_pct(int(sum(inc_secs) / len(inc_secs)), int(sum(full_secs) / len(full_secs)))} kadarı."]
+    else:
+        out.append("(mutasyon koşusu yok)")
+    out += [
         "",
         "## En çok hayatta kalan mutatörler",
         "",

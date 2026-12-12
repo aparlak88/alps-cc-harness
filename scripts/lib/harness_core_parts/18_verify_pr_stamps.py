@@ -23,15 +23,19 @@ def verify_pr_stamps(
     pr_review_file = state_dir / "pr-review-pass.json"
     ui_file = state_dir / "ui-pass.json"
 
-    pr_ok, pr_err, _ = _validate_pr_review_stamp_data(pr_review_file, current_sha, "Error: verify-pr-stamps failed")
-    if not pr_ok:
-        return False, pr_err
+    notes: list[str] = []
+    prefix = "Error: verify-pr-stamps failed"
+    pr_state, pr_msg = _assess_stamp(workspace, "pre-pr", pr_review_file, current_sha, prefix)
+    if pr_state == "stale":
+        return False, pr_msg
+    if pr_state == "valid-drift":
+        notes.append(pr_msg)
 
-    mut_ok, mut_err = _validate_mutation_stamp_data(
-        state_dir / MUTATION_STAMP_FILE, current_sha, "Error: verify-pr-stamps failed"
-    )
-    if not mut_ok:
-        return False, mut_err
+    mut_state, mut_msg = _assess_stamp(workspace, "mutation", state_dir / MUTATION_STAMP_FILE, current_sha, prefix)
+    if mut_state == "stale":
+        return False, mut_msg
+    if mut_state == "valid-drift":
+        notes.append(mut_msg)
 
     need_ui, ui_info_chk, _ = requires_ui_stamp(workspace, diff_files=diff_files, config_dir=config_dir)
     if need_ui or ui_file.is_file():
@@ -40,7 +44,7 @@ def verify_pr_stamps(
         if not ui_ok:
             return False, ui_err
 
-    return True, ""
+    return True, "\n".join(notes)
 
 
 def detect_parent_effort_hint(raw: str) -> str:

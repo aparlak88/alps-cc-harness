@@ -56,6 +56,21 @@ def all_csproj(root):
     return res
 
 
+def owner_projects(root, rel):
+    """.csproj file(s) (root-relative) of the nearest project directory above ``rel`` (a file that
+    may no longer exist). Empty when no project owns it."""
+    by_dir = {}
+    for p in all_csproj(root):
+        by_dir.setdefault(os.path.dirname(p), []).append(p)
+    d = os.path.dirname(rel)
+    while True:
+        if d in by_dir:
+            return by_dir[d]
+        if not d:
+            return []
+        d = os.path.dirname(d)
+
+
 def _is_test_path(rel):
     return any(seg.lower() in ("test", "tests") for seg in rel.split("/")[:-1])
 

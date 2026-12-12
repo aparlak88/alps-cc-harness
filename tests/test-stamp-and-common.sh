@@ -2484,7 +2484,8 @@ EOF
   out_sha3=$(HARNESS_AGY_BIN="$mock_review" "$STAMP_GATE" review --kind pre-pr --auto-stamp --workspace "$repo") || rc_sha3=$?
   assert_eq "0" "$rc_sha3" "Post-PASS new commit must start fresh Round 1 cycle (not Round 2)"
   assert_json_field "$out_sha3" ".round" "1"
-  assert_json_field "$out_sha3" ".mode" "full"
+  # v1.0.6: after a PASS the production change is re-reviewed in regression mode over the new diff only (still round 1)
+  assert_json_field "$out_sha3" ".mode" "regression"
   assert_json_field "$out_sha3" ".completedRounds" "1"
   assert_json_field "$state_dir/pre-pr-review.json" ".circuitBreakerTripped" "false"
 

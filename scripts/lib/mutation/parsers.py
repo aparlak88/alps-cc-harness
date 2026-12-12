@@ -6,7 +6,7 @@ import re
 import xml.etree.ElementTree as ET
 
 
-def _result(tool, killed, survived, timeout, allow_empty=False):
+def _result(tool, killed, survived, timeout, allow_empty=False, per_file=None):
     total = killed + timeout + len(survived)
     if total == 0:
         if allow_empty:
@@ -16,8 +16,11 @@ def _result(tool, killed, survived, timeout, allow_empty=False):
     score = round(100.0 * (killed + timeout) / total, 2)
     if score == int(score):
         score = int(score)
-    return {"score": score, "killed": killed, "survived": survived,
-            "timeout": timeout, "tool": tool, "mode": "tool"}
+    out = {"score": score, "killed": killed, "survived": survived,
+           "timeout": timeout, "tool": tool, "mode": "tool"}
+    if per_file is not None:
+        out["per_file"] = per_file
+    return out
 
 
 def parse_stryker(text):
@@ -26,20 +29,33 @@ def parse_stryker(text):
         files = data["files"]
         killed = timeout = bad_statuses = 0
         survived = []
+        per_file = {}  # report file name -> counts (v1.0.6: basis of incremental re-approval)
         for fname, fdata in files.items():
+            pf = per_file.setdefault(fname, {"killed": 0, "timeout": 0, "survived": 0, "noCoverage": 0,
+                                             "survivedMutants": []})
             for m in fdata.get("mutants", []):
                 st = m.get("status")
                 if st == "Killed":
                     killed += 1
+                    pf["killed"] += 1
                 elif st == "Timeout":
                     timeout += 1
+                    pf["timeout"] += 1
                 elif st in ("Survived", "NoCoverage"):
-                    survived.append({"file": fname,
-                                     "line": m["location"]["start"]["line"],
-                                     "mutator": m.get("mutatorName", "unknown")})
+                    item = {"file": fname,
+                            "line": m["location"]["start"]["line"],
+                            "mutator": m.get("mutatorName", "unknown")}
+                    survived.append(item)
+                    pf["survived"] += 1
+                    mut = {"line": item["line"], "mutator": item["mutator"]}
+                    if st == "NoCoverage":
+                        pf["noCoverage"] += 1
+                        mut["noCoverage"] = True
+                    pf["survivedMutants"].append(mut)
                 elif st not in ("CompileError", "Ignored"):
                     bad_statuses += 1
-        return _result("stryker", killed, survived, timeout, allow_empty=(bad_statuses == 0))
+        return _result("stryker", killed, survived, timeout, allow_empty=(bad_statuses == 0),
+                       per_file=per_file)
     except Exception as e:  # noqa: BLE001 - never crash on bad input
         return {"error": "malformed stryker report: %s" % e, "tool": "stryker"}
 

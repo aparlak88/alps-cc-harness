@@ -40,6 +40,10 @@ def _record_pre_pr_consecutive_error(
             "rounds": list(base_state.get("rounds") or []),
             "timestamp": utc_now_iso(),
         }
+        _reg_from = str(base_state.get("regressionFromHeadOid") or "")
+        if _reg_from:
+            cur_state["regressionFromHeadOid"] = _reg_from
+            cur_state["regressionReportPath"] = str(base_state.get("regressionReportPath") or "")
         atomic_write_json(state_dir, profile["stateFile"], cur_state)
 
     _metrics_ws = state_dir.parents[2]
@@ -72,6 +76,27 @@ def _record_pre_pr_consecutive_error(
         )
         return out_payload, REVIEW_CIRCUIT_BREAKER_EXIT
     return out_payload, default_rc
+
+
+def _pre_pr_post_pass_drift(workspace: Path, rounds: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    """Classify what changed since the last Pre-PR PASS round (None when it cannot be related)."""
+    if not rounds:
+        return None
+    last = rounds[-1]
+    if str(last.get("verdict") or "").upper() != "PASS":
+        return None  # manual override / non-reviewed PASS: no approved report to regress from
+    head = str(last.get("headOid") or "").strip()
+    if not _stamp_chain_intact(workspace, head, str(last.get("codeTreeSha") or "")):
+        return None
+    cls = _classify_since(workspace, head)
+    cls["passHeadOid"] = head
+    cls["passReportPath"] = str(last.get("reportPath") or "")
+    return cls
+
+
+def _pre_pr_drift_keeps_approval(cls: Optional[dict[str, Any]]) -> bool:
+    """A Pre-PR PASS survives only test ADD/MODIFY changes (no deleted tests, no docs, no production)."""
+    return bool(cls) and cls.get("state") in ("test-only", "unchanged") and not cls.get("docChanged")
 
 
 def _run_pre_pr_external_review_phase1(clean_allowed, clean_plan, merge_base_oid, pre_sha, profile, state_dir):
@@ -112,16 +137,27 @@ def _run_pre_pr_external_review_phase1(clean_allowed, clean_plan, merge_base_oid
 
         lifecycle_reset = False
         last_pass_sha = str(raw_state.get("codeTreeSha") or (rounds[-1].get("codeTreeSha") if rounds else "") or "")
+        regression_from = str(raw_state.get("regressionFromHeadOid") or "") if not latest_verdict else ""
+        regression_report = str(raw_state.get("regressionReportPath") or "") if regression_from else ""
         # 1. Post-PASS new commit (or new commit after transient Round-0 CLI errors) resets fresh state.
+        #    v1.0.6: a post-PASS commit that only adds/modifies tests keeps the approval (answered from cache);
+        #    one that changes production files re-runs Pre-PR in regression mode over that diff only.
         if latest_verdict == "PASS" and last_pass_sha and pre_sha != last_pass_sha:
-            completed_rounds = 0
-            consecutive_errors = 0
-            rebase_resets = 0
-            last_err_sha = ""
-            breaker_tripped = False
-            latest_verdict = ""
-            rounds = []
-            lifecycle_reset = True
+            post_pass_cls = _pre_pr_post_pass_drift(state_dir.parents[2], rounds)
+            if _pre_pr_drift_keeps_approval(post_pass_cls):
+                pass
+            else:
+                if post_pass_cls and post_pass_cls.get("state") in ("production", "test-removed", "test-only", "unchanged"):
+                    regression_from = str(post_pass_cls["passHeadOid"])
+                    regression_report = str(post_pass_cls["passReportPath"])
+                completed_rounds = 0
+                consecutive_errors = 0
+                rebase_resets = 0
+                last_err_sha = ""
+                breaker_tripped = False
+                latest_verdict = ""
+                rounds = []
+                lifecycle_reset = True
         elif completed_rounds == 0 and not breaker_tripped and consecutive_errors > 0 and last_err_sha and pre_sha != last_err_sha:
             consecutive_errors = 0
             last_err_sha = ""
@@ -138,6 +174,7 @@ def _run_pre_pr_external_review_phase1(clean_allowed, clean_plan, merge_base_oid
         ):
             completed_rounds = 0
             consecutive_errors = 0
+            regression_from = regression_report = ""
             rebase_resets += 1
             last_err_sha = ""
             breaker_tripped = False
@@ -206,6 +243,9 @@ def _run_pre_pr_external_review_phase1(clean_allowed, clean_plan, merge_base_oid
             "rounds": rounds,
             "timestamp": utc_now_iso(),
         }
+        if regression_from:
+            base_state["regressionFromHeadOid"] = regression_from
+            base_state["regressionReportPath"] = regression_report
         if lifecycle_reset or not (state_dir / profile["stateFile"]).is_file():
             atomic_write_json(state_dir, profile["stateFile"], base_state)
     return (None, None, _pick(locals(), ('base_state', 'completed_rounds', 'consecutive_errors', 'effective_allowed', 'effective_plan', 'last_pass_sha', 'latest_verdict', 'rebase_resets', 'rounds')))
@@ -242,7 +282,11 @@ def _run_pre_pr_external_review_phase2(auto_stamp, completed_rounds, consecutive
             1,
         )), None)
 
-    if latest_verdict == "PASS" and last_pass_sha and pre_sha == last_pass_sha:
+    post_pass_cls: Optional[dict[str, Any]] = None
+    if latest_verdict == "PASS" and last_pass_sha and pre_sha != last_pass_sha:
+        _c = _pre_pr_post_pass_drift(workspace, rounds)
+        post_pass_cls = _c if _pre_pr_drift_keeps_approval(_c) else None
+    if latest_verdict == "PASS" and last_pass_sha and (pre_sha == last_pass_sha or post_pass_cls is not None):
         last_round = rounds[-1] if rounds else {}
         cached_provider = str(last_round.get("provider") or ("agy-cli" if provider == "agy" else "openrouter"))
         cached_model = str(last_round.get("model") or use_model)
@@ -252,7 +296,7 @@ def _run_pre_pr_external_review_phase2(auto_stamp, completed_rounds, consecutive
         norm_targets = {_normalize_rel_path(t) for t in (targets or []) if _normalize_rel_path(t)}
         covers_branch = (not norm_targets) or all(cf in norm_targets for cf in branch_all_diff)
         existing_stamp_ok, _, _ = _validate_pr_review_stamp_data(
-            state_dir / "pr-review-pass.json", pre_sha, "Error"
+            state_dir / "pr-review-pass.json", last_pass_sha if post_pass_cls is not None else pre_sha, "Error"
         )
         stamped = existing_stamp_ok
         if auto_stamp and covers_branch and not existing_stamp_ok:
@@ -292,6 +336,19 @@ def _run_pre_pr_external_review_phase2(auto_stamp, completed_rounds, consecutive
                 "criticalGaps": 0,
                 "importantGaps": 0,
                 "summary": str(last_round.get("summary") or "Cached PASS for unchanged codeTreeSha."),
+                **(
+                    {
+                        "driftClass": str(post_pass_cls.get("state")),
+                        "approvedCodeTreeSha": last_pass_sha,
+                        "reason": (
+                            "Pre-PR approval still valid: "
+                            + _drift_module().summarize(post_pass_cls)
+                            + " since the approved head; no review round consumed."
+                        ),
+                    }
+                    if post_pass_cls is not None
+                    else {}
+                ),
                 "reportPath": str(last_round.get("reportPath") or (state_dir / profile["reportFile"])),
                 "plan": effective_plan,
                 "allowedFiles": effective_allowed,
@@ -325,7 +382,15 @@ def _run_pre_pr_external_review_phase2(auto_stamp, completed_rounds, consecutive
 
 def _run_pre_pr_external_review_phase3(base_state, completed_rounds, consecutive_errors, effective_allowed, effective_plan, merge_base_oid, pre_sha, profile, provider, rounds, state_dir, targets, timeout_sec, use_effort, use_model, workspace):
     next_round = completed_rounds + 1
-    mode = "full" if next_round == 1 else "regression"
+    # v1.0.6: after a PASS, a production change re-reviews ONLY the diff since the approved head.
+    reg_from = str(base_state.get("regressionFromHeadOid") or "").strip() if next_round == 1 else ""
+    if reg_from and not (
+        HEX_OID_RE.fullmatch(reg_from)
+        and _run_git(workspace, ["rev-parse", "--verify", "--quiet", f"{reg_from}^{{tree}}"]).returncode == 0
+        and _run_git(workspace, ["merge-base", "--is-ancestor", reg_from, "HEAD"]).returncode == 0
+    ):
+        reg_from = ""
+    mode = "full" if next_round == 1 and not reg_from else "regression"
 
     # 5. Materialize diff patches before invoking read-only CLI reviewers (fail-closed on git diff failure).
     full_diff_range = f"{merge_base_oid}..HEAD" if merge_base_oid else "4b825dc642cb6eb9a060e54bf8d69288fbee4904..HEAD"
@@ -346,6 +411,24 @@ def _run_pre_pr_external_review_phase3(base_state, completed_rounds, consecutive
             )), None)
         round1_report_path: Optional[Path] = None
         fix_diff_patch_path: Optional[Path] = None
+        if next_round == 1 and reg_from:
+            fix_diff_patch_path, fix_err = _materialize_pre_pr_diff_patch(
+                workspace, f"{reg_from}..HEAD", state_dir, "pre-pr-fix-diff.patch"
+            )
+            if fix_diff_patch_path is None:
+                return ("R", ((
+                    {
+                        "status": "error",
+                        "kind": "pre-pr",
+                        "completedRounds": completed_rounds,
+                        "consecutiveErrors": consecutive_errors,
+                        "circuitBreakerTripped": False,
+                        "stamped": False,
+                        "reason": f"Failed to materialize post-PASS regression diff patch: {fix_err}",
+                    },
+                    1,
+                )), None)
+            round1_report_path = Path(str(base_state.get("regressionReportPath") or "")) if base_state.get("regressionReportPath") else None
         if next_round == 2 and rounds:
             r1_head = str(rounds[0].get("headOid") or "").strip()
             r1_tree_exists = (
@@ -383,6 +466,7 @@ def _run_pre_pr_external_review_phase3(base_state, completed_rounds, consecutive
             round1_report_path=round1_report_path,
             fix_diff_patch_path=fix_diff_patch_path,
             inline=provider == "openrouter",
+            post_pass_regression=bool(reg_from),
         )
 
     ok_cli, provider_label, report_text, err_payload, cli_rc = _invoke_external_review_cli(
@@ -401,7 +485,7 @@ def _run_pre_pr_external_review_phase3(base_state, completed_rounds, consecutive
         return ("R", (_record_pre_pr_consecutive_error(state_dir, profile, base_state, err_payload, cli_rc, error_tree_sha=pre_sha)), None)
 
     round_report_name = f"pre-pr-review-round-{next_round}.md"
-    return (None, None, _pick(locals(), ('diff_patch_path', 'fix_diff_patch_path', 'mode', 'next_round', 'provider_label', 'report_text', 'round_report_name')))
+    return (None, None, _pick(locals(), ('diff_patch_path', 'fix_diff_patch_path', 'mode', 'next_round', 'provider_label', 'report_text', 'round_report_name', 'reg_from')))
 
 
 def _run_pre_pr_external_review_phase4(base_state, completed_rounds, consecutive_errors, diff_patch_path, mode, next_round, pre_sha, profile, provider_label, report_text, round_report_name, state_dir, use_effort, use_model, workspace):

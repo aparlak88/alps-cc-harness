@@ -78,8 +78,50 @@ def _write_mutation_rounds(state_dir: Path, branch: str, st: dict[str, Any], las
     atomic_write_json(state_dir, MUTATION_ROUNDS_FILE, payload)
 
 
+MUTATION_STAMP_SCHEMA = 2
+MAX_MUTATION_CHAIN = 25
+
+
+def _resolve_mutation_baseline(workspace: Path, state_dir: Path, branch: str) -> tuple[str, str]:
+    """Return ``(baseline_path, rejected_reason)``: the live ``mutation.json`` is usable as the
+    incremental baseline only if it is a v2 tool-mode pass stamp of this branch whose
+    ``codeTreeSha`` really is the tree digest of its recorded ``headOid`` (chain integrity)."""
+    f = state_dir / MUTATION_STAMP_FILE
+    if not f.is_file():
+        return "", "no previous mutation approval (baseline)"
+    data = read_json_file(f)
+    if not isinstance(data, dict):
+        return "", "previous mutation approval is unreadable/corrupt"
+    if data.get("status") != "pass" or data.get("mode") != "tool":
+        return "", "previous approval is not a tool-mode pass stamp (status=%s, mode=%s)" % (
+            data.get("status"), data.get("mode"))
+    if type(data.get("schemaVersion")) is not int or data["schemaVersion"] < MUTATION_STAMP_SCHEMA:
+        return "", "previous approval is a legacy (<=1.0.5) stamp without per-file results"
+    if data.get("branch") != branch:
+        return "", "previous approval belongs to another branch (%s)" % data.get("branch")
+    if not _stamp_chain_intact(workspace, str(data.get("headOid") or ""), str(data.get("codeTreeSha") or "")):
+        return "", "previous approval is not bound to its recorded commit (chain broken)"
+    return str(f), ""
+
+
+def _pre_pr_dependency_warning(workspace: Path, state_dir: Path, current_sha: str) -> str:
+    """Non-blocking: mutation should run AFTER a valid Pre-PR approval (order: Pre-PR -> mutation)."""
+    state, msg = _assess_stamp(
+        workspace, "pre-pr", state_dir / "pr-review-pass.json", current_sha, "pre-pr approval check"
+    )
+    if state in ("fresh", "valid-drift"):
+        return ""
+    return (
+        "Warning: the mutation gate is running without a valid Pre-PR approval "
+        f"({msg.splitlines()[0].split('; run')[0][:300]}). Recommended order is build/test -> UI -> Pre-PR -> mutation: a later "
+        "Pre-PR fix can invalidate this run (production changes re-run only the changed files incrementally, "
+        "test-only fixes keep it). Continuing: running early is allowed."
+    )
+
+
 def _run_mutation_tool(
-    workspace: Path, base: str, threshold: str, llm_report: str, dry_run: bool = False
+    workspace: Path, base: str, threshold: str, llm_report: str, dry_run: bool = False,
+    baseline: str = "", baseline_rejected: str = "", full: bool = False, incremental: bool = False,
 ) -> tuple[dict[str, Any], int]:
     """Invoke ``scripts/lib/mutation/run.py``; return ``(result_json, exit_code)``."""
     runner = PLUGIN_ROOT / "scripts" / "lib" / "mutation" / "run.py"
@@ -87,6 +129,14 @@ def _run_mutation_tool(
     cmd += ["--llm-report", llm_report] if llm_report else ["--llm-fallback"]
     if dry_run:
         cmd.append("--dry-run")
+    if baseline:
+        cmd += ["--baseline", baseline]
+    elif baseline_rejected:
+        cmd += ["--baseline-rejected", baseline_rejected]
+    if full:
+        cmd.append("--full")
+    if incremental:
+        cmd.append("--incremental")
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     except subprocess.TimeoutExpired:
@@ -112,6 +162,8 @@ def mutation_gate_run(
     llm_report: str = "",
     reset_rounds: bool = False,
     dry_run: bool = False,
+    full: bool = False,
+    incremental: bool = False,
 ) -> tuple[int, str, str]:
     """Run the mutation gate; stamp ``mutation.json`` on pass/skipped; enforce the 2-round circuit breaker.
 
@@ -124,11 +176,19 @@ def mutation_gate_run(
         return 1, "", f"Error: mutation --threshold must be a number (got '{threshold}')"
     if llm_report and not Path(llm_report).is_absolute():
         llm_report = str((workspace / llm_report).resolve())
+    if full and incremental:
+        return 1, "", "Error: mutation --full and --incremental are mutually exclusive"
 
     if dry_run:
         # Read-only: validates config and prints groups/units/commands/cwd. Touches no stamp, round
         # counter, consecutive-error counter or metrics, and starts no mutation tool.
-        res, rc = _run_mutation_tool(workspace, _resolve_base_branch(workspace) or "main", threshold, "", dry_run=True)
+        ro_state = workspace / ".harness" / "state" / get_branch_slug(workspace)
+        b_path, b_why = _resolve_mutation_baseline(workspace, ro_state, get_branch_name(workspace))
+        res, rc = _run_mutation_tool(
+            workspace, _resolve_base_branch(workspace) or "main", threshold, "", dry_run=True,
+            baseline=b_path, baseline_rejected=b_why, full=full, incremental=incremental,
+        )
+        res.pop("fileResults", None)
         return (0 if res.get("status") == "dry_run" else (rc or 2)), json.dumps(res, indent=2, ensure_ascii=False), ""
 
     live_head = get_head_oid(workspace)
@@ -166,7 +226,18 @@ def mutation_gate_run(
         round_num = st["completedRounds"] + 1
         base = _resolve_base_branch(workspace) or "main"
         head_before = get_head_oid(workspace)
-        res, _ = _run_mutation_tool(workspace, base, threshold, llm_report)
+        prior_stamp = read_json_file(state_dir / MUTATION_STAMP_FILE) if (state_dir / MUTATION_STAMP_FILE).is_file() else None
+        b_path, b_why = ("", "mutation --llm-report runs are always full") if llm_report else _resolve_mutation_baseline(
+            workspace, state_dir, branch
+        )
+        dep_warning = _pre_pr_dependency_warning(workspace, state_dir, compute_code_tree_sha(workspace))
+        t_start = time.monotonic()
+        res, _ = _run_mutation_tool(
+            workspace, base, threshold, llm_report, baseline=b_path, baseline_rejected=b_why,
+            full=full, incremental=incremental,
+        )
+        duration_sec = round(time.monotonic() - t_start, 2)
+        file_results = res.pop("fileResults", None)
         status = str(res.get("status"))
         if status in ("pass", "skipped") and (
             _has_dirty_code_working_tree(workspace) or get_head_oid(workspace) != head_before
@@ -184,22 +255,41 @@ def mutation_gate_run(
         if status in ("pass", "skipped"):
             st.update(completedRounds=0, consecutiveErrors=0)
             if auto_stamp:
-                atomic_write_json(
-                    state_dir,
-                    MUTATION_STAMP_FILE,
-                    {
-                        "status": status,
-                        "codeTreeSha": tree_sha,
-                        "score": res.get("score"),
-                        "threshold": res.get("threshold"),
-                        "tool": res.get("tool"),
-                        "mode": res.get("mode"),
-                        "reason": str(res.get("reason") or ""),
-                        "survivedCount": len(survived),
-                        "branch": branch,
-                        "timestamp": utc_now_iso(),
-                    },
-                )
+                inc_info = res.get("incremental") if isinstance(res.get("incremental"), dict) else None
+                based_on = inc_info.get("basedOn") if inc_info else None
+                chain: list[Any] = []
+                if based_on and isinstance(prior_stamp, dict):
+                    prev_chain = prior_stamp.get("chain") if isinstance(prior_stamp.get("chain"), list) else []
+                    chain = (prev_chain + [based_on])[-MAX_MUTATION_CHAIN:]
+                pr_stamp = read_json_file(state_dir / "pr-review-pass.json")
+                stamp: dict[str, Any] = {
+                    "status": status,
+                    "codeTreeSha": tree_sha,
+                    "score": res.get("score"),
+                    "threshold": res.get("threshold"),
+                    "tool": res.get("tool"),
+                    "mode": res.get("mode"),
+                    "reason": str(res.get("reason") or ""),
+                    "survivedCount": len(survived),
+                    "branch": branch,
+                    "timestamp": utc_now_iso(),
+                    # v1.0.6: base information for incremental re-approval and chain tracing.
+                    "schemaVersion": MUTATION_STAMP_SCHEMA,
+                    "headOid": head_before,
+                    "runKind": res.get("runKind") or "full",
+                    "basedOn": based_on,
+                    "chain": chain,
+                    "fullReason": res.get("fullReason") or "",
+                    "configHash": res.get("configHash") or "",
+                    "mutatedFiles": list(res.get("mutatedFiles") or []),
+                    "carriedFiles": list((inc_info or {}).get("carriedFiles") or []),
+                    "incremental": inc_info,
+                    "prePrCodeTreeSha": str(pr_stamp.get("codeTreeSha") or "") if isinstance(pr_stamp, dict) else "",
+                    "durationSec": duration_sec,
+                }
+                if isinstance(file_results, list):
+                    stamp["fileResults"] = file_results
+                atomic_write_json(state_dir, MUTATION_STAMP_FILE, stamp)
                 stamped = True
         elif status == "fail":
             st["completedRounds"] += 1
@@ -246,10 +336,21 @@ def mutation_gate_run(
             "mode": res.get("mode"),
             "branch": branch,
             "circuitBreakerTripped": st["circuitBreakerTripped"],
+            "runKind": res.get("runKind") or "full",
+            "durationSec": duration_sec,
+            "rerunFileCount": len(res.get("mutatedFiles") or []),
+            "carriedFileCount": len((res.get("incremental") or {}).get("carriedFiles") or []),
+            "fullReason": str(res.get("fullReason") or ""),
         },
     )
     out = dict(res)
-    out.update(stamped=stamped, round=round_num, circuitBreakerTripped=st["circuitBreakerTripped"])
+    out.update(stamped=stamped, round=round_num, circuitBreakerTripped=st["circuitBreakerTripped"],
+               durationSec=duration_sec)
+    if isinstance(file_results, list):
+        out["fileResultsCount"] = len(file_results)
+    if dep_warning:
+        out["warnings"] = [dep_warning]
+        notice = (notice + "\n" if notice else "") + dep_warning
     return rc, json.dumps(out, indent=2, ensure_ascii=False), notice
 
 
