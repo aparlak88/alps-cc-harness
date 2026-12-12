@@ -53,7 +53,7 @@ Mutation moves behind Pre-PR and gets incremental re-approval, so a Pre-PR fix n
 
 ### Notes
 - Not verified against a real dotnet-stryker 5.x install (no .NET SDK in the dev sandbox). Behaviour is covered by a stub that mutates exactly the `--mutate` globs it receives and logs each call; the first real incremental run should be checked with `--dry-run`.
-- Two tests already failed before this change in the root sandbox and are unrelated: `test_reference_transaction_git_hook_blocks_local_main_and_chains_user_hook` and `test_daemon_lifecycle_health_permissions_and_standby`.
+- Fixed two tests that already failed before this change: the daemon now fails closed (logs and exits 1) when stat-ing a stale socket raises (Python 3.13 `is_symlink` could raise outside the `try`), and the reference-transaction user-hook test accepts git 2.43's symbolic `HEAD` first ref line.
 
 ## 1.0.5
 

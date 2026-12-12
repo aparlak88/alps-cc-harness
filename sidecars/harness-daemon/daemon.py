@@ -1061,12 +1061,18 @@ def run_daemon() -> int:
         return 1
 
     # Stale socket recovery once advisory lock is held
-    if sock_path.exists() or sock_path.is_symlink():
-        if sock_path.is_symlink():
-            logger.log("ERROR", f"Refusing symlink socket at {sock_path}")
-            lock_fd.close()
-            return 1
+    try:
+        sock_present = sock_path.exists() or sock_path.is_symlink()
+    except OSError as exc:
+        logger.log("ERROR", f"Cannot stat socket {sock_path}: {exc}")
+        lock_fd.close()
+        return 1
+    if sock_present:
         try:
+            if sock_path.is_symlink():
+                logger.log("ERROR", f"Refusing symlink socket at {sock_path}")
+                lock_fd.close()
+                return 1
             sock_st = sock_path.lstat()
             if sock_st.st_uid != os.getuid():
                 logger.log("ERROR", f"Refusing socket not owned by UID {os.getuid()}: {sock_path}")
