@@ -143,7 +143,7 @@ test_all_eleven_skills_frontmatter_and_folder_match() {
   # 4. Verify total tracked/staged/working plugin bundle file count (excluding project lifecycle docs)
   local bundle_count
   bundle_count=$(git -C "$REPO_ROOT" ls-files -c -o --exclude-standard | grep -Ev "^docs/(superpowers|walkthroughs|canon)/|^docs/parking-lot\.md$" | wc -l | tr -d '[:space:]')
-  assert_eq "127" "$bundle_count" "Plugin bundle must have exactly 127 core files (excluding docs/superpowers/, docs/walkthroughs/, docs/canon/, docs/parking-lot.md)"
+  assert_eq "131" "$bundle_count" "Plugin bundle must have exactly 131 core files (excluding docs/superpowers/, docs/walkthroughs/, docs/canon/, docs/parking-lot.md)"
 }
 
 test_templates_and_readme_glossary_and_mermaid_contracts() {

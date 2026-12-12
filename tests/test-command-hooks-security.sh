@@ -980,7 +980,8 @@ EOF
   assert_contains "$err_u1" "[alps-cc-harness] Blocked local update to protected branch 'main'" "Chained user hook must emit harness stderr block"
   [ -s "$marker_u1" ] || { echo "User hook must have executed and recorded stdin" >&2; return 1; }
   assert_contains "$(cat "$marker_u1")" "prepared|" "User hook must receive phase and stdin line"
-  assert_contains "$(cat "$marker_u1")" "refs/heads/main" "User hook must receive target ref line on stdin"
+  # git >= 2.43 may report the symbolic HEAD (checked-out main) as the first ref line; older versions report refs/heads/main.
+  grep -Eq ' (refs/heads/main|HEAD)$' "$marker_u1" || { echo "User hook must receive target ref line on stdin (refs/heads/main or HEAD)" >&2; return 1; }
 
   # 6b. User bash hook returning exit 7 must preserve exact exit code 7
   local repo_u2 hook_u2 rc_u2=0

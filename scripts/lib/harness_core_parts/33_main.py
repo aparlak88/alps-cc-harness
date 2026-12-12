@@ -63,6 +63,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_mut.add_argument("--llm-report", default="")
     p_mut.add_argument("--reset-rounds", action="store_true")
     p_mut.add_argument("--dry-run", action="store_true")
+    p_mut.add_argument("--full", action="store_true")
+    p_mut.add_argument("--incremental", action="store_true")
 
     p_less = sub.add_parser("lessons-suggest")
     p_less.add_argument("--workspace", default=".")
@@ -228,6 +230,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             llm_report=args.llm_report,
             reset_rounds=args.reset_rounds,
             dry_run=args.dry_run,
+            full=args.full,
+            incremental=args.incremental,
         )
         if out_text:
             print(out_text)
@@ -343,6 +347,8 @@ def main(argv: Optional[list[str]] = None) -> int:
         if not ok:
             print(err, file=sys.stderr)
             return 1
+        if err:
+            print(err)  # informational notes (e.g. "test-only change, stamp still valid")
         return 0
 
     if args.subcommand == "security-tree-sha":

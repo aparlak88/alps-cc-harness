@@ -23,14 +23,15 @@ Bu skill, harness'ın kendi performansını **insan onayıyla** iyileştirmek i�
 ## 2. Öneri Sunumu ve Onay
 
 1. Raporu kullanıcıya özetleyin; her öneriyi ayrı ayrı listeleyin.
-2. **Eşik kalibrasyonu önerisi** (`## Eşik kalibrasyonu önerisi`) varsa ortalama/medyan/min skorları ve önerilen eşiği kullanıcıya sunun; `.harness/mutation.json` veya başka bir yapılandırma dosyasına asla otomatik yazmayın.
-3. **Taslak mutasyon profili önerisi** (`## Taslak mutasyon profili önerisi`) varsa taslak `.harness/mutation.json` içeriğini kullanıcı incelemesine sunun; onay olmadan oluşturmayın.
-4. Herhangi bir kural (`rules/`), skill (`skills/`) veya `.harness/mutation.json` değişikliği önermeden önce **`AskUserQuestion` ile kullanıcıdan açık onay** alın. Onay olmadan hiçbir dosya değiştirilmez.
-5. Kullanıcı reddederse öneriyi bırakın; ısrar etmeyin.
+2. **Mutasyon koşu türleri** (`## Mutasyon koşu türleri (tam / artımlı / taşınan)`): tam, artımlı (`incremental`) ve taşınan (`carried`, test-only) koşuların sayısı, ortalama/toplam süresi ve yeniden koşan/taşınan dosya sayıları ayrı gösterilir; artımlı koşular tam koşuya göre ne kadar zaman kazandırdığını yorumlayın, sık `fullReason` geri dönüşleri (yapılandırma değişikliği, eski taban) varsa nedenini araştırmayı önerin.
+3. **Eşik kalibrasyonu önerisi** (`## Eşik kalibrasyonu önerisi`) varsa ortalama/medyan/min skorları ve önerilen eşiği kullanıcıya sunun; `.harness/mutation.json` veya başka bir yapılandırma dosyasına asla otomatik yazmayın.
+4. **Taslak mutasyon profili önerisi** (`## Taslak mutasyon profili önerisi`) varsa taslak `.harness/mutation.json` içeriğini kullanıcı incelemesine sunun; onay olmadan oluşturmayın.
+5. Herhangi bir kural (`rules/`), skill (`skills/`) veya `.harness/mutation.json` değişikliği önermeden önce **`AskUserQuestion` ile kullanıcıdan açık onay** alın. Onay olmadan hiçbir dosya değiştirilmez.
+6. Kullanıcı reddederse öneriyi bırakın; ısrar etmeyin.
 
 ## 3. Onaylanan Önerilerin Uygulanması
 
-- Onaylanan her öneri **normal bir feature dalı** (`feat/...`) üzerinde, `harness-orchestrator` rotasıyla (TDD -> mutasyon kapısı -> Pre-PR -> PR) uygulanır; tüm kapılardan geçer.
+- Onaylanan her öneri **normal bir feature dalı** (`feat/...`) üzerinde, `harness-orchestrator` rotasıyla (TDD -> Pre-PR -> mutasyon kapısı -> PR) uygulanır; tüm kapılardan geçer.
 - `lessons.md` satırları yalnızca kullanıcı onayından sonra, `domain-canon` kurallarına uygun elle eklenir.
 
 > [!CRITICAL]

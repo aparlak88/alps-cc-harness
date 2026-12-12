@@ -187,8 +187,12 @@ def _build_pre_pr_review_prompt(
     round1_report_path: Optional[Path] = None,
     fix_diff_patch_path: Optional[Path] = None,
     inline: bool = False,
+    post_pass_regression: bool = False,
 ) -> str:
     """Build a read-only Round 1 Full or Round 2 Regression Pre-PR review prompt.
+
+    ``post_pass_regression`` (v1.0.6): a previous PASS exists and production files changed since; the
+    review is regression-only over that diff (``round1_report_path`` is the earlier PASS report).
 
     ``inline`` (OpenRouter) embeds the diff patches and Round 1 report instead of asking for tool reads.
     """
@@ -208,26 +212,43 @@ def _build_pre_pr_review_prompt(
         "(Use verdict PASS only when criticalCount == 0 and importantCount == 0.)\n"
     )
 
-    if round_num >= 2:
+    if round_num >= 2 or post_pass_regression:
         r1_str = str(round1_report_path) if round1_report_path else "(round 1 report unavailable)"
         fix_str = str(fix_diff_patch_path) if fix_diff_patch_path else "(fix diff unavailable)"
+        if post_pass_regression:
+            header = (
+                "You are performing a read-only Unified Pre-PR Review in REGRESSION-ONLY MODE "
+                f"(re-approval after an earlier PASS, round {round_num} of 2). The rest of the branch was already approved.\n"
+            )
+            report_line = f"Earlier PASS report (context): {r1_str}\n"
+            fix_line = f"Diff since the previously approved head (the ONLY unreviewed change; Read this first): {fix_str}\n"
+            closure = "1. Baseline: the branch was approved at an earlier head; only the diff since then is under review. There is no Round 1 finding list to close.\n"
+        else:
+            header = "You are performing a read-only Unified Pre-PR Review in REGRESSION-ONLY MODE (Round 2 of 2).\n"
+            report_line = f"Round 1 findings report (Read this first): {r1_str}\n"
+            fix_line = f"Fix diff since Round 1 (Read this first): {fix_str}\n"
+            closure = "1. Closure Check: Verify whether every Critical and Important blocking finding from Round 1 is resolved.\n"
         return (
-            "You are performing a read-only Unified Pre-PR Review in REGRESSION-ONLY MODE (Round 2 of 2).\n"
-            f"Workspace: {workspace}\n"
+            header
+            + f"Workspace: {workspace}\n"
             f"{plan_line}"
             f"{allowed_block}"
             f"{target_block}"
-            f"Round 1 findings report (Read this first): {r1_str}\n"
-            f"Fix diff since Round 1 (Read this first): {fix_str}\n"
+            f"{report_line}"
+            f"{fix_line}"
             f"Full branch diff for context (Read only if needed): {patch_str}\n\n"
             + (
                 OPENROUTER_NO_TOOLS_NOTE
                 if inline
-                else "Use your read-only tools (Read, Grep, Glob) to inspect the Round 1 report, the fix diff, and touched files.\n"
+                else (
+                    "Use your read-only tools (Read, Grep, Glob) to inspect the earlier report, the diff since then, and touched files.\n"
+                    if post_pass_regression
+                    else "Use your read-only tools (Read, Grep, Glob) to inspect the Round 1 report, the fix diff, and touched files.\n"
+                )
             )
             +
             "Evaluate STRICTLY under Regression-Only rules:\n"
-            "1. Closure Check: Verify whether every Critical and Important blocking finding from Round 1 is resolved.\n"
+            + closure +
             "2. Fix Regression Check: Verify whether the fix diff introduces any NEW Critical or Important security, correctness, scope (`allowedFiles`), or test-regression defect.\n"
             "3. STRICTLY PROHIBITED: Do NOT invent new style preferences, speculative abstractions, or unrelated edge-case test requests on untouched code.\n\n"
             f"{verdict_footer}"

@@ -1,5 +1,60 @@
 # Changelog
 
+## 1.0.6
+
+Mutation moves behind Pre-PR and gets incremental re-approval, so a Pre-PR fix no longer re-pays a multi-hour mutation run.
+
+### Changed - gate order
+- New order in `rules/AGENTS.md` §10 (copied to projects by `harness-doctor.sh --fix`), `skills/pre-pr-readiness`, `harness-orchestrator`, `entropy-sweep`, `harness-retro` and README:
+  `1` build/test (+ e2e/mobile) → `2` UI (conditional) → `3` Pre-PR (2 rounds) → `4` **mutation** → `5` retro → `6` post-freeze (parking-lot, walkthrough) → `7` `verify-pr-stamps` → `gh pr create`. The old `1b`/`1c` numbering is gone.
+- **Dependency, non-blocking:** `stamp-gate.sh mutation` without a valid Pre-PR approval prints a warning (stderr + `warnings[]` in the JSON) and continues. `verify-pr-stamps` requires both approvals to belong to the current code tree - or to be valid under the test-only rules below.
+- Mutation `FAIL` keeps the single test-fix round. A test-only fix does not invalidate Pre-PR; a production change makes Pre-PR run in regression mode only.
+
+### Added - incremental mutation (`stamp-gate.sh mutation`)
+- `mutation.json` now records its base: `schemaVersion: 2`, `headOid`, `runKind` (`full` | `incremental` | `carried`), `basedOn` (the approval it was built on), `chain` (previous links, max 25), `configHash`, `mutatedFiles`, `carriedFiles`, `fullReason`, `durationSec`, `prePrCodeTreeSha` and per-file `fileResults` (`killed`, `timeout`, `survived`, `noCoverage`, `survivedMutants`, `group`, `project`). `survived` includes `noCoverage` mutants (as the score always did); `noCoverage` is the subset.
+- **Automatic incremental run** (why automatic: every doubtful case already falls back to a wider run and records why, so the default is safe; the multi-hour surprise is avoided with `--incremental`). When the previous approval is a usable base, only the production files changed between the base and HEAD are mutated (group mode: only the groups/units that own them), all other results are carried over, re-run files replace their old results, and the combined weighted score `(killed+timeout)/(all relevant mutants)` is compared with the threshold and stamped with the new `codeTreeSha`.
+- **Flags:** `--full` always forces a full run (`fullReason: "forced by --full"`); `--incremental` fails with a config error (exit 2, no counter consumed) instead of silently starting a full run; they are mutually exclusive. `--dry-run` now also shows the planned `runKind`, `rerunFiles` and `carriedFiles`.
+- **A base is usable only if** it is a tool-mode `pass` stamp of the same branch with `schemaVersion >= 2`, its `codeTreeSha` equals the tree digest of its own `headOid` (chain integrity), `headOid` is an ancestor of HEAD, and `configHash` (profile, groups, test patterns, root; not the threshold) is unchanged.
+- **Safe fallbacks (recorded in `fullReason` / `incremental`):** no/corrupt/legacy (1.0.5) base, broken chain, profile or group configuration changed, `.csproj`/build/config files changed → full run. A deleted or renamed production file → its group re-runs completely (no groups configured → full). A deleted test → every group whose `testProjects` contain the owning test project re-runs (unknown owner → all groups). A multi-file result that could not be attributed per file is carried or re-run as one unit, never split.
+- Per-file results come from the Stryker JSON report (`parsers.parse_stryker` now returns `per_file`); parsers without per-file data (PIT, mutmut, …) simply never become a base, so they keep running full.
+
+### Added - test-only changes (`testPatterns`)
+- `testPatterns` (globs, profile field, overridable in `.harness/mutation.json`; defaults cover `tests/`, `__tests__/`, `*.test.*`, `*.spec.*`, `*_test.*`, `*Tests.cs`, …; `dotnet-stryker` ships `tests/**`, `**/*.Tests/**`, `**/*Tests.cs`, `**/*Test.cs`, …). Anything that is neither test, source code nor documentation (`.csproj`, `.json`, `.yml`, …) counts as build/config and is never harmless.
+- **Mutation:** added/modified tests keep the approval valid and start no tool (`runKind: "carried"` when re-stamped; adding tests cannot lower the score). Risk accepted: a *modified* test can also get weaker - same trade-off as before, Pre-PR/TDD review covers test quality. Deleted tests re-run the affected groups (see above). Documentation changes keep the mutation stamp valid.
+- **Pre-PR (`pr-review-pass.json`, decision for item 10):** after a `PASS` the engine classifies the diff since the approved `headOid`. Test add/modify → approval stays valid, `review --kind pre-pr` answers from the approval (`cached: true`, `driftClass: "test-only"`), no external call, the stamp file is not rewritten. Production files changed → `mode: "regression"` over `approvedHead..HEAD` only (round/circuit-breaker accounting unchanged: max 2 rounds, 2nd FAIL / 3 errors → `exit 43`). Deleted tests, documentation changes, build/config changes or an unrelatable base → the approval is not carried (deleting a test can silently lower TDD coverage; docs fall under the glossary rule). Why only test-only is relaxed: Pre-PR reviews the production surface (canon, clean architecture, 7-surface security).
+- **`verify-pr-stamps` classifies instead of failing flatly:** test-only → exit 0 with a note (`mutation.json: test-only change (added: 1, modified: 1) since the mutation stamp - mutation stamp still valid`); production → exit 1 with `production files changed: <list>; run ... mutation --auto-stamp (incremental: only changed files re-run)` or `... review --kind pre-pr --auto-stamp (regression mode over the changed files)`. The original `codeTreeSha (...) does not match current HEAD codeTreeSha (...)` text is kept. `ui-pass.json` and the local `git merge` gate stay strict (exact `codeTreeSha`).
+
+### Added - retro
+- `stamp-gate.sh retro` lists full / incremental / carried mutation runs separately (runs, average and total seconds, re-run and carried file counts) and the incremental-vs-full time ratio. Metrics records gain `runKind`, `durationSec`, `rerunFileCount`, `carriedFileCount`, `fullReason`; records without `runKind` (1.0.5) count as full.
+
+### Unchanged (verified by tests)
+- Threshold (`>= 70`, `--threshold < 70` asks), the mutation circuit breaker (2nd FAIL / 3 errors → `exit 43`), `ask` locks for `--llm-report`, `--reset-rounds`, manual `PASS`, `--circuit-breaker-override`; the new `--full`/`--incremental` flags add no way around them.
+
+### Example (incremental stamp, abridged)
+```json
+{
+  "status": "pass", "score": 71.43, "threshold": 70, "schemaVersion": 2, "runKind": "incremental",
+  "codeTreeSha": "<new>", "headOid": "<HEAD>",
+  "basedOn": {"codeTreeSha": "<previous>", "headOid": "<previous HEAD>", "runKind": "full", "timestamp": "..."},
+  "chain": [{"codeTreeSha": "<previous>", "headOid": "<previous HEAD>", "runKind": "full", "timestamp": "..."}],
+  "mutatedFiles": ["backend/src/Core/A.cs"],
+  "carriedFiles": ["backend/src/Core/B.cs", "backend/src/Cache/C.cs", "backend/src/Pers/P.cs", "backend/src/Pers/Q.cs"],
+  "incremental": {"rerunGroups": ["core"], "carriedGroups": ["pers"], "droppedFiles": [],
+                  "classification": {"state": "production", "prodModified": ["backend/src/Core/A.cs"], "testAdded": []}},
+  "fileResults": [{"files": ["backend/src/Core/A.cs"], "group": "core", "project": "src/Core/Core.csproj",
+                   "killed": 2, "timeout": 0, "survived": 8, "noCoverage": 0,
+                   "survivedMutants": [{"file": "backend/src/Core/A.cs", "line": 100, "mutator": "Cond"}]}],
+  "configHash": "...", "durationSec": 612.4
+}
+```
+
+### Out of scope (parking-lot)
+- Parallel group runs; Stryker's own baseline/`--since` support (not used - the harness needs its own per-file results and chain, and it would have to be verified against a real Stryker); multi-language/multi-profile incremental mode (only profiles whose parser returns per-file data take part); optional re-test of previously survived mutants in groups that received new tests (could raise the score after a mutation FAIL without a full run); Pre-PR approval carry-over for the local `git merge` gate.
+
+### Notes
+- Not verified against a real dotnet-stryker 5.x install (no .NET SDK in the dev sandbox). Behaviour is covered by a stub that mutates exactly the `--mutate` globs it receives and logs each call; the first real incremental run should be checked with `--dry-run`.
+- Fixed two tests that already failed before this change: the daemon now fails closed (logs and exits 1) when stat-ing a stale socket raises (Python 3.13 `is_symlink` could raise outside the `try`), and the reference-transaction user-hook test accepts git 2.43's symbolic `HEAD` first ref line.
+
 ## 1.0.5
 
 ### Fixed

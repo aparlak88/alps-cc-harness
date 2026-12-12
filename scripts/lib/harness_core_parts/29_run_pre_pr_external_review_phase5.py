@@ -18,6 +18,8 @@ def _run_pre_pr_external_review_phase5(auto_stamp, base_state, crit_count, diff_
         "reportPath": str(round_report_path),
         "timestamp": utc_now_iso(),
     }
+    if next_round == 1 and mode == "regression" and base_state.get("regressionFromHeadOid"):
+        round_entry["regressionFromHeadOid"] = str(base_state["regressionFromHeadOid"])
     updated_rounds = [*rounds, round_entry]
     tripped_after_round = next_round >= MAX_PRE_PR_REVIEW_ROUNDS and verdict_val == "FAIL"
     top_status = "circuit_breaker_tripped" if tripped_after_round else "ok"

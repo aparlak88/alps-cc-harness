@@ -163,6 +163,21 @@ test_retro_report_sections_and_numbers() {
   assert_contains "$(cat "$r/.harness/state/custom-retro.md")" "# Harness Retro" "file content"
 }
 
+test_retro_separates_full_incremental_and_carried_mutation_runs() {
+  local r; r="$(make_repo)"
+  inject_metrics "$r" \
+    '{"gate":"mutation","verdict":"pass","mode":"tool","durationSec":6000}' \
+    '{"gate":"mutation","verdict":"pass","mode":"tool","runKind":"full","durationSec":7200}' \
+    '{"gate":"mutation","verdict":"pass","mode":"tool","runKind":"incremental","durationSec":600,"rerunFileCount":3,"carriedFileCount":89}' \
+    '{"gate":"mutation","verdict":"pass","mode":"tool","runKind":"carried","durationSec":1,"rerunFileCount":0,"carriedFileCount":92}'
+  local out; out="$("$STAMP_GATE" retro --workspace "$r" --out "$r/.harness/state/r.md")"
+  assert_contains "$out" "Mutasyon koşu türleri (tam / artımlı / taşınan)"
+  assert_contains "$out" "| full | 2 | 6600 | 13200 | 0 | 0 |" "legacy records without runKind count as full"
+  assert_contains "$out" "| incremental | 1 | 600 | 600 | 3 | 89 |"
+  assert_contains "$out" "| carried | 1 | 1 | 1 | 0 | 92 |"
+  assert_contains "$out" "Artımlı koşu ortalaması tam koşunun"
+}
+
 test_retro_last_n_limits_records() {
   local r; r="$(make_repo)"
   inject_metrics "$r" \

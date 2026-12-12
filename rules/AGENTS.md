@@ -57,14 +57,14 @@ Wraps `superpowers` with `hooks.json` gates, `jev`, Clean Architecture & context
 
 ## 10. Unified Pre-PR CLI (`agy -p`), UI (`impeccable`) & Single-Pass Post-PR Gates
 - **External CLI (`stamp-gate.sh review --kind spec-plan|pre-pr`):** Primary `agy -p` (`gemini-4-neon-medium`/`medium`; per review `HARNESS_AGY_{MODEL,EFFORT}_<KIND>`, e.g. `gemini-4-carbon-high`), 2-round `full`->`regression`. On `exit 42`, report `reason` and `AskUserQuestion` whether to use OpenRouter; if yes re-run it with `--provider openrouter` (model from `HARNESS_OPENROUTER_MODEL_SPEC_PLAN`/`_PRE_PR`/`_TDD`, key `OPENROUTER_API_KEY`; the harness never picks a model), on no STOP and report. Manual `PASS`/`--reset-rounds`/`--circuit-breaker-override`/`--llm-report` triggers `ask`.
-- **Before `gh pr create` (`pre-pr-readiness`):** Skip (2)–(4) when `track.json == "quick_fix"`; else post-freeze order:
+- **Before `gh pr create` (`pre-pr-readiness`):** Skip (2),(3),(4),(6) when `track.json == "quick_fix"`; else cheap gates first, mutation last:
   1. `run-quiet.sh` build/test/fitness (+ `playwright-e2e`/`mobile-logs.sh`).
-  1b. Mutation gate (TDD green -> mutation -> Pre-PR): `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh mutation --auto-stamp [--threshold N]` -> `mutation.json` (`codeTreeSha`; `pass` or `skipped`+reason; `quick_fix` exempt). `FAIL` -> 1 test-fix round; 2nd `FAIL`/3 errors -> `exit 43` (STOP). `needs_llm` -> 5-10 mutants via `--llm-report` (`ask`). Single-HTML (`index.html` inline `<script>`): `SRC_EXT` stamps `skipped`; add `os.tmpdir()` `tests/mutation-fitness.test.*`.
-  1c. Retro (`harness-retro`): `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh retro [--last N] [--out FILE]` prints PROPOSED changes only; NEVER auto-edit `hooks.json`/guards/rules; `AskUserQuestion` first, then branch + PR.
   2. Conditional UI: if UI changed & `impeccable` installed, `stamp-gate.sh ui` -> `ui-pass.json` (`DO_NOT_TRACK=1`, `IMPECCABLE_LIVE_COPY_AGENT=chat|off`).
-  3. Unified 2-round Pre-PR: `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --auto-stamp` (Canon/Clean Arch, 7-Surface Security, TDD). Round 1 `PASS` -> `pr-review-pass.json`; `FAIL` -> 1 batch fix + commit -> Round 2 regression-only; Round 2 `FAIL`/3 errors -> `exit 43` (STOP, ask user).
-  4. Post-freeze: prune resolved `docs/parking-lot.md`, write `docs/walkthroughs/YYYY-MM-DD-<topic>.md` (`>= 2` `mermaid`, `## Dosya Bazlı Değişiklik Analizi` *Ne*/*Neden* per diff file, glossary; `codeTreeSha` unchanged).
-  5. `stamp-gate.sh verify-pr-stamps` + clean `git status` -> `gh pr create`.
+  3. Unified 2-round Pre-PR: `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --auto-stamp` (Canon/Clean Arch, 7-Surface Security, TDD). Round 1 `PASS` -> `pr-review-pass.json`; `FAIL` -> 1 batch fix + commit -> Round 2 regression-only; Round 2 `FAIL`/3 errors -> `exit 43` (STOP).
+  4. Mutation gate (warns if no Pre-PR): `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh mutation --auto-stamp [--threshold N] [--full]` -> `mutation.json` (`pass`/`skipped`+reason). Changed code -> incremental; test-only change keeps it; `--full` forces full. `FAIL` -> 1 test fix; 2nd `FAIL`/3 errors -> `exit 43` (STOP). `needs_llm` -> 5-10 mutants via `--llm-report` (`ask`). Single-HTML (`index.html`): stamps `skipped`; add `os.tmpdir()` `tests/mutation-fitness.test.*`.
+  5. Retro (`harness-retro`): `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh retro [--last N] [--out FILE]` prints PROPOSED changes only; NEVER auto-edit `hooks.json`/guards/rules; `AskUserQuestion` first.
+  6. Post-freeze: prune resolved `docs/parking-lot.md`, write `docs/walkthroughs/YYYY-MM-DD-<topic>.md` (`>= 2` `mermaid`, `## Dosya Bazlı Değişiklik Analizi` *Ne*/*Neden* per diff file, glossary; `codeTreeSha` unchanged).
+  7. `stamp-gate.sh verify-pr-stamps` (test-only drift = valid) + clean `git status` -> `gh pr create`.
 - **Post-PR (`review-pr`):** `stop-gate.sh` holds exit until **single-pass** `pr-auditor` finishes (`quick_fix` Walkthrough `N/A`) & runs `stamp-gate.sh clear-pr-audit` (<= 1 fix commit + `git push`; no re-loop).
 
 ## 11. Local-Only Harness Outputs

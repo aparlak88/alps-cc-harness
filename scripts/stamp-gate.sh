@@ -37,7 +37,7 @@ Usage:
   stamp-gate.sh security --verdict PASS|FAIL --critical <n> --important <n> [--audited-head <commit>] [--workspace <dir>]
   stamp-gate.sh tdd --verdict PASS|FAIL --critical-gaps <n> --important-gaps <n> --provider agy-cli|openrouter|subagent --model <id> [--effort <level>] [--file <relpath> ...] [--workspace <dir>]
   stamp-gate.sh review --kind spec-plan|pre-pr|tdd [--provider agy|openrouter] [--model <id>] [--effort <level>] [--plan <path>] [--allow-file <relpath> ...] [--target <relpath> ...] [--reset-rounds] [--auto-stamp] [--workspace <dir>]
-  stamp-gate.sh mutation [--auto-stamp] [--threshold <n>] [--llm-report <file>] [--reset-rounds] [--dry-run] [--workspace <dir>]
+  stamp-gate.sh mutation [--auto-stamp] [--threshold <n>] [--llm-report <file>] [--reset-rounds] [--dry-run] [--full | --incremental] [--workspace <dir>]
   stamp-gate.sh lessons-suggest [--workspace <dir>]
   stamp-gate.sh retro [--last <n>] [--out <file>] [--workspace <dir>]
   stamp-gate.sh ui --verdict PASS|FAIL --p0 <n> --p1 <n> [--target <relpath> ...] [--workspace <dir>]
