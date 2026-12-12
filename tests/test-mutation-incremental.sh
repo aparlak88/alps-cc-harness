@@ -8,7 +8,6 @@ export HARNESS_DISABLE_DAEMON=1
 
 STAMP_GATE="$REPO_ROOT/scripts/stamp-gate.sh"
 PRE_CMD_GUARD="$REPO_ROOT/scripts/hooks/pre-command-guard.sh"
-FIX="$REPO_ROOT/tests/fixtures/mutation"
 
 # Fake `dotnet stryker` with PER-FILE results.
 #   $STUB_DIR/results/<File.cs>  -> "<killed> <survived>" (default "1 0")
