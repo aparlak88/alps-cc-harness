@@ -1,4 +1,4 @@
-# Alps CC Engineering Harness (`alps-cc-harness` — `v1.0.6`)
+# Alps CC Engineering Harness (`alps-cc-harness` — `v1.1.0`)
 
 Claude Code ortamı için kurumsal düzeyde deterministik mühendislik harness eklentisi.
 
@@ -329,6 +329,8 @@ flowchart TD
   | `critical_architecture_or_audit` (`MAX`, on-demand `security-reviewer`; `pr-auditor` modelini bu katmandan alır, eforu varsayılan `HIGH`'tır) | `inherit` | `opus` | `opus` | `opus` |
 
   Düşük eforlu (`low`) `opus` oturumu `sonnet` sütununu kullanır; `pr-auditor` varsayılan eforu `HIGH`'tır; ana oturum eforu `xhigh` veya `max` ise (ya da dispatch kaydı `XHIGH`/`MAX` ise) efor buna yükselir. `pre-subagent-guard.sh`, dispatch kuyruğunu `flock` ile atomik tüketip `updatedInput` üzerinden `model`, `effort` ve `[EFFORT_PROFILE: ...]` başlığını kilitler.
+
+- **Yönlendirme profili (`HARNESS_ROUTING_PROFILE`, `quality` | `economy`; ortam değişkeni veya projenin `.claude/settings.json` `env` alanı; varsayılan `quality`):** `quality` yukarıdaki tablodur. `economy` yalnızca tek hücreyi değiştirir: ana oturum `opus`/`fable`/`custom` iken `bounded_execution` → `sonnet`. Diğer tüm hücreler, `multi_module_integration`, `critical_architecture_or_audit`, sabit ajanlar (`pr-auditor`, `security-reviewer`), `canon-auditor` tabanı ve efor kilidi aynen kalır. Geçersiz değerde `dispatch`/`select-model` 1 koduyla çıkar; guard `quality`'ye düşüp uyarıyı bildirir. Uygulanan profil dispatch kaydında (`routingProfile`), guard çıktısının `permissionDecisionReason` alanında ve `.harness/metrics.jsonl` içinde görünür.
 - **Kararlı `detached-wt-*` Slug'ı:** Linked Git worktree'lerde `detached HEAD` durumunda `common.sh` ve `harness_core.py`, commit hash'ine bağlı değişen `detached-<7sha>` yerine worktree dizin adına sabitlenen `detached-wt-*` (`detached-wt-<ad>`) slug'ını üretir. Böylece işçi/worktree oturumunda yeni commit atıldığında `.harness/state/detached-wt-<ad>/` altındaki `context7` ve diğer damgalar bozulmaz.
 
 ---

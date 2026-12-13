@@ -84,8 +84,8 @@ harness_ensure_daemon() {
 
 # Print this session's model/effort env as JSON; the shared daemon drops these vars and reads them per request.
 harness_parent_env_json() {
-  jq -nc --arg m "${ANTHROPIC_MODEL:-}" --arg e "${CLAUDE_EFFORT:-}" --arg l "${CLAUDE_CODE_EFFORT_LEVEL:-}" \
-    '{ANTHROPIC_MODEL: $m, CLAUDE_EFFORT: $e, CLAUDE_CODE_EFFORT_LEVEL: $l}'
+  jq -nc --arg m "${ANTHROPIC_MODEL:-}" --arg e "${CLAUDE_EFFORT:-}" --arg l "${CLAUDE_CODE_EFFORT_LEVEL:-}" --arg p "${HARNESS_ROUTING_PROFILE:-}" \
+    '{ANTHROPIC_MODEL: $m, CLAUDE_EFFORT: $e, CLAUDE_CODE_EFFORT_LEVEL: $l, HARNESS_ROUTING_PROFILE: $p}'
 }
 
 # Query the background harness-daemon over its Unix domain socket.

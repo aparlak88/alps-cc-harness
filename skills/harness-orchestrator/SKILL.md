@@ -82,6 +82,8 @@ Ana oturum modeli `SessionStart` sırasında `.harness/state/` altındaki oturum
 - Düşük eforlu (`low`) `opus` oturumu `sonnet` sütununu kullanır.
 - `pr-auditor` varsayılan eforu `HIGH`'tır; ana oturum eforu `xhigh` veya `max` ise (ya da dispatch kaydı `XHIGH`/`MAX` ise) efor buna yükselir.
 
+- **Yönlendirme profili (`HARNESS_ROUTING_PROFILE`, `quality` | `economy`; ortam değişkeni veya projenin `.claude/settings.json` `env` alanı; varsayılan `quality`):** `quality` yukarıdaki tablodur. `economy` yalnızca tek hücreyi değiştirir: ana oturum `opus`/`fable`/`custom` iken `bounded_execution` → `sonnet`. Diğer tüm hücreler, `multi_module_integration`, `critical_architecture_or_audit`, sabit ajanlar (`pr-auditor`, `security-reviewer`), `canon-auditor` tabanı ve efor kilidi aynen kalır. Geçersiz değerde `dispatch`/`select-model` 1 koduyla çıkar; guard `quality`'ye düşüp uyarıyı bildirir. Uygulanan profil dispatch kaydında (`routingProfile`), guard çıktısının `permissionDecisionReason` alanında ve `.harness/metrics.jsonl` içinde görünür.
+
 `pre-subagent-guard.sh` (`Agent|Workflow`), `Agent` çağrılarında ana oturum modelini ve dispatch kaydını okuyup (`consumed: true`) `updatedInput` ile `model` (`inherit` ise `model` alanı kaldırılır), `effort` ve `[EFFORT_PROFILE: ...]` başlığını kilitler.
 
 ---

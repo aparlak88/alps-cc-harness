@@ -50,11 +50,12 @@ harness_default_effort_for_tier() {
 }
 
 # Resolve the parent-aware Claude Code Agent model (inherit | haiku | sonnet | opus)
-# from ($parent_model, $tier, $parent_effort). Mirrors ROUTING_TABLE in harness_core.
+# from ($parent_model, $tier, $parent_effort, [$profile=quality|economy]). Mirrors ROUTING_TABLE in harness_core.
 harness_resolve_subagent_model() {
   local parent_model="${1:-}"
   local tier="${2:-}"
   local parent_effort="${3:-}"
+  local profile="${4:-quality}"
   local family column model
   family="$(harness_classify_parent_model "$parent_model")"
   case "$family" in
@@ -76,6 +77,10 @@ harness_resolve_subagent_model() {
     multi_module_integration:*|critical_architecture_or_audit:*) model=opus ;;
     *) return 1 ;;
   esac
+  # economy: only the opus/fable/custom column x bounded_execution cell changes (opus -> sonnet).
+  if [ "$profile" = "economy" ] && [ "$tier:$column" = "bounded_execution:opus" ]; then
+    model=sonnet
+  fi
   if [ "$model" = "inherit" ] && [ "$family" = "fable" ]; then
     model=opus
   fi
@@ -115,4 +120,16 @@ harness_parse_command_segments() {
     return 0
   fi
   printf '%s' "$cmd" | python3 -B "$(harness_core_python)" parse-segments
+}
+
+# Print "<profile>" for HARNESS_ROUTING_PROFILE (env, else settings env blocks); return 1 with a message on stderr when invalid.
+harness_read_routing_profile() {
+  local workspace="${1:-.}" json err
+  json="$(python3 -B "$(harness_core_python)" routing-profile --workspace "$workspace")" || return 1
+  err="$(printf '%s' "$json" | jq -r '.error')"
+  if [ -n "$err" ]; then
+    printf 'Error: %s\n' "$err" >&2
+    return 1
+  fi
+  printf '%s' "$json" | jq -r '.profile'
 }

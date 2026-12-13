@@ -1,6 +1,6 @@
 # Alps CC Harness — Universal Orchestration Contract
 
-Wraps `superpowers` with `hooks.json` gates, `jev`, Clean Architecture & context-rot protection. Your shell lacks `${CLAUDE_PLUGIN_ROOT}`: replace `"${CLAUDE_PLUGIN_ROOT}"/scripts` with the SessionStart `Harness scripts:` path.
+Wraps `superpowers` with `hooks.json` gates, `jev`, Clean Architecture, context-rot guards. Your shell lacks `${CLAUDE_PLUGIN_ROOT}`: replace `"${CLAUDE_PLUGIN_ROOT}"/scripts` with the SessionStart `Harness scripts:` path.
 
 ## 1. Session Intake, `jev` Routing & Two-Phase `opusplan` (`harness-orchestrator`)
 - Classify via `jev_classify` (`act_above: 0.80`):
@@ -35,9 +35,9 @@ Wraps `superpowers` with `hooks.json` gates, `jev`, Clean Architecture & context
 - **Scope Lock:** Declare Plan budget, abstraction rationale, `Out-of-Scope` (`jev_ask`), edit only `allowedFiles`, log extras in `docs/parking-lot.md` (`entropy-sweep`).
 
 ## 7. Hybrid `jev`, Model/Effort Routing & `Workflow`
-- **Tiers:** `Agent` `model` and `Workflow` script `model:` accept `inherit|haiku|sonnet|opus`. Any other model is denied; an unsupported parent resolves `inherit` to `opus`.
-- **Fixed** (`subagent_type`/`--type` `alps-cc-harness:<name>`): `security-reviewer` (on-demand) -> `inherit`|`opus` (`MAX`); `pr-auditor` -> `inherit`|`opus` (`HIGH`/`XHIGH`/`MAX`).
-- **Dynamic (`general-purpose`, `Explore`, `Plan`, `canon-auditor` [on-demand], custom):** Score via `jev_classify`/`jev_score` (`>= 0.75`) and register `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh dispatch --role "<Role>" --type "<TypeName>" --tier "<tier>" [--effort LOW|MEDIUM|HIGH|XHIGH|MAX]` (effort -> `low|medium|high|xhigh|max`):
+- **Tiers:** `Agent` `model` and `Workflow` script `model:` accept `inherit|haiku|sonnet|opus`. Others denied: unsupported parent: `inherit` -> `opus`.
+- **Fixed** (`alps-cc-harness:<name>`): `security-reviewer` (on-demand, `MAX`), `pr-auditor` (`HIGH`-`MAX`) -> `inherit`|`opus`.
+- **Dynamic (`general-purpose`, `Explore`, `Plan`, `canon-auditor` [on-demand], custom):** Score via `jev_classify`/`jev_score` (`>= 0.75`), register `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh dispatch --role "<Role>" --type "<TypeName>" --tier "<tier>" [--effort LOW|MEDIUM|HIGH|XHIGH|MAX]` (effort -> `low|medium|high|xhigh|max`):
 
   | Tier by parent | opus / custom | sonnet | opusplan | haiku / unset |
   |-|-|-|-|-|
@@ -45,7 +45,7 @@ Wraps `superpowers` with `hooks.json` gates, `jev`, Clean Architecture & context
   | `bounded_execution` (`MEDIUM`/`XHIGH`) | `opus` | `inherit` | `inherit` | `sonnet` |
   | `multi_module_integration` (`HIGH`; `canon-auditor` floor) | `inherit` | `opus` | `opus` | `opus` |
   | `critical_architecture_or_audit` (`MAX`) | `inherit` | `opus` | `opus` | `opus` |
-- **`hooks/hooks.json` Guard (`Agent|Workflow`):** Locks model/effort via `updatedInput`.
+- **Guard (`Agent|Workflow`):** locks model/effort via `updatedInput`. `HARNESS_ROUTING_PROFILE=economy` (default `quality`): opus/custom + `bounded_execution` -> `sonnet`.
 
 ## 8. Context Window Shield (`run-quiet.sh` & `mobile-logs.sh`)
 - Wrap noisy build/test/lint in `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh <label> -- <cmd...>` (1-line summary; log `.harness/logs/last.log`).

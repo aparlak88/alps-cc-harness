@@ -48,6 +48,8 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
     # Resumed sessions or entries evicted from parent-session.json fall back to the hook/env/settings model.
     parent_model = read_parent_session(workspace, cur_conv) or read_parent_model(hook_input, workspace)
     parent_effort = detect_parent_effort_hint(read_effort_level(hook_input, workspace))
+    profile, _profile_source, profile_error = read_routing_profile(workspace, hook_input)
+    profile_note = f"routing profile: {profile}" + (f"; WARNING: {profile_error}" if profile_error else "")
     type_name = str(args.get("subagent_type") or "") or "general-purpose"  # Claude Code's Agent default
     # Claude Code exposes plugin agents as ``<plugin>:<agent>`` (e.g. ``alps-cc-harness:pr-auditor``).
     agent_name = subagent_base_name(type_name)
@@ -62,7 +64,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
         candidates = _ordered_candidate_worktrees(workspace, orig_prompt) if role else []
         _try_consume_optional_dispatch(candidates, role, cur_conv=cur_conv)
         sec_model = resolve_subagent_model(parent_model, "critical_architecture_or_audit", parent_effort)
-        return _build_subagent_updated_input(args, sec_model, "MAX", orig_prompt)
+        return _build_subagent_updated_input(args, sec_model, "MAX", orig_prompt, profile_note)
 
     if agent_name == "pr-auditor":
         pr_effort = parent_effort if parent_effort in ("XHIGH", "MAX") else "HIGH"
@@ -76,7 +78,7 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
                     pr_effort = reg_effort
         pr_model = resolve_subagent_model(parent_model, "critical_architecture_or_audit", parent_effort)
         mark_pr_audit_dispatched(workspace, hook_input, preferred_ws=matched_ws)
-        return _build_subagent_updated_input(args, pr_model, pr_effort, orig_prompt)
+        return _build_subagent_updated_input(args, pr_model, pr_effort, orig_prompt, profile_note)
 
     if not role:
         return {
@@ -163,9 +165,9 @@ def evaluate_pre_subagent(workspace: Path, hook_input: dict[str, Any]) -> dict[s
         }
 
     if effective_tier and (classify_parent_model(parent_model) != "unset" or effective_tier != entry_tier):
-        model = resolve_subagent_model(parent_model, effective_tier, parent_effort)
+        model = resolve_subagent_model(parent_model, effective_tier, parent_effort, profile)
 
-    return _build_subagent_updated_input(args, model, effort, orig_prompt)
+    return _build_subagent_updated_input(args, model, effort, orig_prompt, profile_note)
 
 
 def evaluate_stop_gate(
