@@ -42,6 +42,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_disp.add_argument("--model", required=True)
     p_disp.add_argument("--effort", required=True)
     p_disp.add_argument("--session-id", default="")
+    p_disp.add_argument("--routing-profile", default=DEFAULT_ROUTING_PROFILE)
+
+    p_rp = sub.add_parser("routing-profile")
+    p_rp.add_argument("--workspace", default=".")
 
     p_c7 = sub.add_parser("context7-register")
     p_c7.add_argument("--workspace", default=".")
@@ -197,7 +201,24 @@ def main(argv: Optional[list[str]] = None) -> int:
             model=args.model,
             effort=args.effort,
             session_id=args.session_id,
+            routing_profile=args.routing_profile,
         )
+        append_metric(
+            harness_project_root(Path(args.workspace)),
+            {
+                "kind": "dispatch",
+                "tier": args.tier,
+                "type": args.type_name,
+                "model": args.model,
+                "effort": args.effort,
+                "routingProfile": args.routing_profile,
+            },
+        )
+        return 0
+
+    if args.subcommand == "routing-profile":
+        profile, source, error = read_routing_profile(Path(args.workspace))
+        print(json.dumps({"profile": profile, "source": source, "error": error}, ensure_ascii=False))
         return 0
 
     if args.subcommand == "context7-register":

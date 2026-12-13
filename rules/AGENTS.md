@@ -45,6 +45,7 @@ Wraps `superpowers` with `hooks.json` gates, `jev`, Clean Architecture & context
   | `bounded_execution` (`MEDIUM`/`XHIGH`) | `opus` | `inherit` | `inherit` | `sonnet` |
   | `multi_module_integration` (`HIGH`; `canon-auditor` floor) | `inherit` | `opus` | `opus` | `opus` |
   | `critical_architecture_or_audit` (`MAX`) | `inherit` | `opus` | `opus` | `opus` |
+- **Routing profile (`HARNESS_ROUTING_PROFILE`, `quality` | `economy`; env or project `.claude/settings.json` `env`; default `quality`):** `quality` is the table above. `economy` changes exactly one cell: opus/fable/custom parent + `bounded_execution` -> `sonnet`. All other cells, `multi_module_integration`, `critical_architecture_or_audit`, the fixed agents (`pr-auditor`, `security-reviewer`), the `canon-auditor` floor and the effort lock are unchanged. An invalid value makes `dispatch`/`select-model` exit 1; the guard falls back to `quality` and reports the warning. The applied profile is stored in the dispatch entry (`routingProfile`), shown in the guard's `permissionDecisionReason` and written to `.harness/metrics.jsonl`.
 - **`hooks/hooks.json` Guard (`Agent|Workflow`):** Locks model/effort via `updatedInput`.
 
 ## 8. Context Window Shield (`run-quiet.sh` & `mobile-logs.sh`)

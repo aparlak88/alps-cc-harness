@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.0
+
+Per-project routing profile for subagent model selection.
+
+### Added - `HARNESS_ROUTING_PROFILE` (`quality` | `economy`)
+- Read like `HARNESS_AGY_MODEL_*`: process env (forwarded to the daemon as `parentEnv`), else the `env` blocks of `.claude/settings.local.json`, `.claude/settings.json`, `~/.claude/settings.json`. Default `quality`.
+- `quality` is the previous behaviour, cell for cell. `economy` changes exactly one cell: opus/fable/custom parent + `bounded_execution` -> `sonnet`. Other columns and tiers, `multi_module_integration`, `critical_architecture_or_audit`, the fixed agents (`pr-auditor`, `security-reviewer`), the `canon-auditor` floor and the effort lock (`effort`, `[EFFORT_PROFILE: ...]`) are unchanged.
+- Invalid value: `stamp-gate.sh dispatch` / `select-model` exit 1 with a message; the guard falls back to `quality` and reports the warning in `permissionDecisionReason`; `harness-doctor` shows a `WARN`.
+- Visibility: dispatch entries carry `routingProfile`, `select-model` prints it, the guard's `permissionDecisionReason` says `routing profile: <profile>`, `.harness/metrics.jsonl` gets a `kind: dispatch` record, and `harness-doctor` prints `Routing profile: <profile> (source: ...)`.
+- Docs: `rules/AGENTS.md` §7, `harness-orchestrator` §4, `harness-doctor`, README.
+
 ## 1.0.6
 
 Mutation moves behind Pre-PR and gets incremental re-approval, so a Pre-PR fix no longer re-pays a multi-hour mutation run.

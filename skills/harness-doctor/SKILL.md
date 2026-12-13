@@ -58,6 +58,8 @@ Geliştirici ortamını test etmek için çalışma alanı kökünde `harness-do
 5. **Platform LSP & Mobil Teşhis Araçları:**
    - `csharp-ls` ikilisi ve `graphify` erişilebilirliği.
    - iOS (`.swift`, `Package.swift`) veya Android (`.kt`, `build.gradle.kts`) projelerinde `xcrun simctl` ve `adb` hazırlığı.
+6. **Yönlendirme Profili (`routing_profile`):**
+   - `HARNESS_ROUTING_PROFILE` değerini (`quality` | `economy`) ve kaynağını gösterir: `Routing profile: economy (source: settings.json)`. Geçersiz değer `WARN` verir (guard bu durumda `quality` kullanır).
    - `android_cli`: `android` ikilisi `PATH` üzerinde değilse `[WARN]` (önerilen; Claude Code eklentisi yoktur).
 6. **Aktif Çalışma Alanı ve Daemon Sağlığı:**
    - Git `reference-transaction` kancası ve `core.hooksPath` bütünlüğü.

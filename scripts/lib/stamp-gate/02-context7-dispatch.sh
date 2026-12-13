@@ -151,7 +151,9 @@ cmd_dispatch() {
     effort="$explicit_effort"
   fi
 
-  model="$(harness_resolve_subagent_model "$parent_model" "$tier" "$(harness_detect_parent_effort_hint "${CLAUDE_EFFORT:-${CLAUDE_CODE_EFFORT_LEVEL:-}}")")"
+  local profile=""
+  profile="$(harness_read_routing_profile "$WORKSPACE")" || exit 1
+  model="$(harness_resolve_subagent_model "$parent_model" "$tier" "$(harness_detect_parent_effort_hint "${CLAUDE_EFFORT:-${CLAUDE_CODE_EFFORT_LEVEL:-}}")" "$profile")"
 
   python3 -B "$(harness_core_python)" dispatch-register \
     --workspace "$WORKSPACE" \
@@ -160,7 +162,8 @@ cmd_dispatch() {
     --tier "$tier" \
     --model "$model" \
     --effort "$effort" \
-    --session-id="$session_id"
+    --session-id="$session_id" \
+    --routing-profile "$profile"
 }
 
 cmd_select_model() {
@@ -221,14 +224,17 @@ cmd_select_model() {
   local family model effort_hint
   family="$(harness_classify_parent_model "$parent_model")"
   effort_hint="$(harness_detect_parent_effort_hint "${CLAUDE_EFFORT:-${CLAUDE_CODE_EFFORT_LEVEL:-}}")"
-  model="$(harness_resolve_subagent_model "$parent_model" "$tier" "$effort_hint")"
+  local profile=""
+  profile="$(harness_read_routing_profile "$WORKSPACE")" || exit 1
+  model="$(harness_resolve_subagent_model "$parent_model" "$tier" "$effort_hint" "$profile")"
 
   jq -nc \
+    --arg routingProfile "$profile" \
     --arg tier "$tier" \
     --arg parentModel "$parent_model" \
     --arg parentFamily "$family" \
     --arg parentEffortHint "$effort_hint" \
     --arg model "$model" \
     --arg effort "$effort" \
-    '{tier: $tier, parentModel: $parentModel, parentFamily: $parentFamily, parentEffortHint: $parentEffortHint, model: $model, effortProfile: $effort}'
+    '{tier: $tier, parentModel: $parentModel, parentFamily: $parentFamily, parentEffortHint: $parentEffortHint, model: $model, effortProfile: $effort, routingProfile: $routingProfile}'
 }

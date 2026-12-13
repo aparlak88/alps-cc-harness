@@ -9,10 +9,41 @@ ROUTING_TABLE = {
     "multi_module_integration": ("inherit", "opus", "opus", "opus"),
     "critical_architecture_or_audit": ("inherit", "opus", "opus", "opus"),
 }
+ROUTING_PROFILE_ENV = "HARNESS_ROUTING_PROFILE"
+ROUTING_PROFILES = ("quality", "economy")
+DEFAULT_ROUTING_PROFILE = "quality"
+# economy overrides exactly one cell of ROUTING_TABLE: (tier, column) -> model. Everything else is the quality table.
+ECONOMY_OVERRIDES = {("bounded_execution", 0): "sonnet"}
 ROUTING_COLUMN = {"opus": 0, "fable": 0, "custom": 0, "sonnet": 1, "opusplan": 2, "haiku": 3, "unset": 3}
 
 
-def resolve_subagent_model(parent_model: str, tier: str, parent_effort: str = "") -> str:
+def read_routing_profile(workspace: Path, hook_input: Optional[dict[str, Any]] = None) -> tuple[str, str, str]:
+    """Return ``(profile, source, error)`` for ``HARNESS_ROUTING_PROFILE`` (forwarded/process env, else settings ``env`` blocks).
+
+    An unset value yields ``quality``. An invalid value yields ``quality`` plus a non-empty ``error`` so callers never swallow it.
+    """
+    raw = _session_env(hook_input or {}, ROUTING_PROFILE_ENV)
+    source = "env" if raw else ""
+    if not raw:
+        for path in _claude_settings_files(harness_project_root(workspace)):
+            block = (read_json_file(path) or {}).get("env")
+            value = str(block.get(ROUTING_PROFILE_ENV) or "").strip() if isinstance(block, dict) else ""
+            if value:
+                raw, source = value, path.name
+                break
+    if not raw:
+        return DEFAULT_ROUTING_PROFILE, "default", ""
+    value = raw.lower()
+    if value not in ROUTING_PROFILES:
+        return (
+            DEFAULT_ROUTING_PROFILE,
+            source,
+            f"invalid {ROUTING_PROFILE_ENV} '{raw}' (from {source}); expected {'|'.join(ROUTING_PROFILES)}; using {DEFAULT_ROUTING_PROFILE}",
+        )
+    return value, source, ""
+
+
+def resolve_subagent_model(parent_model: str, tier: str, parent_effort: str = "", profile: str = DEFAULT_ROUTING_PROFILE) -> str:
     """Resolve the parent-aware Claude Code ``Agent`` model: inherit|haiku|sonnet|opus."""
     if tier not in ROUTING_TABLE:
         raise ValueError(f"Unknown subagent dispatch tier: {tier}")
@@ -21,6 +52,8 @@ def resolve_subagent_model(parent_model: str, tier: str, parent_effort: str = ""
     if family == "opus" and parent_effort == "LOW":
         column = ROUTING_COLUMN["sonnet"]
     model = ROUTING_TABLE[tier][column]
+    if profile == "economy":
+        model = ECONOMY_OVERRIDES.get((tier, column), model)
     return "opus" if model == "inherit" and family == "fable" else model
 
 
@@ -33,6 +66,7 @@ def dispatch_register(
     effort: str,
     timestamp: Optional[str] = None,
     session_id: str = "",
+    routing_profile: str = DEFAULT_ROUTING_PROFILE,
 ) -> None:
     """Atomically register a subagent dispatch entry in ``subagent-dispatch.json`` under ``flock``."""
     state_dir = get_state_dir(workspace)
@@ -53,6 +87,7 @@ def dispatch_register(
             "tier": tier,
             "model": model,
             "effortProfile": effort,
+            "routingProfile": routing_profile,
             "consumed": False,
             "timestamp": ts,
         }
@@ -338,7 +373,9 @@ def _try_consume_optional_dispatch(
     return entry, wt
 
 
-def _build_subagent_updated_input(tool_input: dict[str, Any], model: str, effort: str, orig_prompt: str) -> dict[str, Any]:
+def _build_subagent_updated_input(
+    tool_input: dict[str, Any], model: str, effort: str, orig_prompt: str, profile_note: str = ""
+) -> dict[str, Any]:
     """Construct ``Agent`` PreToolUse allow+updatedInput locking model/effort and preserving prompt bytes."""
     header = EFFORT_PROFILE_HEADERS[effort]
     new_prompt = orig_prompt if orig_prompt.startswith("[EFFORT_PROFILE:") else f"{header}\n\n{orig_prompt}"
@@ -346,4 +383,7 @@ def _build_subagent_updated_input(tool_input: dict[str, Any], model: str, effort
     updated.update({"effort": effort.lower(), "prompt": new_prompt})
     if model != "inherit":
         updated["model"] = model
-    return {"decision": "allow", "updatedInput": updated}
+    result: dict[str, Any] = {"decision": "allow", "updatedInput": updated}
+    if profile_note:
+        result["reason"] = profile_note
+    return result

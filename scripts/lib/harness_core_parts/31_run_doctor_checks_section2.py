@@ -256,6 +256,12 @@ def _run_doctor_checks_project(add_check, workspace, h_root):
     else:
         add_check("openrouter_models", "openrouter", "OK", "All three HARNESS_OPENROUTER_MODEL_* variables are set")
 
+    rp_profile, rp_source, rp_error = read_routing_profile(project)
+    if rp_error:
+        add_check("routing_profile", "routing", "WARN", rp_error, f"Fix: set {ROUTING_PROFILE_ENV} to {' or '.join(ROUTING_PROFILES)} in the environment or the project .claude/settings.json env block")
+    else:
+        add_check("routing_profile", "routing", "OK" if rp_profile == "quality" else "INFO", f"Routing profile: {rp_profile} (source: {rp_source})")
+
     missing_ignores = _missing_gitignore_paths(project)
     if missing_ignores is None:
         add_check("harness_outputs_gitignored", "gitignore", "INFO", "Not a git repository")
