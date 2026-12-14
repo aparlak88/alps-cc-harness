@@ -378,7 +378,7 @@ def _evaluate_pre_command_step2(base_common_dir, branch_pipeline_entry, branch_p
                     )
                     branch_track = get_branch_track(seg_ws, state_dir=track_state_dir, target_ref=target_branch)
 
-                    if branch_track != "quick_fix":
+                    if branch_track != "quick_fix" and walkthrough_enabled(seg_ws):
                         walkthrough_found = False
                         has_any_wt = False
                         wt_err = ""

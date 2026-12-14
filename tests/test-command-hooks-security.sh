@@ -8,6 +8,7 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-helpers.sh"
 PRE_COMMAND_GUARD="$REPO_ROOT/scripts/hooks/pre-command-guard.sh"
 
 test_shell_wrapper_and_api_bypass_vectors_denied() {
+  export HARNESS_WALKTHROUGH=on # walkthrough is opt-in (default OFF)
   [ -x "$PRE_COMMAND_GUARD" ] || { echo "pre-command-guard.sh missing or not executable: $PRE_COMMAND_GUARD" >&2; return 1; }
   export HARNESS_DISABLE_DAEMON=1
 

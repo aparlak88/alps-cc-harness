@@ -422,6 +422,38 @@ def _project_plugin_enabled(project_root: Path) -> bool:
     return False
 
 
+WALKTHROUGH_ENV = "HARNESS_WALKTHROUGH"
+_WALKTHROUGH_ON_VALUES = frozenset({"1", "true", "on", "yes", "enabled", "required"})
+
+
+def _settings_env_value(workspace: Path, name: str) -> str:
+    """Return ``name`` from the process env, else the ``env`` block of the project settings files."""
+    value = os.environ.get(name, "").strip()
+    if value:
+        return value
+    roots = [workspace]
+    try:
+        project_root = harness_project_root(workspace)
+        if project_root != workspace:
+            roots.append(project_root)
+    except Exception:
+        pass
+    for root in roots:
+        for path in _claude_settings_files(root)[:2]:
+            env_block = (read_json_file(path) or {}).get("env")
+            if isinstance(env_block, dict) and str(env_block.get(name) or "").strip():
+                return str(env_block[name]).strip()
+    return ""
+
+
+def walkthrough_enabled(workspace: Path) -> bool:
+    """Return True only when ``HARNESS_WALKTHROUGH`` opts in (env or ``.claude/settings[.local].json`` ``env``).
+
+    The default is OFF: with the variable unset (or any non-truthy value) no walkthrough is required or generated.
+    """
+    return _settings_env_value(workspace, WALKTHROUGH_ENV).lower() in _WALKTHROUGH_ON_VALUES
+
+
 _HARNESS_PROJECT_SCOPE = threading.local()
 
 

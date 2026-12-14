@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed - walkthrough is opt-in (`HARNESS_WALKTHROUGH`)
+- Walkthrough generation and its `gh pr create` / local `git merge` gates are now **off by default**. Set `HARNESS_WALKTHROUGH` to `on` (also `1`/`true`/`yes`/`enabled`/`required`) in the process env or the `env` block of `.claude/settings.local.json` / `.claude/settings.json` to require it. Parking-lot pruning is unaffected; `pr-auditor` reports `N/A (walkthrough disabled)` when off.
+
 ## 1.1.0
 
 Per-project routing profile for subagent model selection.

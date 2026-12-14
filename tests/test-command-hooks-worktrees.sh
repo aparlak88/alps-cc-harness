@@ -59,6 +59,7 @@ test_cross_worktree_cd_and_git_C_resolution() {
 }
 
 test_gitignored_local_walkthrough_pr_and_local_merge_gates() {
+  export HARNESS_WALKTHROUGH=on # walkthrough is opt-in (default OFF)
   local repo
   repo=$(make_temp_repo)
   cat << 'EOF' > "$repo/.gitignore"

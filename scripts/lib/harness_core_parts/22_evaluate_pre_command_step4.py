@@ -55,7 +55,7 @@ def _evaluate_pre_command_step4(base_common_dir, exe_base, get_ws_ctx, seg, seg_
             branch_track = get_branch_track(seg_ws, state_dir=state_dir)
             cached_docs = seg_doc_cache.get("docs", {}) if isinstance(seg_doc_cache, dict) else {}
 
-            if branch_track != "quick_fix":
+            if branch_track != "quick_fix" and walkthrough_enabled(seg_ws):
                 walkthrough_found = False
                 has_any_wt = False
                 wt_err = ""
