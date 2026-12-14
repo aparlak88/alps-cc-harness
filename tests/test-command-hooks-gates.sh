@@ -544,6 +544,7 @@ PYEOF
 }
 
 test_hard_pr_gate_all_five_checks() {
+  export HARNESS_WALKTHROUGH=on # walkthrough is opt-in (default OFF)
   [ -x "$PRE_COMMAND_GUARD" ] || { echo "pre-command-guard.sh missing or not executable: $PRE_COMMAND_GUARD" >&2; return 1; }
 
   local repo
@@ -714,6 +715,7 @@ open(p, "w", encoding="utf-8").write(s.replace("## 4. Kritik İş Mantığı", e
 }
 
 test_walkthrough_deep_file_coverage_and_local_merge_gate() {
+  export HARNESS_WALKTHROUGH=on # walkthrough is opt-in (default OFF)
   [ -x "$PRE_COMMAND_GUARD" ] || { echo "pre-command-guard.sh missing or not executable: $PRE_COMMAND_GUARD" >&2; return 1; }
 
   local repo
@@ -1869,6 +1871,63 @@ test_harness_outputs_never_staged() {
     "git add -u:::deny-tracked" \
     "git add -A:::deny-tracked"
   _check_staging "$repo" "git -C src commit -am wip:::deny-tracked"
+}
+
+_set_walkthrough_setting() {
+  local repo="$1" value="$2" tmp
+  tmp=$(mktemp)
+  jq --arg v "$value" '.env.HARNESS_WALKTHROUGH = $v' "$repo/.claude/settings.json" > "$tmp" && mv "$tmp" "$repo/.claude/settings.json"
+}
+
+test_walkthrough_is_opt_in_via_settings_env() {
+  [ -x "$PRE_COMMAND_GUARD" ] || { echo "pre-command-guard.sh missing or not executable: $PRE_COMMAND_GUARD" >&2; return 1; }
+  unset HARNESS_WALKTHROUGH
+
+  local repo
+  repo=$(make_temp_repo)
+  [ -n "$repo" ] && [ -d "$repo/.git" ] || { echo "make_temp_repo failed" >&2; return 1; }
+  mkdir -p "$repo/src"
+  cat << 'DOC' > "$repo/README.md"
+# Repo
+
+## Teknik Terimler Sözlüğü
+
+| Terim | Açıklama |
+| :--- | :--- |
+| Repo | Kod deposu |
+DOC
+  git -C "$repo" add README.md
+  git -C "$repo" commit -m "chore: init" --quiet
+  git -C "$repo" checkout -b "feat/opt-in-walkthrough" --quiet
+  echo "export class OrderService { submit() { return true; } }" > "$repo/src/OrderService.ts"
+  git -C "$repo" add src/OrderService.ts
+  git -C "$repo" commit -m "feat(orders): add order service" --quiet
+
+  "$STAMP_GATE" pr-review --verdict PASS --critical 0 --important 0 --provider agy-cli --model opus --effort high \
+    --allow-file "src/OrderService.ts" --workspace "$repo"
+  stamp_mutation_pass "$repo"
+
+  local p_pr_create
+  p_pr_create=$(jq -nc --arg ws "$repo" --arg cmd "gh pr create --fill" \
+    '{cwd: $ws, tool_name: "Bash", tool_input: {command: $cmd}}')
+
+  # Default (variable unset): no walkthrough needed.
+  local out_default
+  out_default=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_default" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "Walkthrough must not be required by default"
+
+  # Explicit off value in settings.json (merged, keeping enabledPlugins): still no walkthrough needed.
+  _set_walkthrough_setting "$repo" "off"
+  local out_off
+  out_off=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_off" '.hookSpecificOutput.permissionDecision // "allow"' "allow" "HARNESS_WALKTHROUGH=off must not require a walkthrough"
+
+  # Opt in through the project's .claude/settings.json env block: walkthrough now required.
+  _set_walkthrough_setting "$repo" "on"
+  local out_on
+  out_on=$(printf '%s' "$p_pr_create" | "$PRE_COMMAND_GUARD")
+  assert_json_field "$out_on" '.hookSpecificOutput.permissionDecision // "allow"' "deny" "HARNESS_WALKTHROUGH=on in settings.json must require a walkthrough"
+  assert_contains "$(printf '%s' "$out_on" | jq -r '.hookSpecificOutput.permissionDecisionReason')" "walkthrough" "Reason must mention walkthrough"
 }
 
 run_tests "$@"

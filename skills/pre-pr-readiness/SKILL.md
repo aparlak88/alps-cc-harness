@@ -119,6 +119,9 @@ Sıra: **build/test yeşil → UI → Pre-PR → mutasyon**. Değişen kaynak do
 ---
 
 ### Adım 6: Kod Donması Sonrası `docs/parking-lot.md` Temizliği ve Walkthrough Üretimi
+> [!NOTE]
+> **Walkthrough varsayılan olarak KAPALIDIR.** Yalnızca projenin `.claude/settings.json` (veya `settings.local.json`) `env` bloğunda `"HARNESS_WALKTHROUGH": "on"` (`1`/`true`/`yes`/`enabled`/`required` da kabul edilir) ayarlıysa, ya da ortam değişkeni olarak verilmişse üretilir ve `gh pr create` / yerel `git merge` kapıları onu zorunlu kılar. Değer yoksa veya başka bir değerse **bu adımın 3. maddesini (Walkthrough üretimi) atlayın**; `docs/parking-lot.md` temizliği (2. madde) yine yapılır.
+
 `pr-review-pass.json`, `mutation.json` (ve varsa `ui-pass.json`) damgaları alınıp **kod tamamen donduktan sonra** tek seferde PR mühendislik rehberini hazırlayın. `codeTreeSha` hesabı `docs/walkthroughs/` ve `docs/parking-lot.md` yollarını dışarıda bıraktığı için bu adım mevcut damgaları bozmaz. Bu dosyalar harness çıktısıdır: **yalnızca yerelde üretilir/güncellenir, asla `git add` veya commit edilmez** (`pre-command-guard.sh` bu yolları hedefleyen `git add -f` ve commit girişimlerini reddeder).
 
 1. **Tam Dal Farkını Çıkarın:**
@@ -145,7 +148,7 @@ Damgaların güncel `codeTreeSha` özetiyle eşleştiğini (veya yalnızca test 
 "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh verify-pr-stamps
 ```
 `codeTreeSha` uyuşmazlığı doğrudan hata yerine **sınıflandırılır**: `test-only change ... stamp still valid` (not, exit `0`) veya `production files changed: <liste>; run ... mutation --auto-stamp (incremental ...)` / `review --kind pre-pr --auto-stamp (regression mode ...)` (eyleme dönük hata, exit `1`). Pre-PR onayı test **silinince** ve doküman değişince de bayatlar; mutasyon onayı doküman değişikliğinde geçerli kalır. `ui-pass.json` değişmeden katıdır.
-Çıkış kodu `0` ise, `docs/walkthroughs/*.md` dal farkındaki tüm dosyaları kapsıyorsa ve `git status --porcelain` tamamen temiz ise `gh pr create` komutunu çalıştırın. PR oluşturulduktan sonra `stop-gate.sh`, tek geçişli `review-pr` (`pr-auditor`) denetimini tetikleyecektir.
+Çıkış kodu `0` ise, (`HARNESS_WALKTHROUGH` açıksa) `docs/walkthroughs/*.md` dal farkındaki tüm dosyaları kapsıyorsa ve `git status --porcelain` tamamen temiz ise `gh pr create` komutunu çalıştırın. PR oluşturulduktan sonra `stop-gate.sh`, tek geçişli `review-pr` (`pr-auditor`) denetimini tetikleyecektir.
 
 ---
 

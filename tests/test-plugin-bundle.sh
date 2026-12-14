@@ -266,6 +266,7 @@ test_templates_and_readme_glossary_and_mermaid_contracts() {
 }
 
 test_end_to_end_simulated_feature_lifecycle() {
+  export HARNESS_WALKTHROUGH=on # walkthrough is opt-in (default OFF)
   local repo
   repo=$(make_temp_repo)
 

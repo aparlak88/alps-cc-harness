@@ -1,10 +1,10 @@
 # Alps CC Harness — Universal Orchestration Contract
 
-Wraps `superpowers` with `hooks.json` gates, `jev`, Clean Architecture, context-rot guards. Your shell lacks `${CLAUDE_PLUGIN_ROOT}`: replace `"${CLAUDE_PLUGIN_ROOT}"/scripts` with the SessionStart `Harness scripts:` path.
+Wraps `superpowers` with `hooks.json` gates, `jev`, Clean Architecture, rot guards. No `${CLAUDE_PLUGIN_ROOT}` in shell: use the SessionStart `Harness scripts:` path for `"${CLAUDE_PLUGIN_ROOT}"/scripts`.
 
 ## 1. Session Intake, `jev` Routing & Two-Phase `opusplan` (`harness-orchestrator`)
 - Classify via `jev_classify` (`act_above: 0.80`):
-  - `quick_fix`: `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh quick-fix` (`track.json` exempts Pre-PR & Walkthrough; late registration triggers `ask`); skip Spec, micro `allowedFiles`, surgical TDD.
+  - `quick_fix`: `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh quick-fix` (`track.json` exempts Pre-PR/Walkthrough; late registration `ask`s); skip Spec, micro `allowedFiles`, surgical TDD.
   - `bug_investigation`: `superpowers:systematic-debugging` -> root-cause plan -> TDD (+ `docs/canon/lessons.md`).
   - `small_change`: Plan (`<= 5` tasks; skip Spec unless trade-offs exist) -> SDD/inline TDD.
   - `full_project`: `superpowers:brainstorming` -> Spec -> `superpowers:writing-plans` -> SDD/inline execution.
@@ -61,11 +61,11 @@ Wraps `superpowers` with `hooks.json` gates, `jev`, Clean Architecture, context-
   1. `run-quiet.sh` build/test/fitness (+ `playwright-e2e`/`mobile-logs.sh`).
   2. Conditional UI: if UI changed & `impeccable` installed, `stamp-gate.sh ui` -> `ui-pass.json` (`DO_NOT_TRACK=1`, `IMPECCABLE_LIVE_COPY_AGENT=chat|off`).
   3. Unified 2-round Pre-PR: `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --auto-stamp` (Canon/Clean Arch, 7-Surface Security, TDD). Round 1 `PASS` -> `pr-review-pass.json`; `FAIL` -> 1 batch fix + commit -> Round 2 regression-only; Round 2 `FAIL`/3 errors -> `exit 43` (STOP).
-  4. Mutation gate (warns if no Pre-PR): `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh mutation --auto-stamp [--threshold N] [--full]` -> `mutation.json` (`pass`/`skipped`+reason). Changed code -> incremental; test-only change keeps it; `--full` forces full. `FAIL` -> 1 test fix; 2nd `FAIL`/3 errors -> `exit 43` (STOP). `needs_llm` -> 5-10 mutants via `--llm-report` (`ask`). Single-HTML (`index.html`): stamps `skipped`; add `os.tmpdir()` `tests/mutation-fitness.test.*`.
+  4. Mutation gate (warns w/o Pre-PR): `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh mutation --auto-stamp [--threshold N] [--full]` -> `mutation.json` (`pass`/`skipped`+reason). Code change -> incremental; test-only keeps it; `--full` = full. `FAIL` -> 1 test fix; 2nd `FAIL`/3 errors -> `exit 43` (STOP). `needs_llm` -> 5-10 mutants via `--llm-report` (`ask`). Single-HTML (`index.html`): stamps `skipped`; add `os.tmpdir()` `tests/mutation-fitness.test.*`.
   5. Retro (`harness-retro`): `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh retro [--last N] [--out FILE]` prints PROPOSED changes only; NEVER auto-edit `hooks.json`/guards/rules; `AskUserQuestion` first.
-  6. Post-freeze: prune resolved `docs/parking-lot.md`, write `docs/walkthroughs/YYYY-MM-DD-<topic>.md` (`>= 2` `mermaid`, `## Dosya Bazlı Değişiklik Analizi` *Ne*/*Neden* per diff file, glossary; `codeTreeSha` unchanged).
+  6. Post-freeze: prune resolved `docs/parking-lot.md`; only if `HARNESS_WALKTHROUGH=on` (settings `env`; default off) write `docs/walkthroughs/YYYY-MM-DD-<topic>.md` (`>= 2` `mermaid`, `## Dosya Bazlı Değişiklik Analizi` *Ne*/*Neden* per diff file, glossary).
   7. `stamp-gate.sh verify-pr-stamps` (test-only drift = valid) + clean `git status` -> `gh pr create`.
-- **Post-PR (`review-pr`):** `stop-gate.sh` holds exit until **single-pass** `pr-auditor` finishes (`quick_fix` Walkthrough `N/A`) & runs `stamp-gate.sh clear-pr-audit` (<= 1 fix commit + `git push`; no re-loop).
+- **Post-PR (`review-pr`):** `stop-gate.sh` holds exit until **single-pass** `pr-auditor` finishes (Walkthrough `N/A` if off/`quick_fix`) & runs `stamp-gate.sh clear-pr-audit` (<= 1 fix commit + push; no re-loop).
 
 ## 11. Local-Only Harness Outputs
 - `docs/superpowers/{specs,plans}/`, `docs/walkthroughs/`, `docs/canon/`, `docs/parking-lot.md` and `.harness/` are never `git add`ed or committed (`pre-command-guard.sh` denies it).
