@@ -244,17 +244,27 @@ def _run_doctor_checks_project(add_check, workspace, h_root):
             'Fix: export OPENROUTER_API_KEY="<key>"',
             extra={"key_status": "missing"},
         )
-    missing_models = [v for v in OPENROUTER_MODEL_VARS if not _doctor_env_value(project, v)]
-    if missing_models:
+    order, order_err = resolve_review_provider_order(project)
+    if order_err:
         add_check(
-            "openrouter_models",
+            "review_provider_order",
             "openrouter",
             "FAIL",
-            f"OpenRouter model variable(s) missing: {', '.join(missing_models)}",
-            "Fix: set the variable(s) in the environment or the project .claude/settings.json env block",
+            order_err,
+            f"Fix: set {REVIEW_PROVIDER_ORDER_ENV} to a comma-separated list of agy and/or openrouter (e.g. agy,openrouter) in the project .claude/settings.json env block",
         )
     else:
-        add_check("openrouter_models", "openrouter", "OK", "All three HARNESS_OPENROUTER_MODEL_* variables are set")
+        add_check("review_provider_order", "openrouter", "OK", f"Review provider order: {' > '.join(order)} (source: {REVIEW_PROVIDER_ORDER_ENV} or default)")
+    or_global = _doctor_env_value(project, "HARNESS_OPENROUTER_MODEL")
+    or_per_kind = [v for v in OPENROUTER_MODEL_VARS if _doctor_env_value(project, v)]
+    default_note = f"default {OPENROUTER_DEFAULT_MODEL}"
+    detail = f"HARNESS_OPENROUTER_MODEL={or_global}" if or_global else default_note
+    add_check(
+        "openrouter_models",
+        "openrouter",
+        "OK",
+        f"OpenRouter models: {detail}" + (f"; per-review overrides: {', '.join(or_per_kind)}" if or_per_kind else ""),
+    )
 
     rp_profile, rp_source, rp_error = read_routing_profile(project)
     if rp_error:

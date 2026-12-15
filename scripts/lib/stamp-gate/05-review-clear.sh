@@ -4,7 +4,7 @@
 
 cmd_review() {
   local kind=""
-  local provider="agy"
+  local provider=""
   local model=""
   local effort=""
   local plan_path=""
@@ -25,7 +25,7 @@ cmd_review() {
         shift
         ;;
       --provider)
-        [ $# -ge 2 ] || { echo "Error: --provider requires agy or openrouter" >&2; exit 1; }
+        [ $# -ge 2 ] || { echo "Error: --provider requires agy or openrouter (omit for the HARNESS_REVIEW_PROVIDER_ORDER default)" >&2; exit 1; }
         provider="$2"
         shift 2
         ;;

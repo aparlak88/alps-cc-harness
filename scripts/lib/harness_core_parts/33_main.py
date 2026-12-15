@@ -91,7 +91,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     p_rev = sub.add_parser("external-review")
     p_rev.add_argument("--workspace", default=".")
     p_rev.add_argument("--kind", required=True)
-    p_rev.add_argument("--provider", default="agy", choices=("agy", "openrouter"))
+    p_rev.add_argument("--provider", default="", choices=("", "agy", "openrouter"))
     p_rev.add_argument("--model", default="")
     p_rev.add_argument("--effort", default="")
     p_rev.add_argument("--target", action="append", default=[])

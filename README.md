@@ -170,9 +170,21 @@ Her harici incelemenin (`spec-plan`, `pre-pr`, `tdd`) `agy -p` modeli ve efor se
 
 Örneğin yalnızca Pre-PR incelemesini daha güçlü bir modelle çalıştırmak için `HARNESS_AGY_MODEL_PRE_PR` değerini `gemini-4-carbon-high`, `HARNESS_AGY_EFFORT_PRE_PR` değerini `high` yapmanız yeterlidir. `-` ile başlayan değerler reddedilir.
 
-### OpenRouter Yedek İnceleme Yapılandırması (`.claude/settings.json` ve `.claude/settings.local.json` `env` Blokları)
+### Sağlayıcı Öncelik Sırası (`.claude/settings.json` `env` Bloğu)
 
-Birincil harici inceleme aracı olan `agy -p` erişilemediğinde (`exit 42`) kullanıcı onayıyla devreye giren OpenRouter yedeği için harness **asla kendi başına model seçmez**. Üç inceleme modeli, paylaşılan proje ayar dosyası `.claude/settings.json` içindeki `env` bloğunda tanımlanır:
+Harici inceleme sağlayıcılarının önceliği `HARNESS_REVIEW_PROVIDER_ORDER` ile belirlenir (virgülle ayrılmış `agy` ve/veya `openrouter`; varsayılan `agy,openrouter`). Listedeki ilk sağlayıcı `--provider` verilmediğinde çalışır; başarısız olursa (`exit 42`) JSON'daki `fallback` alanı listedeki sonraki sağlayıcıyı gösterir ve harness yine **sessiz fallback yapmaz**, kullanıcıdan onay ister. Listede olmayan sağlayıcı yedek olarak önerilmez; geçersiz değer `harness-doctor` tarafından `FAIL` raporlanır. Komut satırındaki `--provider` her zaman önceliklidir.
+
+```json
+{
+  "env": {
+    "HARNESS_REVIEW_PROVIDER_ORDER": "openrouter,agy"
+  }
+}
+```
+
+### OpenRouter İnceleme Yapılandırması (`.claude/settings.json` ve `.claude/settings.local.json` `env` Blokları)
+
+OpenRouter modeli tanımlı değilse varsayılan `meta/muse-ember-1.1:free` kullanılır. Öncelik: `HARNESS_OPENROUTER_MODEL_<KIND>` (`SPEC_PLAN` / `PRE_PR` / `TDD`) > `HARNESS_OPENROUTER_MODEL` (tüm incelemeler) > varsayılan. Aynı genel anahtar `agy` için de vardır: `HARNESS_AGY_MODEL` / `HARNESS_AGY_EFFORT` (inceleme başına `HARNESS_AGY_*_<KIND>` anahtarları bunları ezer). Modeller paylaşılan proje ayar dosyası `.claude/settings.json` içindeki `env` bloğunda tanımlanır:
 
 ```json
 {
@@ -180,9 +192,8 @@ Birincil harici inceleme aracı olan `agy -p` erişilemediğinde (`exit 42`) kul
     "alps-cc-harness@alps-cc-harness": true
   },
   "env": {
-    "HARNESS_OPENROUTER_MODEL_SPEC_PLAN": "<VENDOR/SPEC_PLAN_MODEL_ID>",
-    "HARNESS_OPENROUTER_MODEL_PRE_PR": "<VENDOR/PRE_PR_MODEL_ID>",
-    "HARNESS_OPENROUTER_MODEL_TDD": "<VENDOR/TDD_MODEL_ID>"
+    "HARNESS_OPENROUTER_MODEL": "meta/muse-ember-1.1:free",
+    "HARNESS_OPENROUTER_MODEL_PRE_PR": "<VENDOR/PRE_PR_MODEL_ID>"
   }
 }
 ```
@@ -199,7 +210,7 @@ API anahtarı ise git'e girmeyen yerel `.claude/settings.local.json` dosyasını
 
 `.claude/settings.local.json` dosyası mutlaka git tarafından yok sayılmalıdır: Claude Code dosyayı kendisi oluştururken `.gitignore`'a ekler; dosyayı elle oluşturduysanız `.claude/settings.local.json` satırını `.gitignore`'a kendiniz ekleyin. Anahtarı asla commit etmeyin.
 
-`harness-doctor`, `OPENROUTER_API_KEY` değerini hiçbir zaman ekrana veya günlüklere basmaz; ancak anahtar veya üç `HARNESS_OPENROUTER_MODEL_*` değişkeninden herhangi biri eksikse `FAIL` raporlar.
+`harness-doctor`, `OPENROUTER_API_KEY` değerini hiçbir zaman ekrana veya günlüklere basmaz; ancak anahtar eksikse veya `HARNESS_REVIEW_PROVIDER_ORDER` geçersizse `FAIL` raporlar. Model değişkenleri isteğe bağlıdır (varsayılan model kullanılır).
 
 > [!CAUTION]
 > Asla gerçek gizli anahtarınızı (`TYPESAFE_API_KEY`, `OPENROUTER_API_KEY`) git tarafından izlenen kaynak kodlara, paylaşılan ayar dosyalarına, dokümanlara veya genel kanallara eklemeyin.
@@ -384,7 +395,7 @@ flowchart TD
 | **LSP (Language Server Protocol)** | Derleyici düzeyinde tip kontrolü, referans sorgulama ve sembol tanılamalarını ajana sunan standart protokol. |
 | **MCP (Model Context Protocol)** | Yapay zeka ajanlarının harici araçlar, dil sunucuları ve platformlara bağlanmasını sağlayan açık protokol. |
 | **Mutation Gate (`mutation.json`)** | Kaynak koda küçük kasıtlı hatalar (mutant) enjekte edip testlerin bunları yakalama oranını (mutasyon skoru) ölçen, `codeTreeSha`'ya bağlı kalite kapısı. |
-| **OpenRouter** | Birincil `agy -p` inceleme sağlayıcısı erişilemediğinde (`exit 42`) `AskUserQuestion` üzerinden kullanıcı onayıyla devreye giren ve `.claude/settings.json` `env` bloğunda kullanıcı tarafından tanımlanan modellerle çalışan yedek inceleme sağlayıcısı. |
+| **OpenRouter** | `HARNESS_REVIEW_PROVIDER_ORDER` ile birincil veya yedek yapılabilen inceleme sağlayıcısı; `exit 42` durumunda `AskUserQuestion` üzerinden kullanıcı onayıyla devreye girer. Varsayılan model `meta/muse-ember-1.1:free`, `.claude/settings.json` `env` bloğundan değiştirilebilir. |
 | **opusplan** | Salt-okunur Planlama (`EnterPlanMode` — Opus Planner) ile hızlı Yürütme (`ExitPlanMode` — Sonnet Executor) fazları arasında geçiş yapan ve denetçi alt ajanları `opus` katmanına kilitleyen iki fazlı Claude Code oturum modu. |
 | **Outbox Pattern** | Veritabanı durum değişikliği ile buna bağlı olay bildirimlerinin aynı işlemde atomik olarak kaydedilip güvenle iletilmesi deseni. |
 | **Post-Freeze Walkthrough** | Tüm testler ve `pr-review-pass.json` incelemesi bitip kod sabitlendikten sonra `codeTreeSha` ve git geçmişi bozulmadan yerelde tek seferde üretilen mühendislik PR rehberi. |

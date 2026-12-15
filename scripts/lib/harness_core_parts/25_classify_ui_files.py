@@ -361,6 +361,13 @@ VALID_PR_REVIEW_PROVIDERS = frozenset(("agy-cli", "openrouter", "manual"))
 # HARNESS_AGY_MODEL_<KIND> / HARNESS_AGY_EFFORT_<KIND> key (process env, else the project settings ``env`` blocks).
 AGY_DEFAULT_MODEL = "gemini-4-neon-medium"
 AGY_DEFAULT_EFFORT = "medium"
+# OpenRouter default model; ``HARNESS_OPENROUTER_MODEL`` (all reviews) and ``HARNESS_OPENROUTER_MODEL_<KIND>`` override it.
+OPENROUTER_DEFAULT_MODEL = "meta/muse-ember-1.1:free"
+# Review provider priority (``HARNESS_REVIEW_PROVIDER_ORDER``, comma-separated): the first entry runs by default and
+# the next one is offered on ``exit 42``. Settings ``env`` keys also accept generic ``HARNESS_AGY_MODEL`` / ``HARNESS_AGY_EFFORT``.
+REVIEW_PROVIDER_ORDER_ENV = "HARNESS_REVIEW_PROVIDER_ORDER"
+REVIEW_PROVIDERS = ("agy", "openrouter")
+DEFAULT_REVIEW_PROVIDER_ORDER = REVIEW_PROVIDERS
 REVIEW_PROFILES: dict[str, dict[str, str]] = {
     "spec-plan": {
         "agyModel": AGY_DEFAULT_MODEL,

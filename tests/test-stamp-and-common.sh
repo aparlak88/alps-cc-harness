@@ -1192,18 +1192,27 @@ EOF
   assert_json_field "$out_quota" ".fallback" "openrouter"
   assert_json_field "$out_quota" ".openrouterEnv" "HARNESS_OPENROUTER_MODEL_TDD"
 
-  # 5. OpenRouter fallback: fails closed (exit 42) naming a missing model env var or key; never picks a model itself
+  # 5. OpenRouter: fails closed (exit 42) when the key is missing; the model has a built-in default (never an error)
+  # 5a. HARNESS_REVIEW_PROVIDER_ORDER makes openrouter the default provider and names agy as the fallback
   set +e
-  local out_or_noenv rc_or_noenv=0
-  out_or_noenv=$(env -u HARNESS_OPENROUTER_MODEL_TDD OPENROUTER_API_KEY="sk-or-secret-key" \
-    "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider openrouter 2>/dev/null)
-  rc_or_noenv=$?
+  local out_or_order rc_or_order=0
+  out_or_order=$(env -u OPENROUTER_API_KEY HARNESS_REVIEW_PROVIDER_ORDER="openrouter,agy" \
+    "$STAMP_GATE" review --workspace "$repo" --kind tdd 2>/dev/null)
+  rc_or_order=$?
   set -e
-  assert_eq "42" "$rc_or_noenv" "OpenRouter without model env var must exit 42"
-  assert_json_field "$out_or_noenv" ".status" "openrouter_unavailable"
-  assert_json_field "$out_or_noenv" ".missingEnv" "HARNESS_OPENROUTER_MODEL_TDD"
-  assert_contains "$(printf '%s' "$out_or_noenv" | jq -r '.reason')" "HARNESS_OPENROUTER_MODEL_TDD"
-  assert_not_contains "$out_or_noenv" "sk-or-secret-key"
+  assert_eq "42" "$rc_or_order" "Default provider openrouter without API key must exit 42"
+  assert_json_field "$out_or_order" ".status" "openrouter_unavailable"
+  assert_json_field "$out_or_order" ".fallback" "agy"
+  # 5b. Unknown provider in the order is rejected before any review runs
+  set +e
+  local out_or_bad rc_or_bad=0
+  out_or_bad=$(HARNESS_REVIEW_PROVIDER_ORDER="agy,bogus" "$STAMP_GATE" review --workspace "$repo" --kind tdd 2>/dev/null)
+  rc_or_bad=$?
+  set -e
+  assert_eq "1" "$rc_or_bad" "Unknown HARNESS_REVIEW_PROVIDER_ORDER entry must exit 1"
+  assert_contains "$(printf '%s' "$out_or_bad" | jq -r '.reason')" "bogus"
+  # 5c. Missing agy with the default order names openrouter as fallback; openrouter-first order has no fallback after openrouter,agy
+  assert_json_field "$out_missing" ".fallback" "openrouter"
 
   set +e
   local out_or_nokey rc_or_nokey=0
@@ -1246,6 +1255,14 @@ EOF
   assert_json_field "$stub_dir/req.json" ".auth" "Bearer sk-or-secret-key"
   assert_json_field "$stub_dir/req.json" ".body.model" "vendor/tdd-model"
   assert_json_field "$stub_dir/req.json" ".body.reasoning.effort" "high"
+  # No model env at all -> built-in default; generic HARNESS_OPENROUTER_MODEL overrides it; per-review key wins over both
+  echo 'VERDICT_JSON: {"verdict":"PASS","criticalGaps":0,"importantGaps":0,"summary":"default model"}' > "$stub_dir/reply.txt"
+  env OPENROUTER_API_KEY="sk-or-secret-key" HARNESS_OPENROUTER_BASE_URL="http://127.0.0.1:$(cat "$stub_dir/port")/api/v1" \
+    NO_PROXY="127.0.0.1" no_proxy="127.0.0.1" "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider openrouter >/dev/null
+  assert_json_field "$stub_dir/req.json" ".body.model" "meta/muse-ember-1.1:free"
+  env OPENROUTER_API_KEY="sk-or-secret-key" HARNESS_OPENROUTER_BASE_URL="http://127.0.0.1:$(cat "$stub_dir/port")/api/v1" \
+    NO_PROXY="127.0.0.1" no_proxy="127.0.0.1" HARNESS_OPENROUTER_MODEL="vendor/global" "$STAMP_GATE" review --workspace "$repo" --kind tdd --provider openrouter >/dev/null
+  assert_json_field "$stub_dir/req.json" ".body.model" "vendor/global"
   assert_json_field "$stub_dir/req.json" ".body.messages[0].role" "user"
   assert_contains "$(jq -r '.body.messages[0].content' "$stub_dir/req.json")" "src/Math.ts"
   # OpenRouter has no tools: changed files are inlined in the prompt and the tool instruction is gone

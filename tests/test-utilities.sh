@@ -455,13 +455,15 @@ test_harness_doctor_project_scope_and_openrouter_checks() {
   assert_json_field "$scope_json" '.checks[] | select(.name=="project_scope") | .status' "FAIL"
   assert_contains "$(printf '%s' "$scope_json" | jq -r '.checks[] | select(.name=="project_scope") | .fix')" "--scope project"
 
-  # openrouter_key / openrouter_models: missing values FAIL, naming the variable, never the value
+  # openrouter_key FAILs when missing (never echoing the value); openrouter_models always OK because a default model exists
   local or_json rc_or=0
   or_json=$(env -u OPENROUTER_API_KEY -u HARNESS_OPENROUTER_MODEL_PRE_PR "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --json) || rc_or=$?
   assert_eq "1" "$rc_or" "Missing OpenRouter configuration must fail doctor"
   assert_json_field "$or_json" '.checks[] | select(.name=="openrouter_key") | .status' "FAIL"
-  assert_json_field "$or_json" '.checks[] | select(.name=="openrouter_models") | .status' "FAIL"
-  assert_contains "$(printf '%s' "$or_json" | jq -r '.checks[] | select(.name=="openrouter_models") | .message')" "HARNESS_OPENROUTER_MODEL_PRE_PR"
+  assert_json_field "$or_json" '.checks[] | select(.name=="openrouter_models") | .status' "OK"
+  assert_contains "$(printf '%s' "$or_json" | jq -r '.checks[] | select(.name=="openrouter_models") | .message')" "meta/muse-ember-1.1:free"
+  assert_json_field "$or_json" '.checks[] | select(.name=="review_provider_order") | .status' "OK"
+  assert_contains "$(printf '%s' "$or_json" | jq -r '.checks[] | select(.name=="review_provider_order") | .message')" "agy > openrouter"
   assert_not_contains "$or_json" "or_secret_key_5151"
 
   # project .claude/settings.json env block satisfies the checks

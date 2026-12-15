@@ -353,7 +353,7 @@ def _run_spec_plan_external_review(
 def run_external_review(
     workspace: Path,
     kind: str,
-    provider: str = "agy",
+    provider: str = "",
     model: str = "",
     effort: str = "",
     targets: Optional[list[str]] = None,
@@ -364,15 +364,21 @@ def run_external_review(
 ) -> tuple[dict[str, Any], int]:
     """Run read-only Spec/Plan, unified Pre-PR, or TDD review via ``agy -p`` (primary) or OpenRouter (fallback).
 
-    Never silently falls back from ``agy`` to OpenRouter; returns exit code 42
-    with a structured failure reason so the orchestrator can ask the user.
-    OpenRouter uses only the user-configured ``HARNESS_OPENROUTER_MODEL_*`` model
-    and fails closed with exit code 42 naming the missing variable.
+    The provider defaults to the first entry of ``HARNESS_REVIEW_PROVIDER_ORDER`` (default ``agy,openrouter``).
+    Never silently falls back to the next provider; returns exit code 42 with a structured failure reason
+    and the ``fallback`` provider so the orchestrator can ask the user.
+    OpenRouter uses ``HARNESS_OPENROUTER_MODEL_<KIND>``, else ``HARNESS_OPENROUTER_MODEL``, else the
+    built-in default, and fails closed with exit code 42 when ``OPENROUTER_API_KEY`` is missing.
     """
     if kind not in REVIEW_PROFILES:
         return {"status": "error", "reason": f"Unknown review kind '{kind}' (expected spec-plan|pre-pr|tdd)"}, 1
-    if provider not in ("agy", "openrouter"):
+    if provider not in ("", *REVIEW_PROVIDERS):
         return {"status": "error", "reason": f"Unknown review provider '{provider}' (expected agy|openrouter)"}, 1
+    order, order_err = resolve_review_provider_order(workspace)
+    if order_err:
+        return {"status": "error", "reason": order_err}, 1
+    if not provider:
+        provider = order[0]
 
     profile = REVIEW_PROFILES[kind]
     raw_timeout = os.environ.get("HARNESS_REVIEW_TIMEOUT_SEC", str(DEFAULT_REVIEW_TIMEOUT_SEC)).strip()
@@ -385,12 +391,12 @@ def run_external_review(
         if model or effort:
             return {
                 "status": "error",
-                "reason": f"--model/--effort are not accepted with --provider openrouter; the model comes from {profile['openrouterEnv']}",
+                "reason": f"--model/--effort are not accepted with --provider openrouter; the model comes from {profile['openrouterEnv']} / HARNESS_OPENROUTER_MODEL or the default",
             }, 1
         config_err = _openrouter_config_error(kind, workspace)
         if config_err is not None:
             return config_err, REVIEW_AGY_UNAVAILABLE_EXIT
-        use_model = _openrouter_env(workspace, profile["openrouterEnv"])
+        use_model = _resolve_openrouter_model(workspace, kind)
         use_effort = profile["openrouterEffort"]
     else:
         use_model, use_effort = _resolve_agy_model_effort(workspace, kind, model, effort)

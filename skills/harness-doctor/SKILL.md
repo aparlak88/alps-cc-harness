@@ -69,7 +69,7 @@ Geliştirici ortamını test etmek için çalışma alanı kökünde `harness-do
 7. **Proje Kapsamı (`project_scope`, FAIL):** Eklenti yalnızca kullanıcı kapsamında etkinse veya projede etkin değilse FAIL; harness yalnızca projenin `.claude/settings.json` (veya `settings.local.json`) dosyasındaki `enabledPlugins` ile çalışır.
 8. **OpenRouter Yedeği (FAIL):**
    - `openrouter_key`: `OPENROUTER_API_KEY` mevcut mu (değer asla basılmaz).
-   - `openrouter_models`: `HARNESS_OPENROUTER_MODEL_SPEC_PLAN`, `HARNESS_OPENROUTER_MODEL_PRE_PR`, `HARNESS_OPENROUTER_MODEL_TDD` değişkenlerinin üçü de dolu mu. Değerler süreç ortamından veya projenin `.claude/settings.json` `env` bloğundan okunur.
+   - `openrouter_models`: etkin OpenRouter modelini (`HARNESS_OPENROUTER_MODEL`, inceleme başına `HARNESS_OPENROUTER_MODEL_*` veya varsayılan `meta/muse-ember-1.1:free`) raporlar. `review_provider_order`: `HARNESS_REVIEW_PROVIDER_ORDER` geçerli mi (`agy`/`openrouter`, virgülle ayrılmış) ve etkin sıra nedir. Değerler süreç ortamından veya projenin `.claude/settings.json` `env` bloğundan okunur.
 9. **Harness Çıktıları `.gitignore` (`harness_outputs_gitignored`, FAIL):** `docs/superpowers/specs/`, `docs/superpowers/plans/`, `docs/walkthroughs/`, `docs/canon/`, `docs/parking-lot.md` ve `.harness/` git dışında olmalıdır. `--fix` eksik satırları projenin `.gitignore` dosyasına ekler.
 10. **Proje Kuralları (`rules_installed`):** Eklentinin `rules/*.md` dosyaları projenin `.claude/rules/` dizininde bulunmalıdır; eksikse FAIL, içerik farklıysa WARN. `--fix` eksik dosyaları birebir kopyalar, mevcut (farklı) kopyaları ezmez.
 
@@ -106,7 +106,7 @@ Geliştirici ortamını test etmek için çalışma alanı kökünde `harness-do
   claude plugin marketplace add anthropics/knowledge-work-plugins
   claude plugin install superpowers@claude-plugins-official --scope project
   ```
-- **Eksik OpenRouter Yapılandırması:** Üç `HARNESS_OPENROUTER_MODEL_*` değişkenini ortamda veya projenin `.claude/settings.json` `env` bloğunda, `OPENROUTER_API_KEY` anahtarını ise kabuk ortamında veya `.claude/settings.local.json` `env` bloğunda tanımlayın. Harness hiçbir zaman kendi başına model seçmez.
+- **Eksik OpenRouter Yapılandırması:** `OPENROUTER_API_KEY` anahtarını kabuk ortamında veya `.claude/settings.local.json` `env` bloğunda tanımlayın. Model isteğe bağlıdır: `HARNESS_OPENROUTER_MODEL` / `HARNESS_OPENROUTER_MODEL_*` ile değiştirilir, aksi halde `meta/muse-ember-1.1:free` kullanılır.
 - **Eksik `.gitignore` Satırları / Proje Kuralları:**
   ```bash
   "${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh --fix --only gitignore --yes

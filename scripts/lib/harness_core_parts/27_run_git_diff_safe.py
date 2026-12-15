@@ -419,9 +419,59 @@ def _resolve_agy_model_effort(workspace: Path, kind: str, model: str, effort: st
     """Return the agy ``(model, effort)``: explicit flags, else this review's ``HARNESS_AGY_*_<KIND>`` keys, else defaults."""
     profile = REVIEW_PROFILES[kind]
     project = harness_project_root(workspace)
-    use_model = (model or "").strip() or _doctor_env_value(project, profile["agyModelEnv"]) or profile["agyModel"]
-    use_effort = (effort or "").strip() or _doctor_env_value(project, profile["agyEffortEnv"]) or profile["agyEffort"]
+    use_model = (
+        (model or "").strip()
+        or _doctor_env_value(project, profile["agyModelEnv"])
+        or _doctor_env_value(project, "HARNESS_AGY_MODEL")
+        or profile["agyModel"]
+    )
+    use_effort = (
+        (effort or "").strip()
+        or _doctor_env_value(project, profile["agyEffortEnv"])
+        or _doctor_env_value(project, "HARNESS_AGY_EFFORT")
+        or profile["agyEffort"]
+    )
     return use_model.strip(), use_effort.strip()
+
+
+def resolve_review_provider_order(workspace: Path) -> tuple[list[str], Optional[str]]:
+    """Return ``(order, error)`` from ``HARNESS_REVIEW_PROVIDER_ORDER`` (env, else settings ``env``); default ``agy,openrouter``.
+
+    Entries are ``agy`` / ``openrouter`` (comma/space separated, case-insensitive, de-duplicated). A provider left out is
+    disabled; an unknown or empty list returns the default order plus an ``error`` message.
+    """
+    raw = _doctor_env_value(harness_project_root(workspace), REVIEW_PROVIDER_ORDER_ENV)
+    if not raw:
+        return list(DEFAULT_REVIEW_PROVIDER_ORDER), None
+    order: list[str] = []
+    for item in re.split(r"[,\s]+", raw.strip().lower()):
+        if not item:
+            continue
+        if item not in REVIEW_PROVIDERS:
+            return list(DEFAULT_REVIEW_PROVIDER_ORDER), f"{REVIEW_PROVIDER_ORDER_ENV} has unknown provider '{item}' (expected agy and/or openrouter, comma-separated)"
+        if item not in order:
+            order.append(item)
+    if not order:
+        return list(DEFAULT_REVIEW_PROVIDER_ORDER), f"{REVIEW_PROVIDER_ORDER_ENV} is empty (expected agy and/or openrouter, comma-separated)"
+    return order, None
+
+
+def _next_review_provider(workspace: Path, failed: str) -> Optional[str]:
+    """Return the provider after ``failed`` in the configured order (the one to offer on ``exit 42``), or ``None``."""
+    order, _ = resolve_review_provider_order(workspace)
+    if failed in order:
+        later = order[order.index(failed) + 1 :]
+        return later[0] if later else None
+    return order[0] if order else None
+
+
+def _resolve_openrouter_model(workspace: Path, kind: str) -> str:
+    """Return the OpenRouter model: ``HARNESS_OPENROUTER_MODEL_<KIND>``, else ``HARNESS_OPENROUTER_MODEL``, else the default."""
+    return (
+        _openrouter_env(workspace, REVIEW_PROFILES[kind]["openrouterEnv"])
+        or _openrouter_env(workspace, "HARNESS_OPENROUTER_MODEL")
+        or OPENROUTER_DEFAULT_MODEL
+    )
 
 
 def _openrouter_env(workspace: Path, name: str) -> str:
@@ -430,18 +480,19 @@ def _openrouter_env(workspace: Path, name: str) -> str:
 
 
 def _openrouter_config_error(kind: str, workspace: Path) -> Optional[dict[str, Any]]:
-    """Return an ``openrouter_unavailable`` payload naming the first missing env var, or ``None`` when configured."""
-    env_name = REVIEW_PROFILES[kind]["openrouterEnv"]
-    for name in (env_name, "OPENROUTER_API_KEY"):
-        if not _openrouter_env(workspace, name):
-            return {
-                "status": "openrouter_unavailable",
-                "kind": kind,
-                "provider": "openrouter",
-                "missingEnv": name,
-                "reason": f"{name} is not set; the OpenRouter fallback needs {env_name} in .claude/settings.json env and OPENROUTER_API_KEY in .claude/settings.local.json env (or the shell environment).",
-            }
-    return None
+    """Return an ``openrouter_unavailable`` payload when ``OPENROUTER_API_KEY`` is missing, or ``None`` when configured."""
+    name = "OPENROUTER_API_KEY"
+    if _openrouter_env(workspace, name):
+        return None
+    fallback = _next_review_provider(workspace, "openrouter")
+    return {
+        "status": "openrouter_unavailable",
+        "kind": kind,
+        "provider": "openrouter",
+        "missingEnv": name,
+        "fallback": fallback,
+        "reason": f"{name} is not set; OpenRouter needs it in .claude/settings.local.json env (or the shell environment). The model defaults to {OPENROUTER_DEFAULT_MODEL}; override with {REVIEW_PROFILES[kind]['openrouterEnv']} or HARNESS_OPENROUTER_MODEL in .claude/settings.json env.",
+    }
 
 
 def run_openrouter_review(
@@ -452,7 +503,7 @@ def run_openrouter_review(
     if config_err is not None:
         return False, "openrouter", "", config_err, REVIEW_AGY_UNAVAILABLE_EXIT
     profile = REVIEW_PROFILES[kind]
-    model = _openrouter_env(workspace, profile["openrouterEnv"])
+    model = _resolve_openrouter_model(workspace, kind)
     api_key = _openrouter_env(workspace, "OPENROUTER_API_KEY")
 
     def _fail(reason: str) -> tuple[bool, str, str, Optional[dict[str, Any]], int]:
@@ -461,7 +512,7 @@ def run_openrouter_review(
             False,
             "openrouter",
             "",
-            {"status": "openrouter_unavailable", "kind": kind, "provider": "openrouter", "model": model, "reason": reason},
+            {"status": "openrouter_unavailable", "kind": kind, "provider": "openrouter", "model": model, "fallback": _next_review_provider(workspace, "openrouter"), "reason": reason},
             REVIEW_AGY_UNAVAILABLE_EXIT,
         )
 
@@ -547,7 +598,7 @@ def _invoke_external_review_cli(
             "provider": "agy",
             "model": use_model,
             "reason": reason,
-            "fallback": "openrouter",
+            "fallback": _next_review_provider(workspace, "agy"),
             "openrouterEnv": profile["openrouterEnv"],
         }
         if exit_code is not None:

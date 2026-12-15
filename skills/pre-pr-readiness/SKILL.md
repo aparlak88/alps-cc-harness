@@ -65,7 +65,7 @@ Domain Canon (`glossary`, `flows`, `lessons`), Clean Architecture + İngilizce `
      --auto-stamp
    ```
    - **`exit 42` (`agy` erişilemez) OpenRouter Fallback Protokolü:** `agy` CLI kurulu değilse veya hata/zaman aşımı verirse komut `exit 42` ve `reason` JSON'ı döner (tur hakkı yakmaz). Kullanıcıya `reason` bilgisini bildirip `AskUserQuestion` ile aynı incelemenin OpenRouter üzerinden sürdürülüp sürdürülmeyeceğini sorun (zamanlayıcı kurulmaz):
-     - **Evet:** Aynı komutu `--provider openrouter` ile yeniden çalıştırın (TDD incelemesinde `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind tdd --provider openrouter --auto-stamp`). Model harness tarafından seçilmez; projenin `.claude/settings.json` `env` alanındaki `HARNESS_OPENROUTER_MODEL_PRE_PR` (`tdd` için `HARNESS_OPENROUTER_MODEL_TDD`) ile `.claude/settings.local.json` `env` alanındaki (veya kabuk ortamındaki) `OPENROUTER_API_KEY` kullanılır, eksik değişken `exit 42` ile adıyla bildirilir:
+     - **Evet:** Aynı komutu `--provider openrouter` ile yeniden çalıştırın (TDD incelemesinde `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind tdd --provider openrouter --auto-stamp`). Sağlayıcı sırası `HARNESS_REVIEW_PROVIDER_ORDER` ile belirlenir (JSON'daki `fallback` sıradaki sağlayıcıdır); model `HARNESS_OPENROUTER_MODEL_PRE_PR` (`tdd` için `HARNESS_OPENROUTER_MODEL_TDD`) > `HARNESS_OPENROUTER_MODEL` > varsayılan `meta/muse-ember-1.1:free` sırasıyla çözülür; `OPENROUTER_API_KEY` eksikse `exit 42` ile adıyla bildirilir:
        ```bash
        "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --provider openrouter --auto-stamp
        ```
