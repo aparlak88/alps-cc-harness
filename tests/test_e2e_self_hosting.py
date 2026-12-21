@@ -268,5 +268,88 @@ class SelfHostingLifecycleTest(_SelfHostCase):
         self.assertEqual(self.git(self.root, "status", "--porcelain"), "")
 
 
+_AUDIT: dict = {"on": False, "writes": []}
+_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+_PATH_EVENTS = ("os.rename", "os.replace", "os.remove", "os.rmdir", "os.mkdir", "os.symlink", "os.link", "os.truncate", "os.chmod", "os.utime", "shutil.rmtree", "shutil.move", "shutil.copyfile")
+
+
+def _audit_hook(event: str, args: tuple) -> None:
+    if not _AUDIT["on"]:
+        return
+    paths: list = []
+    if event == "open" and len(args) >= 3 and isinstance(args[0], (str, bytes, os.PathLike)):
+        mode, flags = args[1], args[2]
+        if (isinstance(mode, str) and any(c in mode for c in "wax+")) or (mode is None and isinstance(flags, int) and flags & _WRITE_FLAGS):
+            paths.append(args[0])
+    elif event in _PATH_EVENTS:
+        paths.extend(a for a in args[:2] if isinstance(a, (str, bytes, os.PathLike)))
+    _AUDIT["writes"].extend((event, os.fsdecode(p)) for p in paths)
+
+
+class AcceptanceCertificationTest(_SelfHostCase):
+    """Görev 3: AGY SPEC §11 adapted to Claude Code; numbers are recorded in CHANGELOG 2.0.0."""
+
+    def test_spec_11_budgets_scope_and_daemonless_latency(self) -> None:
+        from harness_lib import dispatch_command, doctor as doctor_mod, hooks as hooks_mod  # noqa: PLC0415
+        manifest = json.loads((REPO_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], "2.0.0")
+        self.assertIn("## 2.0.0", (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+        self.assertLessEqual(len((REPO_ROOT / "rules" / "AGENTS.md").read_bytes()), 3072)
+        plan = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "harness.py"), "validate-plan", "--plan", str(REPO_ROOT / "PLAN.md"), "--check-assets"], capture_output=True, text=True, env=self.env)
+        self.assertTrue(plan.stdout.startswith("OK validate-plan"), plan.stdout + plan.stderr)
+        tracked = [REPO_ROOT / p for p in subprocess.run(["git", "-C", str(REPO_ROOT), "ls-files"], capture_output=True, text=True, check=True).stdout.splitlines()]
+        line_counts = {p.relative_to(REPO_ROOT).as_posix(): len(p.read_bytes().splitlines()) for p in tracked if p.is_file()}
+        self.assertLessEqual(sum(line_counts.values()), 17500)
+        prod_py = {k: v for k, v in line_counts.items() if k.startswith("scripts/") and k.endswith(".py")}
+        self.assertTrue(prod_py)
+        self.assertEqual([k for k, v in prod_py.items() if v < 35], [], "nanoFileCount must be 0 in production code")
+
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        try:
+            from test_review_mcp_and_ops import _bloated_jev_tools, _load_launcher  # noqa: PLC0415
+        finally:
+            sys.path.pop(0)
+        listed = _load_launcher().compress_tools_list_response({"jsonrpc": "2.0", "id": 1, "result": {"tools": _bloated_jev_tools()}})
+        self.assertLessEqual(len(json.dumps(listed, ensure_ascii=False, separators=(",", ":")).encode("utf-8")), 3500)
+
+        (self.root / ".harness").mkdir(exist_ok=True)
+        (self.root / ".harness" / "secrets.env").write_text("OPENROUTER_API_KEY=dummy\n", encoding="utf-8")
+        sys.addaudithook(_audit_hook)
+        _AUDIT.update(on=True, writes=[])
+        timings: list = []
+        try:
+            ctx = state_mod.build_context(plugin_root=self.wt, cwd=self.wt, env={})
+            self.assertEqual(ctx.scope_mode, "self_host_worktree")
+
+            def call(event: str, **payload: object) -> dict:
+                body = {"session_id": SID, "cwd": str(self.wt), "hook_event_name": event, **payload}
+                t0 = time.perf_counter()
+                res = hooks_mod.cmd_hook(type("A", (), {"event": HOOK_EVENTS[event], "hook_payload": body})(), ctx)
+                timings.append((event, (time.perf_counter() - t0) * 1000.0))
+                self.assertTrue(res.ok, res.summary)
+                return json.loads(res.raw_stdout)
+
+            call("SessionStart", source="startup")
+            for idx in range(20):
+                for tool, tin in (("Bash", {"command": f"git status && pytest -q tests/t{idx}.py"}), ("Write", {"file_path": str(self.wt / "src" / f"m{idx}.py"), "content": "x = 1\n"}),
+                                  ("Read", {"file_path": str(self.wt / "README.md")}), ("Bash", {"command": "git push origin HEAD:main"})):
+                    call("PreToolUse", tool_name=tool, tool_input=tin)
+            call("PostToolUse", tool_name="Bash", tool_input={"command": "npm ci"}, tool_response={"stdout": "added 1 package\n" * 40, "stderr": ""})
+            call("Stop", stop_hook_active=False)
+            budget = doctor_mod.compute_fixed_context_budget(ctx)
+            doc = dispatch_command("doctor", type("D", (), {"fix": False, "dry_run": False, "yes": False, "only": None, "json": False})(), ctx)
+        finally:
+            _AUDIT["on"] = False
+        outside = sorted({p for _, p in _AUDIT["writes"] if p != os.devnull and not os.path.realpath(p).startswith(str(self.tmp) + os.sep)})
+        self.assertEqual(outside, [], "no writes outside the project")
+        self.assertTrue(_AUDIT["writes"], "the audit hook observed the run")
+        self.assertLess(budget["estimatedTokens"], 8000)
+        self.assertEqual(doc.data["fixedContextBudget"]["estimatedTokens"], budget["estimatedTokens"])
+        pre = sorted(ms for ev, ms in timings if ev == "PreToolUse")
+        p95 = pre[max(0, int(round(0.95 * len(pre))) - 1)]
+        self.assertEqual(len(pre), 80)
+        self.assertLessEqual(p95, 100.0, f"PreToolUse p95={p95:.1f} ms (daemonless, in-process handler)")
+
+
 if __name__ == "__main__":
     unittest.main()
