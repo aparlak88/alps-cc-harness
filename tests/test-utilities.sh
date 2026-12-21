@@ -512,13 +512,13 @@ test_harness_doctor_gitignore_and_rules_checks_and_fix() {
   assert_json_field "$rules_json" '.doctor.checks[] | select(.name=="rules_installed") | .status' "OK"
 
   # A differing project copy WARNs and is not overwritten by --fix
-  echo "local edit" >> "$tmp_repo/.claude/rules/ios-swift.md"
+  echo "local edit" >> "$tmp_repo/.claude/rules/AGENTS.md"
   local warn_json rc_warn=0
   warn_json=$(_doctor_json "$tmp_repo") || rc_warn=$?
   assert_eq "0" "$rc_warn" "A differing rules copy must only warn"
   assert_json_field "$warn_json" '.checks[] | select(.name=="rules_installed") | .status' "WARN"
   "$REPO_ROOT/scripts/harness-doctor.sh" --workspace "$tmp_repo" --fix --only rules --yes --json >/dev/null
-  assert_contains "$(cat "$tmp_repo/.claude/rules/ios-swift.md")" "local edit" "--fix must not overwrite a differing project rule"
+  assert_contains "$(cat "$tmp_repo/.claude/rules/AGENTS.md")" "local edit" "--fix must not overwrite a differing project rule"
 }
 
 test_harness_doctor_git_hooks_and_core_hooks_path_check() {
