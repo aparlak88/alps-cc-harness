@@ -13,7 +13,7 @@ CLI = REPO_ROOT / "scripts" / "harness.py"
 if str(REPO_ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from harness_lib import shell_parser as sp  # noqa: E402
+from harness_lib import command_guard as cg, shell_parser as sp, stamps as stamps_mod, state as state_mod  # noqa: E402
 
 GIT_TEST_ENV = {
     "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -64,7 +64,8 @@ class _IsolatedCase(unittest.TestCase):
         self.tmp = Path(os.path.realpath(self._tmp.name))
         self._env = mock.patch.dict(os.environ, GIT_TEST_ENV)
         self._env.start()
-        os.environ.pop("CLAUDE_PROJECT_DIR", None)
+        for key in [k for k in os.environ if k.startswith(("HARNESS_", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")) or k in ("CLAUDE_PROJECT_DIR", "GH_REPO", "GH_HOST", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS")]:
+            os.environ.pop(key)
 
     def tearDown(self) -> None:
         self._env.stop()
@@ -513,6 +514,233 @@ class ShellParserParityTests(_IsolatedCase):
         touched = [(t.op, t.raw_target) for seg in parsed.segments for t in seg.file_touches]
         for exp in (("write", ".harness/state/feat-x/track.json"), ("write", "AGENTS.md"), ("read", ".harness/secrets.env")):
             self.assertIn(exp, touched)
+
+
+class _ProjectCase(_IsolatedCase):
+    """Base: a governed project (plugin_install scope) with harness state, secrets and config."""
+
+    def project(self, name: str = "proj", config: str = '{"shield":{"autoQuiet":"on"}}') -> Path:
+        ws = make_repo(self.tmp / name)
+        (ws / ".gitignore").write_text(".harness/\n.worktrees/\nAGENTS.md\n", encoding="utf-8")
+        git(ws, "add", ".gitignore")
+        git(ws, "commit", "-q", "-m", "chore: gitignore")
+        (ws / ".harness" / "state").mkdir(parents=True)
+        (ws / ".harness" / "secrets.env").write_text("OPENROUTER_API_KEY=sk-test-not-real\n", encoding="utf-8")
+        (ws / ".harness" / "config.json").write_text(config + "\n", encoding="utf-8")
+        (ws / "AGENTS.md").write_text("# Root Rules\n", encoding="utf-8")
+        return ws
+
+    def ctx(self, ws: Path) -> "object":
+        ctx = state_mod.build_context(plugin_root=REPO_ROOT, cwd=ws, env={})
+        self.assertEqual(ctx.scope_mode, "plugin_install")
+        return ctx
+
+    @staticmethod
+    def stamp_ok(ctx: "object", ws: Path, allow_files: "list[str] | None" = None, over_budget: bool = False) -> None:
+        stamps_mod.cmd_track(type("A", (), {"track_class": "small_change", "confidence": 0.95})(), ctx)
+        sha, head, now = state_mod.compute_code_tree_sha(ws), state_mod.get_head_oid(ws), state_mod.utc_now_iso()
+        pr = {"verdict": "PASS", "codeTreeSha": sha, "headOid": head, "provider": "openrouter", "model": "m", "criticalCount": 0, "importantCount": 0, "timestamp": now}
+        if allow_files is not None:
+            pr["allowedFiles"] = allow_files
+        state_mod.atomic_write_json(ctx.branch_state_dir, "pr-review-pass.json", pr)
+        state_mod.atomic_write_json(ctx.branch_state_dir, "mutation.json", {"schemaVersion": 2, "verdict": "PASS", "codeTreeSha": sha, "score": 88.0, "threshold": 70, "timestamp": now})
+        if over_budget:
+            track = state_mod.read_json_file(ctx.branch_state_dir / "track.json") or {}
+            track["maxNewFiles"] = 0
+            state_mod.atomic_write_json(ctx.branch_state_dir, "track.json", track)
+
+    def decide(self, cmd: str, ctx: "object", **kw: object) -> str:
+        return cg.evaluate_command(cmd, ctx, **kw).decision
+
+
+class CommandGuardParityTests(_IsolatedCase):
+    """Görev 2: the full v1 table, end to end through evaluate_command (decision + reason parity)."""
+
+    def test_v1_and_agy_vectors_end_to_end(self) -> None:
+        repo, main_repo, cfg_dir = self.build_parity_fixture()
+        (repo / ".harness").mkdir()
+        (repo / ".harness" / "config.json").write_text('{"shield":{"autoQuiet":"off"}}', encoding="utf-8")
+        ctx = state_mod.build_context(plugin_root=REPO_ROOT, cwd=repo, env={})
+        for raw, expected in V1_DENY_VECTORS + AGY_DENY_VECTORS:
+            cmd = self.subst(raw, repo, main_repo, cfg_dir)
+            with self.subTest(cmd=cmd):
+                dec = cg.evaluate_command(cmd, ctx)
+                self.assertEqual(dec.decision, "deny")
+                # v1 ran 'git checkout main && <op>' through its own checkout first; v2 denies at the compound boundary.
+                variant = raw.startswith("git checkout main && ") and "Chaining branch switch" in dec.reason
+                self.assertTrue(variant or any(pat in dec.reason for pat in expected), dec.reason)
+                self.assertIn("Run: ", dec.reason)
+        for raw in V1_ALLOW_VECTORS + AGY_ALLOW_VECTORS:
+            cmd = self.subst(raw, repo, main_repo, cfg_dir)
+            with self.subTest(allow=cmd):
+                self.assertEqual(cg.evaluate_command(cmd, ctx).decision, "allow")
+
+
+class CommandGuardAndRefLockTests(_ProjectCase):
+    """Görev 2: protected refs, gated --ff-only merge / gh pr create, harness files and CLI force_ask locks."""
+
+    def test_protected_ref_locks_and_gated_local_ff_merge(self) -> None:
+        ws = self.project("reflock")
+        bare = self.tmp / "ext-bare"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
+        git(ws, "remote", "add", "origin", "https://github.com/example/proj.git")
+        git(ws, "remote", "add", "localfake", str(bare))
+        ctx_main = self.ctx(ws)
+        for cmd in (
+            "git commit -m 'direct on main'", "git push", "git push origin main", "git push origin HEAD:main", "git push origin :",
+            "git push . feat/x:main", "git merge feat/x", "git merge -m --ff-only feat/x", "git merge --ff-only --no-ff feat/x",
+            "git pull", "git pull origin main", "git pull --ff-only . feat/x", "git pull --ff-only localfake main",
+            f"git remote add sneak {bare}", "git remote set-url origin file:///tmp/repo.git", "git fetch origin feat/x:main",
+            "git fetch . feat/x:refs/heads/main", "git reset --hard HEAD~1", "git rebase feat/x", "git update-ref refs/heads/main HEAD",
+            "git branch -f main HEAD~1", "git branch -D main", "git checkout -B main", "git switch -C main",
+            "git symbolic-ref HEAD refs/heads/trunk", "echo 0000 > .git/refs/heads/main", "rm -f .git/packed-refs",
+            "echo x > .git/hooks/reference-transaction", "git -c core.hooksPath=/dev/null merge --ff-only feat/a",
+        ):
+            with self.subTest(cmd=cmd):
+                dec = cg.evaluate_command(cmd, ctx_main)
+                self.assertEqual(dec.decision, "deny", dec)
+                self.assertIn("Run: ", dec.reason)
+        wt = self.tmp / "wt" / "feat-a"
+        git(ws, "worktree", "add", "-q", "-b", "feat/a", str(wt), "main")
+        (wt / "app.py").write_text("def run() -> int:\n    return 42\n", encoding="utf-8")
+        git(wt, "add", "app.py")
+        git(wt, "commit", "-q", "-m", "feat: add app")
+        ctx_feat = self.ctx(wt)
+        self.assertEqual(self.decide(f"git -C {ws} commit -m bypass", ctx_feat), "deny")
+        self.assertEqual(self.decide(f"git -C {ws} merge --ff-only feat/a", ctx_feat), "deny")  # no stamps yet
+        self.assertEqual(self.decide("git rebase origin/main main", ctx_feat), "deny")
+        self.stamp_ok(ctx_feat, wt, allow_files=["other.py"])
+        scope = cg.evaluate_command("git merge --ff-only feat/a", ctx_main)
+        self.assertEqual(scope.decision, "deny")
+        self.assertIn("allowedFiles", scope.reason)
+        self.stamp_ok(ctx_feat, wt, allow_files=["app.py"])
+        ok = cg.evaluate_command(f"git -C {ws} merge --ff-only feat/a", ctx_feat)
+        self.assertEqual((ok.decision, ok.pr_intent_mode, ok.pr_intent_branch), ("allow", "local", "feat/a"))
+        ok_pr = cg.evaluate_command("gh pr create --fill", ctx_feat)
+        self.assertEqual((ok_pr.decision, ok_pr.pr_intent_mode), ("allow", "remote"))
+        self.assertEqual(self.decide("gh pr create --fill --repo evil/fork", ctx_feat), "deny")
+        self.assertEqual(self.decide("gh pr create --fill --head main", ctx_feat), "deny")
+        self.assertEqual(self.decide("git add . && gh pr create --fill", ctx_feat), "deny")
+        self.stamp_ok(ctx_feat, wt, allow_files=["app.py"], over_budget=True)
+        self.assertEqual(self.decide("gh pr create --fill", ctx_feat), "force_ask")
+        self.assertEqual(self.decide("git merge --ff-only feat/a", ctx_main), "force_ask")
+        (wt / "dirty.txt").write_text("x", encoding="utf-8")
+        self.assertEqual(self.decide("gh pr create --fill", ctx_feat), "deny")
+        self.assertEqual(self.decide("git pull --ff-only origin main", ctx_main), "allow")
+
+    def test_configured_integration_branch_is_protected_like_main(self) -> None:
+        """K5: release/v2 receives Faz PRs, so every ref move on it is gated like main."""
+        ws = self.project("relv2", config='{"baseBranch":"release/v2","shield":{"autoQuiet":"off"}}')
+        git(ws, "remote", "add", "origin", "https://github.com/example/proj.git")
+        git(ws, "checkout", "-q", "-b", "release/v2")
+        ctx_rel = self.ctx(ws)
+        self.assertIn("release/v2", cg.protected_branches(ctx_rel))
+        for cmd in (
+            "git commit -m x", "git push origin release/v2", "git push origin HEAD:release/v2", "git merge feat/a", "git reset --hard HEAD~1",
+            "git branch -f release/v2 HEAD~1", "git checkout -B release/v2", "git update-ref refs/heads/release/v2 HEAD", "gh pr create --fill",
+            "git push origin HEAD:refs/heads/release/v2", "git fetch origin feat/a:release/v2",
+        ):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.decide(cmd, ctx_rel), "deny")
+        git(ws, "checkout", "-q", "-b", "faz-9-x")
+        ctx_f = self.ctx(ws)
+        self.assertEqual(self.decide("git push origin HEAD:release/v2", ctx_f), "deny")
+        self.assertEqual(self.decide("git branch -D release/v2", ctx_f), "deny")
+        self.assertEqual(self.decide("gh pr create --base main --fill", ctx_f), "deny")
+        self.assertEqual(self.decide("git push -u origin faz-9-x", ctx_f), "allow")
+
+    def test_harness_state_integrity_and_ref_tx_bypass_vectors(self) -> None:
+        """Faz 0 review handover (GLM F1/F4): stamps are trusted because nobody but the CLI may write them."""
+        ws = self.project("integrity")
+        git(ws, "switch", "-q", "-c", "feat/g")
+        ctx = self.ctx(ws)
+        cli = f"python3 {ctx.cli_path}"
+        stamps_mod.cmd_track(type("A", (), {"track_class": "small_change", "confidence": 0.9})(), ctx)
+        sdir = ".harness/state/feat-g"
+        for cmd in (
+            f"echo '{{\"class\":\"full_project\",\"maxNewFiles\":999}}' > {sdir}/track.json", f"printf x >> {sdir}/track.json",
+            f"sed -i 's/small_change/quick_fix/' {sdir}/track.json", f"tee {sdir}/track.json < /dev/null", f"cp /tmp/forged.json {sdir}/track.json",
+            f"mv /tmp/forged.json {sdir}/pr-review-pass.json", f"jq '.maxNetLoc=99999' {sdir}/track.json > {sdir}/track.json",
+            f"python3 -c \"open('{sdir}/track.json','w').write('{{}}')\"", f"cd .harness/state/feat-g && echo '{{}}' > track.json",
+            f"cd {ws}/.harness && echo x > state/feat-g/mutation.json", f"echo '{{}}' > .Harness/State/feat-g/track.json",
+            f"dd of={sdir}/track.json if=/dev/null", f"truncate -s 0 {sdir}/track.json", "echo '{}' > .harness/config.json",
+            "cat .harness/secrets.env", "git -c core.hooksPath=/tmp/empty merge --ff-only feat/g",
+            "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/tmp/empty git merge --ff-only feat/g",
+            "env GIT_CONFIG_GLOBAL=/tmp/evil git commit -m x", "git config core.hooksPath /tmp/empty", "rm -f .git/hooks/reference-transaction",
+            "chmod -x .git/hooks/reference-transaction", "_ACH_REF_TX_BUFFERED=pid:1 git commit -m x",
+        ):
+            with self.subTest(cmd=cmd):
+                dec = cg.evaluate_command(cmd, ctx)
+                self.assertEqual(dec.decision, "deny")
+                if "state/feat-g" in cmd.lower():
+                    self.assertEqual(dec.rule_id, "GUARD-HARNESS-WRITE")
+        for cmd in ("git -c core.hooksPath=/x commit -m x", "GIT_CONFIG_PARAMETERS=x git status"):
+            self.assertEqual(cg.evaluate_command(cmd, ctx).rule_id, "git_c_core_hooksPath_or_GIT_CONFIG_env")
+        # Re-classification through the CLI is the only sanctioned path and it needs the user.
+        for cmd in (f"{cli} track --class full_project", f"{cli} track --class quick_fix", f"{cli} quick-fix", f"rm {sdir}/track.json"):
+            with self.subTest(ask=cmd):
+                self.assertEqual(self.decide(cmd, ctx), "force_ask")
+        self.assertEqual(self.decide(f"{cli} track --class small_change", ctx), "allow")
+        self.assertEqual(self.decide(f"cat {sdir}/track.json", ctx), "allow")
+        self.assertEqual(self.decide("echo ok > .harness/logs/last.log", ctx), "allow")
+
+    def test_cli_locks_verdict_shopping_packages_and_second_pass_quiet(self) -> None:
+        ws = self.project("guards")
+        git(ws, "switch", "-q", "-c", "feat/guards")
+        ctx = self.ctx(ws)
+        cli = f"python3 {ctx.cli_path}"
+        for cmd in (
+            "grep KEY .harness/secrets.env", "rm .harness/secrets.env", "cp .harness/secrets.env /tmp/x", "sed -i '' 's/2/5/' .harness/config.json",
+            "echo '{}' > .harness/evolution.jsonl", "echo '{}' > .harness/mutation.json", "rm -rf .harness", f"{cli} review --kind pre-pr --reset-rounds && git push origin main",
+            "git add -f .harness/config.json", "git add ':(glob)docs/walkthroughs/*.md'", "adb logcat", "xcrun simctl spawn booted log stream", "npm install zod@^3.23.0",
+            "rm README.md",
+        ):
+            with self.subTest(deny=cmd):
+                self.assertEqual(self.decide(cmd, ctx, conv_state=({"subagentTier": "auditor"} if cmd == "rm README.md" else None)), "deny")
+        for cmd in (
+            "rm -rf .harness/state/feat-guards", "unlink .harness/state/feat-guards/track.json", "tee -a AGENTS.md < /dev/null", f"{cli} evolve --apply evo-1",
+            f"{cli} evolve --rollback evo-1", f"{cli} doctor --fix", f"{cli} doctor --fix --only config", f"{cli} review --kind pre-pr --reset-rounds",
+            f"{cli} pr-review --verdict PASS --critical 0 --important 0 --provider openrouter --model m",
+            f"{cli} pr-review --verdict FAIL --critical 1 --important 0 --provider openrouter --model m --circuit-breaker-override",
+            f"{cli} review --kind pre-pr --max-rounds 4", f"{cli} review --kind pre-pr --provider openrouter", f"{cli} review --kind pre-pr --model custom/model",
+            f"{cli} review --kind pre-pr --effort low", f"HARNESS_REVIEW_PROVIDERS=openrouter {cli} review --kind pre-pr",
+            f"export HARNESS_OPENROUTER_MODEL=evil/m && {cli} pre-pr-run", f"{cli} review --kind pre-pr --record-stdin",
+            f"{cli} review --kind pre-pr --record-file /tmp/v.json", f"{cli} mutation --llm-report /tmp/r.json", f"{cli} mutation --threshold 50",
+        ):
+            with self.subTest(ask=cmd):
+                self.assertEqual(self.decide(cmd, ctx), "force_ask")
+        for cmd in (
+            "rm -f .harness/logs/last.log", f"{cli} doctor --fix --only gitignore", f"{cli} doctor --fix --dry-run", f"HARNESS_MAX_REVIEW_ROUNDS=1 {cli} review --kind pre-pr",
+            f"{cli} review --kind pre-pr --effort medium", f"{cli} pr-review --verdict FAIL --critical 1 --important 0 --provider openrouter --model m",
+            "adb logcat -d", "xcrun simctl spawn booted log stream --last 1m", "git status",
+        ):
+            with self.subTest(allow=cmd):
+                self.assertEqual(self.decide(cmd, ctx), "allow")
+        self.assertEqual(self.decide(f"{cli} review --kind pre-pr --bogus", ctx), "deny")
+        stamps_mod.cmd_context7(type("A", (), {"package": "zod", "version": "3.23.8", "source": "locked"})(), ctx)
+        self.assertEqual(self.decide("npm install zod@^3.23.0", ctx), "allow")
+        (ws / "docs" / "superpowers" / "plans").mkdir(parents=True)
+        (ws / "docs" / "superpowers" / "plans" / "p.md").write_text("# Plan\n", encoding="utf-8")
+        self.assertEqual(self.decide(f"{cli} track --class quick_fix", ctx), "force_ask")
+        shutil.rmtree(ws / "docs")
+        quiet = cg.evaluate_command("pytest -q tests", ctx)
+        self.assertEqual(quiet.decision, "allow")
+        self.assertIn("quiet test -- pytest -q tests", quiet.overwrite_command or "")
+        self.assertIsNone(cg.evaluate_command(quiet.overwrite_command or "", ctx).overwrite_command)
+        self.assertEqual(self.decide("bash -c 'pytest -q tests; git push origin main'", ctx), "deny")
+        state_mod.atomic_write_json(ctx.state_root, "runtime-capabilities.json", {"preToolUpdatedInput": False})
+        fallback = cg.evaluate_command("npm test", ctx)
+        self.assertEqual((fallback.decision, fallback.rule_id), ("deny", "GUARD-AUTO-QUIET-FALLBACK"))
+        self.assertTrue(any(m.get("kind") == "rule_hit" and m.get("source") == "hook" for m in state_mod.read_metrics(ws)))
+
+    def test_cli_option_table_mirrors_argparse(self) -> None:
+        import harness  # noqa: PLC0415
+        parser = harness.build_arg_parser()
+        sub = next(a for a in parser._actions if a.dest == "subcommand")
+        for name, sp_parser in sub.choices.items():
+            with self.subTest(sub=name):
+                flags = {(opt, act.nargs != 0) for act in sp_parser._actions for opt in act.option_strings if opt.startswith("--") and opt != "--help"}
+                self.assertEqual(flags, set(cg.HARNESS_SUB_OPTS[name]))
 
 
 if __name__ == "__main__":
