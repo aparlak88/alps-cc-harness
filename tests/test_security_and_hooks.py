@@ -662,6 +662,8 @@ class CommandGuardAndRefLockTests(_ProjectCase):
             f"sed -i 's/small_change/quick_fix/' {sdir}/track.json", f"tee {sdir}/track.json < /dev/null", f"cp /tmp/forged.json {sdir}/track.json",
             f"mv /tmp/forged.json {sdir}/pr-review-pass.json", f"jq '.maxNetLoc=99999' {sdir}/track.json > {sdir}/track.json",
             f"python3 -c \"open('{sdir}/track.json','w').write('{{}}')\"", f"cd .harness/state/feat-g && echo '{{}}' > track.json",
+            f"python3 -c \"import shutil; shutil.copy('/tmp/forged.json', '{sdir}/track.json')\"", f"python3 -c \"import os; os.link('/tmp/f', '{sdir}/track.json')\"",
+            f"node -e \"require('fs').copyFileSync('/tmp/f', '{sdir}/track.json')\"", f"ruby -e \"FileUtils.mv('/tmp/f', '{sdir}/track.json')\"",
             f"cd {ws}/.harness && echo x > state/feat-g/mutation.json", f"echo '{{}}' > .Harness/State/feat-g/track.json",
             f"dd of={sdir}/track.json if=/dev/null", f"truncate -s 0 {sdir}/track.json", "echo '{}' > .harness/config.json",
             "cat .harness/secrets.env", "git -c core.hooksPath=/tmp/empty merge --ff-only feat/g",
