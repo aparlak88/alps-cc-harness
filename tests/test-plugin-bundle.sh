@@ -143,7 +143,7 @@ test_all_eleven_skills_frontmatter_and_folder_match() {
   # 4. Verify total tracked/staged/working plugin bundle file count (excluding project lifecycle docs)
   local bundle_count
   bundle_count=$(git -C "$REPO_ROOT" ls-files -c -o --exclude-standard | grep -Ev "^docs/(superpowers|walkthroughs|canon)/|^docs/parking-lot\.md$" | grep -Ev "^(PLAN|SPEC)\.md$|^scripts/harness\.py$|^scripts/harness_lib/|^scripts/run-jev-mcp\.py$|^tests/test_[a-z_]+\.py$" | wc -l | tr -d '[:space:]')
-  assert_eq "132" "$bundle_count" "Plugin bundle must have exactly 132 v1 core files (v2 engine paths PLAN/SPEC.md, scripts/harness.py, scripts/harness_lib/, scripts/run-jev-mcp.py, tests/test_*.py are counted by the v2 suite; also excluding docs/superpowers/, docs/walkthroughs/, docs/canon/, docs/parking-lot.md)"
+  assert_eq "129" "$bundle_count" "Plugin bundle must have exactly 129 core files (v2 engine paths PLAN/SPEC.md, scripts/harness.py, scripts/harness_lib/, scripts/run-jev-mcp.py, tests/test_*.py are counted by the v2 suite; also excluding docs/superpowers/, docs/walkthroughs/, docs/canon/, docs/parking-lot.md)"
 }
 
 test_templates_and_readme_glossary_and_mermaid_contracts() {
