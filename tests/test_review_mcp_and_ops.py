@@ -681,6 +681,187 @@ class PrReviewTest(_ReviewCase):
         self.assertEqual(self._pr().summary, "unborn-head-or-dirty-working-tree")
 
 
+
+# ---------------------------------------------------------------------------
+# Görev 3 — quiet shield, mobile logs, retro/lessons and the pre-pr-run pipeline.
+# ---------------------------------------------------------------------------
+
+class QuietAndMobileLogsTest(_TempRepoCase):
+    def setUp(self) -> None:
+        super().setUp()
+        from harness_lib import ops as ops_mod
+        self.ops = ops_mod
+
+    def quiet(self, label: str, code: str, as_json: bool = False):
+        return self.ops.cmd_quiet(type("Q", (), {"label": label, "cmd": [sys.executable, "-c", code], "json": as_json})(), self.ctx())
+
+    def test_quiet_success_failure_slice_fitness_rule_hit_and_exit_remap(self) -> None:
+        ok = self.quiet("build ok!", "print('warning: CS0168 unused'); print('done')")
+        self.assertTrue(ok.ok)
+        self.assertIn("[build-ok] (", ok.summary)
+        self.assertIn("warnings=1", ok.summary)
+        code = ("import sys\n"
+                "for i in range(300): print(f'noise line {i}')\n"
+                "print('FAILED test_layering AGR-012 fitness rule violated')\n"
+                "print('x' * 5000)\n"
+                "for i in range(40): print(f'tail {i}')\n"
+                "sys.exit(42)\n")
+        res = self.quiet("unit", code)
+        self.assertFalse(res.ok)
+        self.assertEqual(res.exit_code, hl.EXIT_FAIL, "a child exit 42 must not look like PROVIDER_UNAVAILABLE")
+        self.assertEqual(res.data["childExitCode"], 42)
+        self.assertLessEqual(len(res.details), 80)
+        self.assertTrue(any("AGR-012" in ln for ln in res.details))
+        self.assertTrue(any("[truncated 4500 chars]" in ln for ln in res.details))
+        self.assertLessEqual(len(res.raw_stdout.encode("utf-8")), 12_400)
+        self.assertTrue(res.raw_stdout.startswith("FAIL quiet [unit] (exit=42"))
+        last = (self.root / ".harness" / "logs" / "last.log").read_text(encoding="utf-8")
+        self.assertIn("noise line 0\n", last)
+        self.assertIn("x" * 5000, last)
+        self.assertEqual([m["ruleId"] for m in state_mod.read_metrics(self.root) if m["kind"] == "rule_hit"], ["AGR-012"])
+        shields = [m for m in state_mod.read_metrics(self.root) if m["kind"] == "context_shield"]
+        self.assertEqual([m["exitCode"] for m in shields], [0, 1])
+        self.assertLess(shields[1]["emittedBytes"], shields[1]["rawBytes"])
+        self.assertEqual(self.ops.cmd_quiet(type("Q", (), {"label": "x", "cmd": [], "json": False})(), self.ctx()).summary, "missing-command")
+        cli = subprocess.run([sys.executable, str(SCRIPTS_DIR / "harness.py"), "quiet", "lint", "--", sys.executable, "-c", "import sys; print('error: boom'); sys.exit(3)"],
+                             cwd=self.root, env=dict(os.environ, CLAUDE_PROJECT_DIR=str(self.root)), capture_output=True, text=True, timeout=60)
+        self.assertEqual(cli.returncode, 3)
+        self.assertEqual(cli.stdout.splitlines(), ["FAIL quiet [lint] (exit=3, log=.harness/logs/last.log)", "error: boom"])
+
+    def _fake_tool(self, name: str, body: str) -> Path:
+        path = self.tmp / name
+        path.write_text(f"#!{sys.executable}\nimport sys, os\n{body}", encoding="utf-8")
+        path.chmod(0o755)
+        return path
+
+    def test_mobile_logs_filters_noise_and_confines_outputs_to_project(self) -> None:
+        xcrun = self._fake_tool("xcrun", (
+            "args = sys.argv[1:]\n"
+            "open(os.environ['FAKE_LOG'], 'a').write(' '.join(args) + '\\n')\n"
+            "if 'screenshot' in args: open(args[-1], 'wb').write(b'PNG')\n"
+            "else: print('SpringBoard noise\\ncom.acme.app: Fatal error in Checkout\\nrunningboardd chatter')\n"))
+        adb = self._fake_tool("adb", (
+            "args = sys.argv[1:]\n"
+            "if args[:2] == ['shell', 'pidof']: print('4242')\n"
+            "elif args[:1] == ['exec-out']: sys.stdout.buffer.write(b'PNGDATA')\n"
+            "elif '-b' in args: print('E AndroidRuntime: FATAL EXCEPTION: main')\n"
+            "else: print('I WindowManager: noise\\nE/Checkout: com.acme.app crashed\\nD/Other: fine')\n"))
+        os.environ.update({"HARNESS_XCRUN_BIN": str(xcrun), "HARNESS_ADB_BIN": str(adb), "FAKE_LOG": str(self.tmp / "xcrun.log")})
+        try:
+            def run(**kw: object):
+                args = {"platform": "ios", "bundle_id": "", "package": "", "last": "5m", "screenshot": "", "json": False}
+                args.update(kw)
+                return self.ops.cmd_mobile_logs(type("M", (), args)(), self.ctx())
+            ios = run(bundle_id="com.acme.app", screenshot=".harness/logs/shot.png")
+            self.assertTrue(ios.ok, ios.summary)
+            self.assertEqual(ios.data["lines"], ["com.acme.app: Fatal error in Checkout"])
+            self.assertEqual((self.root / ".harness" / "logs" / "shot.png").read_bytes(), b"PNG")
+            self.assertIn("--predicate", (self.tmp / "xcrun.log").read_text(encoding="utf-8"))
+            droid = run(platform="android", package="com.acme.app", last="2m", screenshot=".harness/logs/a.png")
+            self.assertTrue(droid.ok, droid.summary)
+            self.assertEqual(droid.data["lines"], ["E AndroidRuntime: FATAL EXCEPTION: main", "E/Checkout: com.acme.app crashed"])
+            self.assertTrue((self.root / ".harness" / "logs" / "mobile-android-last.log").is_file())
+            self.assertEqual(run(screenshot=str(self.tmp / "out.png")).summary, "screenshot-must-be-inside-harness-logs")
+            self.assertEqual(run(screenshot=".harness/logs/shot.jpg").summary, "screenshot-must-have-png-extension")
+            (self.root / ".harness" / "logs" / "evil.png").symlink_to(self.tmp / "target.png")
+            self.assertEqual(run(screenshot=".harness/logs/evil.png").summary, "screenshot-cannot-target-symlink")
+            self.assertEqual(run(bundle_id="--evil").summary, "invalid-identifier:--evil")
+            self.assertEqual(run(last="5m; rm -rf /").summary, "invalid-identifier:5m; rm -rf /")
+            self.assertFalse((self.tmp / "out.png").exists() or (self.tmp / "target.png").exists())
+        finally:
+            for k in ("HARNESS_XCRUN_BIN", "HARNESS_ADB_BIN", "FAKE_LOG"):
+                os.environ.pop(k, None)
+
+    def test_retro_and_lessons_suggest_surface_recurring_signals(self) -> None:
+        for _ in range(2):
+            state_mod.append_metric(self.root, "rule_hit", {"ruleId": "AGR-003", "source": "review"})
+            state_mod.append_metric(self.root, "provider_attempt", {"kind": "pre-pr", "provider": "agy_cli", "model": "m", "status": "unavailable", "durationMs": 1.0})
+            state_mod.append_metric(self.root, "pre_pr_catch", {"branch": "feat", "round": 1, "criticalCount": 1, "importantCount": 0})
+        state_mod.append_metric(self.root, "escapeCount", {"branch": "feat", "postPrCritical": 1, "postPrImportant": 0, "escapedDimensions": ["d3"], "postPrFixCommits": 1})
+        state_mod.append_metric(self.root, "hook_latency_ms", {"event": "pre-tool", "tool": "Bash", "durationMs": 40})
+        state_mod.append_metric(self.root, "context_shield", {"label": "build", "rawBytes": 9000, "emittedBytes": 400, "exitCode": 0})
+        ctx = self.ctx()
+        retro = self.ops.cmd_retro(type("R", (), {"last": 0, "out": ".harness/state/retro.md"})(), ctx)
+        self.assertTrue(retro.ok, retro.summary)
+        report = (self.root / ".harness" / "state" / "retro.md").read_text(encoding="utf-8")
+        self.assertIn("Post-PR escapes: 1", report)
+        self.assertIn("Context shield bytes saved: 8600B", report)
+        self.assertIn("[rule_hit] AGR-003 triggered x2", report)
+        self.assertIn("[provider] agy_cli: 2 unavailable", report)
+        self.assertIn("[pre-pr] feat: 2 blocking", report)
+        self.assertEqual(self.ops.cmd_retro(type("R", (), {"last": 5, "out": "docs/retro.md"})(), ctx).summary, "retro-out-must-be-md-inside-harness-state")
+        self.assertEqual(self.ops.cmd_retro(type("R", (), {"last": -1, "out": ""})(), ctx).summary, "invalid-last-count")
+        lessons = self.ops.cmd_lessons_suggest(type("L", (), {})(), ctx)
+        self.assertEqual(lessons.data["suggestions"], retro.data["report"].split("## Proposed Improvements (Read-Only)\n", 1)[1].strip().splitlines())
+
+
+class PrePrRunTest(_ReviewCase):
+    def setUp(self) -> None:
+        super().setUp()
+        from harness_lib import ops as ops_mod, stamps as stamps_mod
+        self.ops, self.stamps = ops_mod, stamps_mod
+        self.mutation_calls = 0
+
+    def track(self, cls: str) -> None:
+        self.stamps.cmd_track(type("T", (), {"track_class": cls, "confidence": 1.0})(), self.ctx())
+
+    def _dispatch(self, name, args, ctx):
+        if name != "mutation":
+            return hl.dispatch_command(name, args, ctx)
+        self.mutation_calls += 1
+        sha = state_mod.compute_code_tree_sha(ctx.workspace)
+        state_mod.atomic_write_json(ctx.branch_state_dir, "mutation.json", {"schemaVersion": 2, "verdict": "PASS", "codeTreeSha": sha, "score": 90, "threshold": 70, "timestamp": state_mod.utc_now_iso()})
+        return hl.GateResult(ok=True, gate="mutation", summary="score=90", data={"score": 90})
+
+    def run_pipeline(self, **kw: object):
+        args = {"plan": None, "target": [], "resume": False, "json": False}
+        args.update(kw)
+        with mock.patch.object(self.ops, "dispatch_command", self._dispatch):
+            return self.ops.cmd_pre_pr_run(type("P", (), args)(), self.ctx())
+
+    def test_guards_and_quick_fix_exemption(self) -> None:
+        self.assertEqual(self.run_pipeline().summary, "missing-track-stamp")
+        self.track("pr_review")
+        self.assertEqual(self.run_pipeline().summary, "pr_review-track-is-read-only")
+        self.track("quick_fix")
+        self.assertEqual(self.run_pipeline(target=["src/billing.py"]).summary, "targets-not-supported-in-pre-pr-run:use-review")
+        self.write("src/billing.py", "x = 2\n")
+        self.assertEqual(self.run_pipeline().summary, "dirty-working-tree:commit-or-stash-changes-first")
+        self.git("checkout", "--", "src/billing.py")
+        over = self.run_pipeline()
+        self.assertEqual((over.status, over.summary), (hl.VERIFY_STATUS_STAMP_MISSING, "quick-fix-over-budget-requires-reviewed-track:newFiles=1>0"))
+        self.git("reset", "-q", "--hard", "main")
+        self.write("app.py", "print('fixed')\n")
+        self.commit("fix: typo")
+        res = self.run_pipeline()
+        self.assertTrue(res.ok, res.summary)
+        self.assertTrue(res.summary.startswith("quick_fix-exempt"))
+        self.assertEqual((self.agy_calls(), self.mutation_calls), ([], 0))
+
+    def test_full_pipeline_review_mutation_verify_and_idempotent_rerun(self) -> None:
+        self.track("small_change")
+        self.install_agy(_verdict())
+        res = self.run_pipeline()
+        self.assertTrue(res.ok, res.summary)
+        self.assertTrue(res.summary.startswith("all-gates-passed (branch=feat track=small_change"))
+        self.assertEqual((len(self.agy_calls()), self.mutation_calls), (1, 1))
+        again = self.run_pipeline(resume=True)
+        self.assertTrue(again.ok, again.summary)
+        self.assertEqual((again.data["review"]["skipped"], again.data["mutation"]["skipped"]), ("fresh-stamp", "fresh-stamp"))
+        self.assertEqual((len(self.agy_calls()), self.mutation_calls), (1, 1))
+        self.write("src/billing.py", "def charge(amount):\n    return max(amount, 0)\n")
+        self.commit("change")
+        self.agy_reply.write_text(_verdict("FAIL", 0, 1, [_finding()]), encoding="utf-8")
+        failed = self.run_pipeline()
+        self.assertEqual(failed.exit_code, hl.EXIT_FAIL)
+        self.assertTrue(failed.summary.startswith("review:kind=pre-pr round=1/2 verdict=FAIL"))
+        self.assertEqual(self.mutation_calls, 1)
+        self.hide_agy()
+        down = self.run_pipeline()
+        self.assertEqual((down.exit_code, down.status), (hl.EXIT_PROVIDER_UNAVAILABLE, "PROVIDER_UNAVAILABLE"))
+        self.assertTrue(down.summary.startswith("review:kind=pre-pr round=1/2 providers-unavailable"))
+
+
 def urllib_error() -> Exception:
     import urllib.error
     return urllib.error.URLError("connection refused")
