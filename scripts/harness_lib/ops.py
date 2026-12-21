@@ -135,8 +135,16 @@ def _atomic_write_bytes(target_path: Path, payload: bytes) -> None:
     if target_path.is_symlink(): raise OSError("refusing symlink target")
     target_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = target_path.parent / f".{target_path.name}.tmp.{os.getpid()}"
-    tmp.write_bytes(payload)
-    os.replace(tmp, target_path)
+    # O_EXCL|O_NOFOLLOW: a pre-planted temp name (file or symlink) can never redirect the bytes outside the project.
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o644)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+        os.replace(tmp, target_path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        raise
 def _parse_android_since_arg(last_dur: str) -> list[str]:
     m = DUR_RE.fullmatch(last_dur)
     if not m: return []
@@ -192,7 +200,8 @@ def cmd_mobile_logs(args: Any, ctx: HarnessContext) -> GateResult:
         if shot_path is not None:
             s_proc = subprocess.run([adb_bin, "exec-out", "screencap", "-p"], cwd=str(ctx.workspace), capture_output=True, timeout=15)
             if s_proc.returncode != 0 or not s_proc.stdout: return GateResult(ok=False, gate="mobile-logs", summary=f"adb-screencap-failed:rc={s_proc.returncode}")
-            _atomic_write_bytes(shot_path, s_proc.stdout)
+            try: _atomic_write_bytes(shot_path, s_proc.stdout)
+            except OSError as exc: return GateResult(ok=False, gate="mobile-logs", summary=f"screenshot-write-failed:{exc.__class__.__name__}")
         filtered = [ln.rstrip("\r") for ln in crash_txt.splitlines() if ln.strip()]
         filtered.extend(ln.rstrip("\r") for ln in main_txt.splitlines() if ln.strip() and not ANDROID_NOISE_RE.search(ln) and ((package and package in ln) or ANDROID_KEEP_RE.search(ln)))
         filtered = filtered[-100:]

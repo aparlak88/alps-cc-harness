@@ -17,7 +17,7 @@ OPENROUTER_MAX_PROMPT_BYTES, DEFAULT_REVIEW_TIMEOUT_SEC = 400_000, 180
 AGY_MAX_INLINE_PACK_BYTES, REVIEWER_OUTPUT_CAP_CHARS = 100_000, 200_000
 # v1 parity: per-run agy settings deny MCP, shell and write tools; only file reads stay allowed.
 AGY_READ_ONLY_SETTINGS: dict[str, Any] = {"permissions": {"allow": ["read_file(*)"], "deny": ["mcp(*)", "command(*)", "write_file(*)", "edit_file(*)"]}}
-_AGY_SETTINGS_SUPPORT: dict[str, bool] = {}
+_AGY_SETTINGS_SUPPORT: dict[tuple[str, int, int], bool] = {}
 AGR_RULE_ID_RE = re.compile(r"^AGR-\d{3,}$")
 VERDICT_JSON_RE = re.compile(r"VERDICT_JSON\s*:\s*(\{.*\})\s*$")
 SYMBOL_DEF_RE = re.compile(r"^\+[\s]*(?:async\s+)?(?:public\s+|private\s+|internal\s+|export\s+)?(?:def|class|function|interface|struct|enum|func|fn)\s+([A-Za-z_][A-Za-z0-9_]{2,})\b")
@@ -631,18 +631,23 @@ def _attempt(ctx: HarnessContext, kind: str, provider: str, model: str, status: 
     state_mod.append_metric(ctx.main_project_root, "provider_attempt", metric)
     return {"provider": provider, "model": model, "status": status, **({"reason": reason} if reason else {})}
 def _agy_supports_settings(agy_bin: str, env: Mapping[str, str]) -> bool:
-    """Return True when `agy --help` lists --settings (cached per binary; False on any probe failure)."""
-    if agy_bin not in _AGY_SETTINGS_SUPPORT:
+    """Return True when `agy --help` lists --settings (cached per binary identity; False on any probe failure)."""
+    try:
+        st = os.stat(agy_bin)
+        key = (agy_bin, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return False
+    if key not in _AGY_SETTINGS_SUPPORT:
         try:
             res = subprocess.run([agy_bin, "--help"], stdin=subprocess.DEVNULL, env=dict(env), capture_output=True, text=True, timeout=15)
-            _AGY_SETTINGS_SUPPORT[agy_bin] = re.search(r"(?<![\w-])--settings\b", f"{res.stdout}\n{res.stderr}") is not None
+            _AGY_SETTINGS_SUPPORT[key] = re.search(r"(?<![\w-])--settings\b", f"{res.stdout}\n{res.stderr}") is not None
         except (OSError, subprocess.SubprocessError):
-            _AGY_SETTINGS_SUPPORT[agy_bin] = False
-    return _AGY_SETTINGS_SUPPORT[agy_bin]
-def build_agy_command(agy_bin: str, model: str, effort: str, prompt: str, with_settings: bool) -> list[str]:
+            _AGY_SETTINGS_SUPPORT[key] = False
+    return _AGY_SETTINGS_SUPPORT[key]
+def build_agy_command(agy_bin: str, model: str, effort: str, prompt: str) -> list[str]:
     """Build the v1-parity read-only `agy -p` argv (prompt passed as --print=<text> so it can never parse as a flag)."""
     cmd = [agy_bin, "--model", model, "--disable-slash-commands", "--output-format", "text"]
-    if with_settings: cmd.extend(["--settings", json.dumps(AGY_READ_ONLY_SETTINGS, separators=(",", ":"))])
+    cmd.extend(["--settings", json.dumps(AGY_READ_ONLY_SETTINGS, separators=(",", ":"))])
     if effort: cmd.extend(["--effort", effort])
     cmd.append(f"--print={prompt}")
     return cmd
@@ -653,7 +658,10 @@ def _invoke_agy_cli(ctx: HarnessContext, kind: str, mode: str, round_num: int, m
     clean_env = {k: v for k, v in os.environ.items() if k not in REVIEW_SCRUB_ENV_KEYS}
     inline_ok = pack_path.is_file() and pack_path.stat().st_size <= AGY_MAX_INLINE_PACK_BYTES
     prompt = redact_secrets(_build_reviewer_prompt(kind, mode, round_num, max_rounds, pack_path, inline_pack=inline_ok), scrub_vals)
-    cmd = build_agy_command(agy_bin, model, effort, prompt, _agy_supports_settings(agy_bin, clean_env))
+    if not _agy_supports_settings(agy_bin, clean_env):
+        # Fail closed: without per-run settings the read-only (no MCP/shell/write) guarantee cannot be enforced.
+        return None, _attempt(ctx, kind, "agy_cli", model, "unavailable", 0.0, "agy lacks --settings; read-only review cannot be enforced")
+    cmd = build_agy_command(agy_bin, model, effort, prompt)
     t0 = time.monotonic()
     try:
         proc = subprocess.run(cmd, cwd=str(ctx.workspace), env=clean_env, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=_review_timeout_sec())

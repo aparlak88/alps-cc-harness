@@ -297,7 +297,7 @@ class JevLauncherTest(_TempRepoCase):
 _FAKE_AGY = """#!{exe}
 import json, os, sys
 if "--help" in sys.argv:
-    print("usage: agy [--model M] [--settings JSON] [--effort E] --print=PROMPT")
+    print("usage: agy [--model M] " + ("" if os.environ.get("FAKE_AGY_NO_SETTINGS") else "[--settings JSON] ") + "[--effort E] --print=PROMPT")
     sys.exit(0)
 with open(os.environ["FAKE_AGY_LOG"], "a", encoding="utf-8") as fh:
     fh.write(json.dumps({{"argv": sys.argv[1:], "env": sorted(os.environ), "cwd": os.getcwd()}}) + "\\n")
@@ -518,6 +518,21 @@ class ReviewChainTest(_ReviewCase):
         self.assertTrue(res2.ok, res2.summary)
         self.assertEqual([a["status"] for a in res2.data["attempts"]], ["insufficient_evidence", "ok"])
         self.assertIn("mode=REGRESSION", fake2.requests[0]["body"]["messages"][0]["content"])
+        # An agy build without --settings cannot be held read-only: fail closed to the next provider (review F1).
+        os.environ["FAKE_AGY_NO_SETTINGS"] = "1"
+        self.install_agy(_verdict())
+        (self.bin / "agy").write_text((self.bin / "agy").read_text(encoding="utf-8") + "# rebuilt\n", encoding="utf-8")
+        calls_before = len(self.agy_calls())
+        fake3 = _FakeOpenRouter([_verdict()])
+        try:
+            with mock.patch.object(self.rev.urllib.request, "build_opener", fake3):
+                res3, _ = self.review(reset_rounds=True)
+                res3, _ = self.review()
+        finally:
+            os.environ.pop("FAKE_AGY_NO_SETTINGS")
+        self.assertTrue(res3.ok, res3.summary)
+        self.assertEqual(res3.data["attempts"][0], {"provider": "agy_cli", "model": "gemini-4-neon-medium", "status": "unavailable", "reason": "agy lacks --settings; read-only review cannot be enforced"})
+        self.assertEqual(len(self.agy_calls()), calls_before, "agy must not run without its read-only settings")
 
     def test_exit_42_when_chain_down_never_burns_a_round(self) -> None:
         self.install_agy("")
@@ -765,6 +780,10 @@ class QuietAndMobileLogsTest(_TempRepoCase):
             self.assertEqual(run(screenshot=".harness/logs/shot.jpg").summary, "screenshot-must-have-png-extension")
             (self.root / ".harness" / "logs" / "evil.png").symlink_to(self.tmp / "target.png")
             self.assertEqual(run(screenshot=".harness/logs/evil.png").summary, "screenshot-cannot-target-symlink")
+            planted = self.root / ".harness" / "logs" / f".a2.png.tmp.{os.getpid()}"
+            planted.symlink_to(self.tmp / "exfil.png")
+            self.assertEqual(run(platform="android", screenshot=".harness/logs/a2.png").summary, "screenshot-write-failed:FileExistsError")
+            self.assertFalse((self.tmp / "exfil.png").exists())
             self.assertEqual(run(bundle_id="--evil").summary, "invalid-identifier:--evil")
             self.assertEqual(run(last="5m; rm -rf /").summary, "invalid-identifier:5m; rm -rf /")
             self.assertFalse((self.tmp / "out.png").exists() or (self.tmp / "target.png").exists())
