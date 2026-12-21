@@ -295,7 +295,7 @@ class AcceptanceCertificationTest(_SelfHostCase):
         self.assertEqual(manifest["version"], "2.0.0")
         self.assertIn("## 2.0.0", (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertLessEqual(len((REPO_ROOT / "rules" / "AGENTS.md").read_bytes()), 3072)
-        plan = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "harness.py"), "validate-plan", "--plan", str(REPO_ROOT / "PLAN.md"), "--check-assets"], capture_output=True, text=True, env=self.env)
+        plan = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "harness.py"), "validate-plan", "--plan", "PLAN.md", "--check-assets"], cwd=str(REPO_ROOT), capture_output=True, text=True, env=self.env)
         self.assertTrue(plan.stdout.startswith("OK validate-plan"), plan.stdout + plan.stderr)
         tracked = [REPO_ROOT / p for p in subprocess.run(["git", "-C", str(REPO_ROOT), "ls-files"], capture_output=True, text=True, check=True).stdout.splitlines()]
         line_counts = {p.relative_to(REPO_ROOT).as_posix(): len(p.read_bytes().splitlines()) for p in tracked if p.is_file()}
