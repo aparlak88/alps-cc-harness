@@ -227,7 +227,7 @@ class GoldenRuntimeFixtureTest(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 import harness_lib as hl  # noqa: E402
-from harness_lib import config as config_mod, state as state_mod, stamps as stamps_mod  # noqa: E402
+from harness_lib import config as config_mod, plan_guard as pg, state as state_mod, stamps as stamps_mod  # noqa: E402
 
 _GIT_ENV_KEYS = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM", "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL")
 
@@ -513,6 +513,129 @@ class CliRouterTest(_TempRepoCase):
         self.assertEqual((env["ok"], env["gate"], env["data"]["maxNetLoc"]), (True, "track", 120))
         bad = self.cli("track", "--class", "bug_investigation", extra_env={"HARNESS_MAX_REVIEW_ROUNDS": "nope"})
         self.assertEqual((bad.returncode, bad.stdout.split()[:2]), (1, ["FAIL", "config"]))
+
+
+# ---------------------------------------------------------------------------
+# Görev 4 — plan validator, phase capsules, asset gate and worktree builder.
+# ---------------------------------------------------------------------------
+
+def _phase(num: int, slug: str, deps: list, pars: list, create: list, modify: list | None = None,
+           max_new: int = 2, max_loc: int = 100, rows: list | None = None, task: str = "### Görev 1: Do it") -> str:
+    meta = {"phase": num, "slug": slug, "dependsOn": deps, "parallelWith": pars, "maxNewFiles": max_new,
+            "maxNetLoc": max_loc, "modifyFiles": modify or [], "createFiles": create}
+    if rows is None:
+        rows = [f"| `{c}` | `src/existing.py` | Owns a distinct responsibility here |" for c in create]
+    table = "\n".join(["| File | Candidate | Why |", "| :- | :- | :- |", *rows]) if rows else ""
+    return f"## Faz {num}: Title {num}\n\n```json\n{json.dumps(meta)}\n```\n\n{table}\n\n{task}\n- work\n"
+
+
+def _plan(*phases: str, adr: str = "## ADR\nMinimum-Footprint option chosen.\n") -> str:
+    return "# Plan\n\n" + adr + "\n" + "\n".join(phases)
+
+
+class PlanValidatorTest(unittest.TestCase):
+    def test_repository_plan_is_valid_and_capsules_fit(self) -> None:
+        text = (REPO_ROOT / "PLAN.md").read_text(encoding="utf-8")
+        phases, errors = pg.parse_and_validate_plan_text(text)
+        self.assertEqual(errors, [])
+        self.assertEqual([p.phase for p in phases], [0, 1, 2, 3, 4, 5])
+        by_num = {p.phase: p for p in phases}
+        for n in (1, 2, 3, 4):
+            self.assertEqual(by_num[n].depends_on, [0])
+            self.assertEqual(sorted(by_num[n].parallel_with), sorted({1, 2, 3, 4} - {n}))
+        for n in (1, 2, 3):
+            self.assertEqual(by_num[n].modify_files, [], f"Faz {n} edits no existing file; contracts frozen in Faz 0")
+        for p in phases[1:]:
+            _, size = pg.render_phase_brief(p, REPO_ROOT, "PLAN.md", "0" * 40, "f" * 64)
+            self.assertLessEqual(size, pg.PHASE_BRIEF_MAX_BYTES, p.branch_name)
+
+    def test_valid_minimal_parallel_plan(self) -> None:
+        text = _plan(_phase(0, "core", [], [], ["src/core.py"]),
+                     _phase(1, "alpha", [0], [2], ["src/alpha.py"]),
+                     _phase(2, "beta", [0], [1], ["src/beta.py"]))
+        phases, errors = pg.parse_and_validate_plan_text(text)
+        self.assertEqual(errors, [])
+        self.assertEqual(phases[1].branch_name, "faz-1-alpha")
+
+    def test_rejections(self) -> None:
+        cases = {
+            "maxNetLoc must be > 0": _plan(_phase(0, "core", [], [], ["src/core.py"], max_loc=0)),
+            "helper/utils/wrapper": _plan(_phase(0, "core", [], [], ["src/stringHelper.py"])),
+            "split/bridge": _plan(_phase(0, "core", [], [], ["src/core_part1.py"])),
+            "missing justification": _plan(_phase(0, "core", [], [], ["src/core.py"], rows=[])),
+            "shallow co-location": _plan(_phase(0, "core", [], [], ["src/core.py"], rows=["| `src/core.py` | `a.py` | short |"])),
+            "empty inspected candidate": _plan(_phase(0, "core", [], [], ["src/core.py"], rows=["| `src/core.py` | TBD | Owns a distinct responsibility |"])),
+            "asymmetric parallelWith": _plan(_phase(0, "core", [], [], ["a.py"]), _phase(1, "x", [0], [2], ["b.py"]), _phase(2, "y", [0], [], ["c.py"])),
+            "ownership collision": _plan(_phase(0, "core", [], [], ["a.py"]), _phase(1, "x", [0], [], ["b.py"], modify=["shared.py"]), _phase(2, "y", [0], [], ["c.py"], modify=["shared.py"])),
+            "cycle detected": _plan(_phase(0, "core", [], [], ["a.py"]), _phase(1, "x", [2], [], ["b.py"]), _phase(2, "y", [1], [], ["c.py"])),
+            "must define 'Faz 0'": _plan(_phase(1, "x", [], [], ["b.py"]), _phase(2, "y", [1], [], ["c.py"])),
+            "sub-phase heading": _plan(_phase(0, "core", [], [], ["a.py"]) + "\n### Faz 0.1 extra\n"),
+            "nested 4th-level": _plan(_phase(0, "core", [], [], ["a.py"], task="### Görev 1: A\n#### Görev 2: B")),
+            "exactly 1": _plan(_phase(0, "core", [], [], ["a.py"]) + "\n```json\n{}\n```\n"),
+            "exceeds maxNewFiles": _plan(_phase(0, "core", [], [], ["a.py", "b.py"], max_new=1)),
+            "Minimum-Footprint": _plan(_phase(0, "core", [], [], ["a.py"]), adr="## ADR\nOption A only.\n"),
+        }
+        for needle, text in cases.items():
+            _, errors = pg.parse_and_validate_plan_text(text)
+            self.assertTrue(any(needle in e for e in errors), f"{needle!r} not in {errors}")
+
+
+class AssetGateTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.ws = Path(self._tmp.name)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _w(self, rel: str, text: str) -> None:
+        (self.ws / rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.ws / rel).write_text(text, encoding="utf-8")
+
+    def test_clean_assets_pass(self) -> None:
+        self._w(".claude-plugin/plugin.json", json.dumps({"name": "alps-cc-harness"}))
+        self._w(".mcp.json", json.dumps({"mcpServers": {}}))
+        self._w("agents/pr-auditor.md", "---\nname: pr-auditor\ndescription: \"Read-only auditor\"\ntools: Read, Grep, Bash\n---\nbody\n")
+        self._w("skills/demo/SKILL.md", "---\nname: demo\ndescription: Short description\n---\nSee [ref](references/a.md)\n")
+        self._w("skills/demo/references/a.md", "ok\n")
+        self.assertEqual(pg.validate_repository_assets(self.ws), [])
+
+    def test_bad_assets_fail(self) -> None:
+        self._w("agents/x.md", "---\nname: x\ndescription: d\ntools: Read, Write\n---\n")
+        self._w("skills/demo/SKILL.md", "---\nname: other\ndescription: " + "y" * 141 + "\n---\n[a](../../../outside.md) [b](missing.md)\n")
+        self._w("rules/AGENTS.md", "x" * (pg.RULES_AGENTS_MAX_BYTES + 1))
+        self._w(".mcp.json", "[]")
+        errs = "\n".join(pg.validate_repository_assets(self.ws))
+        for needle in ("must not grant Write", "!= folder", "description length (141)", "link escapes", "broken relative link", "rules/AGENTS.md exceeds", ".mcp.json invalid"):
+            self.assertIn(needle, errs)
+
+
+class InitWorktreesTest(_TempRepoCase):
+    def test_capsules_open_only_after_dependencies_merge(self) -> None:
+        plan = _plan(_phase(0, "core", [], [], ["src/core.py"]), _phase(1, "alpha", [0], [], ["src/alpha.py"]))
+        self.write("PLAN.md", plan)
+        self.commit("plan")
+        ctx = self.ctx()
+        args = type("A", (), {"plan": "PLAN.md", "phase": None, "refresh": False, "check_assets": False})()
+        self.assertTrue(pg.cmd_validate_plan(args, ctx).ok)
+        res = pg.cmd_init_worktrees(args, ctx)
+        self.assertFalse(res.ok)
+        self.assertIn("no-eligible-phases", res.summary)
+        self.write("src/core.py", "X = 1\n")
+        self.commit("faz 0")
+        res = pg.cmd_init_worktrees(args, self.ctx())
+        self.assertTrue(res.ok, res.summary)
+        self.assertTrue((self.root / ".worktrees" / "faz-1-alpha" / "src" / "core.py").is_file())
+        sdir = self.root / ".harness" / "state" / "faz-1-alpha"
+        track = json.loads((sdir / "track.json").read_text(encoding="utf-8"))
+        self.assertEqual((track["class"], track["maxNetLoc"], track["createFiles"]), ("full_project", 100, ["src/alpha.py"]))
+        brief = (sdir / "phase-brief.md").read_text(encoding="utf-8")
+        self.assertIn("PLAN.md:#L", brief)
+        self.assertLessEqual(len(brief.encode("utf-8")), pg.PHASE_BRIEF_MAX_BYTES)
+
+    def test_plan_outside_project_rejected(self) -> None:
+        args = type("A", (), {"plan": "../../etc/passwd", "check_assets": False})()
+        self.assertIn("plan-not-found-or-outside-project", pg.cmd_validate_plan(args, self.ctx()).summary)
 
 
 if __name__ == "__main__":
