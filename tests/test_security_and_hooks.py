@@ -805,6 +805,7 @@ class ClaudeCodeHookTests(_ProjectCase):
             ("Write", {"file_path": str(ws / ".HARNESS" / "State" / "feat-f" / "track.json"), "content": "{}"}, "HOOK-HARNESS-WRITE"),
             ("Read", {"file_path": str(ws / ".harness" / "secrets.env")}, "HOOK-SECRETS-ENV"),
             ("Grep", {"pattern": "KEY", "path": str(ws / ".harness")}, "HOOK-SECRETS-ENV"),
+            ("Grep", {"pattern": "KEY", "path": str(ws), "glob": "**/.harness/*.env"}, "HOOK-SECRETS-ENV"),
             ("Write", {"file_path": str(ws / ".git" / "hooks" / "reference-transaction"), "content": "exit 0"}, "direct_write_dot_git_refs_or_packed_refs"),
             ("Edit", {"file_path": str(ws / ".git" / "config"), "old_string": "[core]", "new_string": "[core]\nhooksPath=/x"}, "direct_write_dot_git_refs_or_packed_refs"),
             ("Write", {"file_path": "/etc/harness-outside.txt", "content": "x"}, "HOOK-WRITE-OUTSIDE-PROJECT"),
