@@ -209,6 +209,7 @@ flowchart LR
 
 ### Görev 2: Komut Kalkanı, Ref Kilitleri ve `gh pr create` Kapısı
 - **Kapsam:** SPEC §7.2 `run_command` kurallarının `Bash` karşılığı: `.harness/secrets.env` okuma/yazma `deny`; `.harness/{config.json,state/**,evolution.jsonl,mutation.json}` kabuk yazımı `deny`; `main|master|trunk` (ve `release/v2`) ref hareketlerinin tamamı `deny`; `verify-pr-stamps` `STAMP_MISSING` → `deny`, `BUDGET_EXCEEDED` → `ask`; `gh pr create` tek segment, korumalı daldan değil, `--repo/--base` sapması `deny`; geçişte `pr-create-intent.json` + `pr-lifecycle.json`; tüm `force_ask` kilitleri; `autoQuiet` sarmasının `command_guard`'dan ikinci geçişi.
+- **Faz 0 inceleme devri (GLM F1/F4):** `verify-pr-stamps` `track.json` sınıfına ve damga JSON'larına imzasız güvenir; bütünlük tasarım gereği hash ile değil yazma yasağıyla sağlanır. Bu Görev, `Write`/`Edit` ile `.harness/state/**` yazımını (`HOOK-HARNESS-WRITE`) ve `git -c core.hooksPath=`/`GIT_CONFIG_*` ile `reference-transaction` atlatmasını `deny` eden vektörleri içermek zorundadır (`track.json` sınıf değişimi ve `full_project` bütçe şişirmesi dahil).
 - **Doğrulama & Commit:** Damgalı/damgasız/bütçe-aşan merge, ref-hareketi, *verdict shopping* ve ikinci geçiş vektörleri yeşil; commit: `feat(faz-1): implement command guard, protected ref locks and gated pr creation`.
 
 ### Görev 3: Claude Code Kanca Adaptörleri ve Model/Efor Kilidi

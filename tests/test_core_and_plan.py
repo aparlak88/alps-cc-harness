@@ -638,5 +638,49 @@ class InitWorktreesTest(_TempRepoCase):
         self.assertIn("plan-not-found-or-outside-project", pg.cmd_validate_plan(args, self.ctx()).summary)
 
 
+# ---------------------------------------------------------------------------
+# Bootstrap Gate review (OpenRouter z-ai/glm-5.3:free) regression vectors: F2, F3, F5, F6, F8.
+# ---------------------------------------------------------------------------
+
+class ReviewRegressionTest(_TempRepoCase):
+    def test_hook_cwd_rejects_symlink_escape_and_foreign_paths(self) -> None:
+        import harness  # noqa: PLC0415
+        outside = Path(self._tmp.name).resolve() / "outside"
+        outside.mkdir()
+        (self.root / "link").symlink_to(outside, target_is_directory=True)
+        (self.root / "sub").mkdir()
+        self.assertEqual(harness._resolve_hook_cwd({"cwd": str(self.root / "link"), "session_id": "s"}, anchor_root=self.root), (None, "s"))
+        self.assertEqual(harness._resolve_hook_cwd({"cwd": str(outside)}, anchor_root=self.root)[0], None)
+        self.assertEqual(harness._resolve_hook_cwd({"cwd": "relative/dir"}, anchor_root=self.root)[0], None)
+        self.assertEqual(harness._resolve_hook_cwd({"cwd": str(self.root / "sub")}, anchor_root=self.root)[0], self.root / "sub")
+
+    def test_list_form_frontmatter_tools_cannot_hide_write(self) -> None:
+        self.write("agents/a.md", "---\nname: a\ndescription: d\ntools:\n  - Read, Write\n---\n")
+        self.write("agents/b.md", "---\nname: b\ndescription: d\ntools: [Read, Edit]\n---\n")
+        errs = "\n".join(pg.validate_repository_assets(self.root))
+        self.assertIn("agents/a.md: auditor must not grant Write", errs)
+        self.assertIn("agents/b.md: auditor must not grant Edit", errs)
+
+    def test_track_rejects_non_finite_confidence(self) -> None:
+        for bad in (float("nan"), float("inf"), -0.1, 1.5):
+            res = stamps_mod.cmd_track(type("A", (), {"track_class": "small_change", "confidence": bad})(), self.ctx())
+            self.assertFalse(res.ok, bad)
+
+    def test_security_scope_without_base_lists_all_tracked_files(self) -> None:
+        self.git("branch", "-m", "main", "work")
+        sc = stamps_mod.compute_security_scope(self.root, self.root / ".harness" / "state" / "work")
+        self.assertEqual((sc["mode"], sc["baseRef"]), ("full", ""))
+        self.assertIn("app.py", sc["changedFiles"])
+
+    def test_watchdog_env_is_clamped_below_hook_timeout(self) -> None:
+        payload = json.dumps(dict(GOLDEN_RUNTIME_FIXTURES["inputs"]["PreToolUse.Bash"], cwd=str(self.root)))
+        for raw in ("999", "-5", "abc"):
+            res = self.cli("hook", "pre-tool", stdin=payload, extra_env={"HARNESS_WATCHDOG_SEC": raw})
+            self.assertEqual(res.returncode, 0)
+            self.assertEqual(json.loads(res.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+        import harness  # noqa: PLC0415
+        self.assertLess(harness.WATCHDOG_MAX_SEC, 30)
+
+
 if __name__ == "__main__":
     unittest.main()
