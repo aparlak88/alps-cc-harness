@@ -743,5 +743,238 @@ class CommandGuardAndRefLockTests(_ProjectCase):
                 self.assertEqual(flags, set(cg.HARNESS_SUB_OPTS[name]))
 
 
+class ClaudeCodeHookTests(_ProjectCase):
+    """Görev 3: Claude Code envelopes (GOLDEN_RUNTIME_FIXTURES), file locks, PR lifecycle, Stop and the subagent lock."""
+
+    SID = "00000000-0000-4000-8000-000000000000"
+
+    def setUp(self) -> None:
+        super().setUp()
+        from harness_lib import hooks  # noqa: PLC0415
+        self.hooks = hooks
+
+    def evt(self, ws: Path, name: str, **extra: object) -> dict:
+        return {"session_id": self.SID, "transcript_path": "<t>", "cwd": str(ws), "permission_mode": "default", "effort": {"level": "medium"},
+                "model": "claude-opus-5-5", "hook_event_name": name, **extra}
+
+    def hook(self, ctx: "object", event: str, payload: dict) -> dict:
+        res = self.hooks.cmd_hook(type("A", (), {"event": event, "hook_payload": payload})(), ctx)
+        self.assertTrue(res.ok)
+        return json.loads(res.raw_stdout)
+
+    def pre(self, ctx: "object", ws: Path, tool: str, tool_input: dict, **extra: object) -> dict:
+        return self.hook(ctx, "pre-tool", self.evt(ws, "PreToolUse", tool_name=tool, tool_use_id="toolu_x", tool_input=tool_input, **extra))
+
+    @staticmethod
+    def decision(out: dict) -> str:
+        return (out.get("hookSpecificOutput") or {}).get("permissionDecision", "allow")
+
+    def test_session_start_split_envelope_installs_ref_lock_and_records_parent_model(self) -> None:
+        ws = self.project("ss")
+        ctx = self.ctx(ws)
+        out = self.hook(ctx, "session-start", {"session_id": self.SID, "cwd": str(ws), "hook_event_name": "SessionStart", "source": "startup", "model": "claude-sonnet-5-5"})
+        self.assertIsInstance(out["systemMessage"], str)
+        self.assertEqual(out["hookSpecificOutput"]["hookEventName"], "SessionStart")
+        self.assertLessEqual(len(out["hookSpecificOutput"]["additionalContext"].encode("utf-8")), self.hooks.SESSION_CONTEXT_MAX_BYTES)
+        self.assertIn("branch=main", out["hookSpecificOutput"]["additionalContext"])
+        self.assertTrue(state_mod.is_reference_transaction_installed(ws))
+        self.assertEqual(state_mod.load_conv_state(ws, self.SID)["parentModel"], "claude-sonnet-5-5")
+        cli = self.cli_hook(ws, "session-start", {"session_id": self.SID, "cwd": str(ws), "hook_event_name": "SessionStart", "source": "resume"})
+        self.assertEqual((cli.returncode, json.loads(cli.stdout)["hookSpecificOutput"]["hookEventName"]), (0, "SessionStart"))
+
+    def cli_hook(self, ws: Path, event: str, payload: object) -> subprocess.CompletedProcess:
+        env = {**os.environ, "CLAUDE_PROJECT_DIR": str(ws)}
+        stdin = payload if isinstance(payload, str) else json.dumps(payload)
+        return subprocess.run([sys.executable, str(CLI), "hook", event], input=stdin, capture_output=True, text=True, cwd=ws, env=env, timeout=60)
+
+    def test_write_edit_locks_on_harness_state_secrets_git_and_protected_branches(self) -> None:
+        """GLM F1 handover: Write/Edit can never touch .harness/state/** (track class switch, budget inflation)."""
+        ws = self.project("files", config='{"baseBranch":"release/v2","shield":{"autoQuiet":"off"}}')
+        git(ws, "switch", "-q", "-c", "feat/f")
+        ctx = self.ctx(ws)
+        stamps_mod.cmd_track(type("A", (), {"track_class": "small_change", "confidence": 0.9})(), ctx)
+        track = ws / ".harness" / "state" / "feat-f" / "track.json"
+        cases = [
+            ("Write", {"file_path": str(track), "content": '{"class":"full_project","maxNewFiles":999}'}, "HOOK-HARNESS-WRITE"),
+            ("Edit", {"file_path": str(track), "old_string": "small_change", "new_string": "quick_fix"}, "HOOK-HARNESS-WRITE"),
+            ("Edit", {"file_path": ".harness/state/feat-f/track.json", "old_string": "\"maxNetLoc\": 250", "new_string": "\"maxNetLoc\": 99999"}, "HOOK-HARNESS-WRITE"),
+            ("MultiEdit", {"file_path": str(track), "edits": [{"old_string": "a", "new_string": "b"}]}, "HOOK-HARNESS-WRITE"),
+            ("Write", {"file_path": str(ws / ".harness" / "state" / "feat-f" / "pr-review-pass.json"), "content": "{}"}, "HOOK-HARNESS-WRITE"),
+            ("Write", {"file_path": str(ws / ".harness" / "state" / "pr-audit-pending.json"), "content": "{}"}, "HOOK-HARNESS-WRITE"),
+            ("Write", {"file_path": str(ws / ".harness" / "config.json"), "content": "{}"}, "HOOK-HARNESS-WRITE"),
+            ("Write", {"file_path": str(ws / ".HARNESS" / "State" / "feat-f" / "track.json"), "content": "{}"}, "HOOK-HARNESS-WRITE"),
+            ("Read", {"file_path": str(ws / ".harness" / "secrets.env")}, "HOOK-SECRETS-ENV"),
+            ("Grep", {"pattern": "KEY", "path": str(ws / ".harness")}, "HOOK-SECRETS-ENV"),
+            ("Write", {"file_path": str(ws / ".git" / "hooks" / "reference-transaction"), "content": "exit 0"}, "direct_write_dot_git_refs_or_packed_refs"),
+            ("Edit", {"file_path": str(ws / ".git" / "config"), "old_string": "[core]", "new_string": "[core]\nhooksPath=/x"}, "direct_write_dot_git_refs_or_packed_refs"),
+            ("Write", {"file_path": "/etc/harness-outside.txt", "content": "x"}, "HOOK-WRITE-OUTSIDE-PROJECT"),
+            ("Write", {"file_path": str(ws / "src" / "app.ts"), "content": "const x = eval(input);\n"}, "HOOK-SEC-EVAL"),
+            ("Write", {"file_path": str(ws / "src" / "k.py"), "content": "-----BEGIN RSA PRIVATE KEY-----\n"}, "HOOK-SEC-PRIVATE-KEY"),
+        ]
+        for tool, tool_input, rule in cases:
+            with self.subTest(tool=tool, path=tool_input.get("file_path") or tool_input.get("path")):
+                out = self.pre(ctx, ws, tool, tool_input)
+                self.assertEqual(self.decision(out), "deny", out)
+                self.assertIn("Run: ", out["hookSpecificOutput"]["permissionDecisionReason"])
+        rule_ids = [m["ruleId"] for m in state_mod.read_metrics(ws) if m.get("kind") == "rule_hit"]
+        for _tool, _inp, rule in cases:
+            self.assertIn(rule, rule_ids)
+        self.assertEqual(self.decision(self.pre(ctx, ws, "Write", {"file_path": str(ws / "src" / "ok.py"), "content": "x = 1\n"})), "allow")
+        self.assertEqual(self.decision(self.pre(ctx, ws, "Write", {"file_path": str(ws / ".harness" / "logs" / "n.log"), "content": "x"})), "allow")
+        self.assertEqual(self.decision(self.pre(ctx, ws, "Write", {"file_path": str(Path.home() / ".claude" / "plans" / "p.md"), "content": "x"})), "allow")
+        self.assertEqual(self.decision(self.pre(ctx, ws, "Read", {"file_path": str(track)})), "allow")
+        self.assertEqual(self.decision(self.pre(ctx, ws, "Write", {"file_path": str(ws / "src" / "t.ts"), "content": "bypassSecurityTrustHtml(x)"})), "ask")
+        git(ws, "switch", "-q", "main")
+        ctx_main = self.ctx(ws)
+        self.assertEqual(self.decision(self.pre(ctx_main, ws, "Write", {"file_path": str(ws / "app.py"), "content": "x"})), "deny")
+        self.assertEqual(self.decision(self.pre(ctx_main, ws, "Write", {"file_path": str(ws / "docs" / "superpowers" / "specs" / "s.md"), "content": "x"})), "allow")
+        git(ws, "switch", "-q", "-c", "release/v2")
+        self.assertEqual(self.decision(self.pre(self.ctx(ws), ws, "Edit", {"file_path": str(ws / "README.md"), "old_string": "init", "new_string": "x"})), "deny")
+        evolved = "# Root\n\n<!-- HARNESS_EVOLVED_START -->\nAGR-001 keep\n<!-- HARNESS_EVOLVED_END -->\n"
+        (ws / "AGENTS.md").write_text(evolved, encoding="utf-8")
+        git(ws, "switch", "-q", "feat/f")
+        ctx = self.ctx(ws)
+        self.assertEqual(self.decision(self.pre(ctx, ws, "Edit", {"file_path": str(ws / "AGENTS.md"), "old_string": "AGR-001 keep", "new_string": "AGR-001 gone"})), "deny")
+        self.assertEqual(self.decision(self.pre(ctx, ws, "Edit", {"file_path": str(ws / "AGENTS.md"), "old_string": "# Root", "new_string": "# Root rules"})), "allow")
+        cli = self.cli_hook(ws, "pre-tool", self.evt(ws, "PreToolUse", tool_name="Write", tool_use_id="toolu_3", tool_input={"file_path": str(track), "content": "{}"}))
+        self.assertEqual(cli.returncode, 0)
+        self.assertEqual(json.loads(cli.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+        broken = self.cli_hook(ws, "pre-tool", "{not json")
+        self.assertEqual((broken.returncode, json.loads(broken.stdout)["hookSpecificOutput"]["permissionDecision"]), (0, "deny"))
+
+    def test_bash_envelopes_deny_ask_and_auto_quiet_updated_input(self) -> None:
+        ws = self.project("bash")
+        git(ws, "switch", "-q", "-c", "feat/b")
+        ctx = self.ctx(ws)
+        self.assertEqual(self.pre(ctx, ws, "Bash", {"command": "echo ORIGINAL", "description": "Echo ORIGINAL"}), {})
+        deny = self.pre(ctx, ws, "Bash", {"command": "git -c core.hooksPath=/dev/null commit -m x"})
+        self.assertEqual(deny["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(self.decision(self.pre(ctx, ws, "Bash", {"command": f"python3 {ctx.cli_path} review --kind pre-pr --reset-rounds"})), "ask")
+        quiet = self.pre(ctx, ws, "Bash", {"command": "pytest -q", "description": "Run tests", "timeout": 600000})
+        upd = quiet["hookSpecificOutput"]["updatedInput"]
+        self.assertEqual((quiet["hookSpecificOutput"]["permissionDecision"], upd["description"], upd["timeout"]), ("allow", "Run tests", 600000))
+        self.assertIn("quiet test -- pytest -q", upd["command"])
+        auditor = self.pre(ctx, ws, "Bash", {"command": "rm README.md"}, agent_type="alps-cc-harness:security-reviewer")
+        self.assertEqual(self.decision(auditor), "deny")
+        self.assertEqual(self.decision(self.pre(ctx, ws, "Write", {"file_path": str(ws / "x.py"), "content": "x"}, agent_type="pr-auditor")), "deny")
+
+    def test_gated_merge_pin_post_tool_audit_pending_and_stop_lock(self) -> None:
+        ws = self.project("life", config='{"shield":{"autoQuiet":"off"}}')
+        wt = self.tmp / "wt" / "feat-a"
+        git(ws, "worktree", "add", "-q", "-b", "feat/a", str(wt), "main")
+        (wt / "app.py").write_text("def run() -> int:\n    return 42\n", encoding="utf-8")
+        git(wt, "add", "app.py")
+        git(wt, "commit", "-q", "-m", "feat: add app")
+        self.stamp_ok(self.ctx(wt), wt, allow_files=["app.py"])
+        head = state_mod.get_head_oid(wt)
+        ctx = self.ctx(ws)
+        pre = self.pre(ctx, ws, "Bash", {"command": "git merge --ff-only feat/a"})
+        pinned = pre["hookSpecificOutput"]["updatedInput"]["command"]
+        self.assertEqual(pinned, f"git merge --ff-only {head}")
+        self.assertTrue((ws / ".harness" / "state" / "feat-a" / "pr-create-intent.json").is_file())
+        self.assertEqual(self.decision(self.pre(ctx, ws, "Bash", {"command": "git merge --ff-only feat/a", "run_in_background": True})), "deny")
+        git(ws, "merge", "-q", "--ff-only", head)
+        resp = {"stdout": "Fast-forward", "stderr": "", "interrupted": False, "isImage": False, "noOutputExpected": False}
+        self.assertEqual(self.hook(ctx, "post-tool", self.evt(ws, "PostToolUse", tool_name="Bash", tool_input={"command": pinned}, tool_response=resp)), {})
+        pend = state_mod.read_json_file(ws / ".harness" / "state" / "feat-a" / "pr-audit-pending.json")
+        self.assertEqual((pend["branch"], pend["mode"], pend["headOid"], pend["conversationId"]), ("feat/a", "local", head, self.SID))
+        self.assertFalse((ws / ".harness" / "state" / "feat-a" / "pr-create-intent.json").exists())
+        stop = self.evt(ws, "Stop", stop_hook_active=False, last_assistant_message="done", background_tasks=[], session_crons=[])
+        self.assertEqual(self.hook(ctx, "stop", stop)["decision"], "block")
+        self.assertEqual(self.hook(ctx, "stop", {**stop, "stop_hook_active": True})["decision"], "block")
+        self.assertEqual(self.hook(ctx, "stop", {**stop, "stop_hook_active": True}), {})
+        self.assertEqual(self.hook(ctx, "stop", {**stop, "session_id": "other"}), {})
+        pend["stopRetries"] = 0
+        state_mod.atomic_write_json(ws / ".harness" / "state" / "feat-a", "pr-audit-pending.json", pend)
+        agent = self.pre(ctx, ws, "Agent", {"description": "audit", "prompt": "Audit the PR", "subagent_type": "alps-cc-harness:pr-auditor"})
+        self.assertEqual(agent["hookSpecificOutput"]["updatedInput"]["effort"], "high")
+        self.assertEqual(self.hook(ctx, "stop", stop), {})
+        self.assertFalse(stamps_mod.verify_pr_stamps(self.ctx(wt)).ok)
+
+    def test_pr_create_failure_drops_intent_and_install_output_is_compacted(self) -> None:
+        ws = self.project("post")
+        git(ws, "switch", "-q", "-c", "feat/p")
+        ctx = self.ctx(ws)
+        sdir = ws / ".harness" / "state" / "feat-p"
+        state_mod.atomic_write_json(sdir, "pr-create-intent.json", {"branch": "feat/p", "headOid": state_mod.get_head_oid(ws), "codeTreeSha": "x", "mode": "remote", "conversationId": self.SID, "timestamp": "t"})
+        fail = self.evt(ws, "PostToolUseFailure", tool_name="Bash", tool_input={"command": "gh pr create --fill"}, error="Exit code 1\nno remote", is_interrupt=False)
+        self.assertEqual(self.hook(ctx, "post-tool-failure", fail), {})
+        self.assertFalse((sdir / "pr-create-intent.json").exists())
+        ok = self.evt(ws, "PostToolUse", tool_name="Bash", tool_input={"command": "gh pr create --fill"},
+                      tool_response={"stdout": "https://github.com/o/r/pull/7\n", "stderr": "", "interrupted": False, "isImage": False, "noOutputExpected": False})
+        self.assertEqual(self.hook(ctx, "post-tool", ok), {})
+        self.assertEqual(state_mod.read_json_file(sdir / "pr-audit-pending.json")["prUrl"], "https://github.com/o/r/pull/7")
+        npm = self.evt(ws, "PostToolUse", tool_name="Bash", tool_input={"command": "npm ci"},
+                       tool_response={"stdout": "added 900 packages\n" * 50, "stderr": "", "interrupted": False, "isImage": False, "noOutputExpected": False})
+        upd = self.hook(ctx, "post-tool", npm)["hookSpecificOutput"]["updatedToolOutput"]
+        self.assertIsInstance(upd, dict)
+        self.assertEqual((set(upd), upd["stdout"]), ({"stdout", "stderr", "interrupted", "isImage", "noOutputExpected"}, "OK (npm ci)"))
+
+    def test_subagent_model_effort_lock_tier_header_and_workflow_models(self) -> None:
+        ws = self.project("agents")
+        git(ws, "switch", "-q", "-c", "feat/s")
+        ctx = self.ctx(ws)
+        base = {"description": "do x", "subagent_type": "general-purpose", "run_in_background": False}
+        out = self.pre(ctx, ws, "Agent", {**base, "prompt": "[TIER: bounded_execution] implement", "model": "haiku"})
+        upd = out["hookSpecificOutput"]["updatedInput"]
+        self.assertEqual((upd["model"], upd["effort"]), ("opus", "medium"))
+        self.assertTrue(upd["prompt"].startswith("[EFFORT_PROFILE: MEDIUM"))
+        self.assertEqual(self.pre(ctx, ws, "Agent", {**base, "prompt": "[TIER: bounded_execution] x"}, model="claude-sonnet-5-5")["hookSpecificOutput"]["updatedInput"].get("model"), None)
+        self.assertEqual(self.pre(ctx, ws, "Agent", {**base, "prompt": "[TIER: trivial_lookup] x"})["hookSpecificOutput"]["updatedInput"]["model"], "haiku")
+        once = self.pre(ctx, ws, "Agent", {**base, "prompt": "[EFFORT_PROFILE: LOW] [TIER: trivial_lookup] x"})["hookSpecificOutput"]["updatedInput"]["prompt"]
+        self.assertEqual(once.count("[EFFORT_PROFILE:"), 1)
+        for bad in ({**base, "prompt": "no tier"}, {**base, "prompt": "[TIER: galaxy_brain] x"}, {**base, "prompt": "[TIER: trivial_lookup] x", "model": "fable"}):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.decision(self.pre(ctx, ws, "Agent", bad)), "deny")
+        sec = self.pre(ctx, ws, "Agent", {**base, "subagent_type": "alps-cc-harness:security-reviewer", "prompt": "review"})["hookSpecificOutput"]["updatedInput"]
+        self.assertEqual(sec["effort"], "max")
+        canon = self.pre(ctx, ws, "Agent", {**base, "subagent_type": "canon-auditor", "prompt": "[TIER: trivial_lookup] audit"})["hookSpecificOutput"]["updatedInput"]
+        self.assertEqual(canon["effort"], "high")
+        state_mod.atomic_write_json(ctx.branch_state_dir, "pr-review-pass.json", {"verdict": "PASS"})
+        self.assertIn("[AUDIT_MODE: HYBRID]", self.pre(ctx, ws, "Agent", {**base, "subagent_type": "pr-auditor", "prompt": "audit"})["hookSpecificOutput"]["updatedInput"]["prompt"])
+        econ = self.project("econ", config='{"routingProfile":"economy"}')
+        self.assertEqual(self.pre(self.ctx(econ), econ, "Agent", {**base, "prompt": "[TIER: bounded_execution] x"})["hookSpecificOutput"]["updatedInput"]["model"], "sonnet")
+        self.assertEqual(self.decision(self.pre(ctx, ws, "Workflow", {"script": "agent({model: 'gpt-9'})"})), "deny")
+        self.assertEqual(self.decision(self.pre(ctx, ws, "Workflow", {"script": "agent({model: 'sonnet'})"})), "allow")
+        self.assertEqual(self.decision(self.pre(ctx, ws, "Workflow", {"scriptPath": str(ws / "missing.js")})), "deny")
+        self.assertEqual(self.decision(self.pre(ctx, ws, "mcp__context7__query-docs", {})), "allow")
+        self.assertEqual(self.decision(self.pre(ctx, ws, "mcp__plugin_alps-cc-harness_alps-jev__jev_ask", {})), "allow")
+        self.assertEqual(self.decision(self.pre(ctx, ws, "mcp__github__merge_pull_request", {})), "ask")
+        self.assertEqual(self.pre(ctx, ws, "Glob", {"pattern": "**/*.py"}), {})
+
+    def test_routing_table_matches_v1_core(self) -> None:
+        v1_core = REPO_ROOT / "scripts" / "lib" / "harness_core.py"
+        if not v1_core.is_file():
+            self.skipTest("v1 core removed (Faz 5)")
+        import importlib.util  # noqa: PLC0415
+        spec = importlib.util.spec_from_file_location("_v1_harness_core", v1_core)
+        v1 = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(v1)
+        self.assertEqual(self.hooks.ROUTING_TABLE, v1.ROUTING_TABLE)
+        self.assertEqual(self.hooks.EFFORT_PROFILE_HEADERS, v1.EFFORT_PROFILE_HEADERS)
+        self.assertEqual(self.hooks.TIER_DEFAULT_EFFORT, v1.TIER_DEFAULT_EFFORT)
+        for parent in ("", "claude-opus-5-5", "claude-sonnet-5-5", "opusplan", "claude-haiku-5-5", "claude-fable-5-2", "custom-x"):
+            for tier in self.hooks.ROUTING_TABLE:
+                for eff in ("", "LOW", "MAX"):
+                    for prof in ("quality", "economy"):
+                        self.assertEqual(self.hooks.resolve_subagent_model(parent, tier, eff, prof), v1.resolve_subagent_model(parent, tier, eff, prof))
+
+    def test_jit_platform_contract_injected_once_and_skipped_on_denied_calls(self) -> None:
+        import dataclasses  # noqa: PLC0415
+        ws = self.project("jit")
+        git(ws, "switch", "-q", "-c", "feat/j")
+        plug = self.tmp / "plug"
+        ref = plug / "skills" / "spec-governance" / "references"
+        ref.mkdir(parents=True)
+        (ref / "platform-contracts.md").write_text("<!-- JIT_START:dotnet -->\nDOTNET RULES\n<!-- JIT_END:dotnet -->\n", encoding="utf-8")
+        ctx = dataclasses.replace(self.ctx(ws), plugin_root=plug)
+        denied = self.pre(ctx, ws, "Write", {"file_path": str(ws / "A.cs"), "content": "var q = \"SELECT * FROM t WHERE id=\" + id;"})
+        self.assertEqual(self.decision(denied), "deny")
+        self.assertNotIn("additionalContext", denied["hookSpecificOutput"])
+        first = self.pre(ctx, ws, "Read", {"file_path": str(ws / "A.cs")})
+        self.assertEqual(first["hookSpecificOutput"]["additionalContext"], "DOTNET RULES")
+        self.assertEqual(self.pre(ctx, ws, "Edit", {"file_path": str(ws / "B.cs"), "old_string": "", "new_string": "class B {}"}), {})
+
+
 if __name__ == "__main__":
     unittest.main()
