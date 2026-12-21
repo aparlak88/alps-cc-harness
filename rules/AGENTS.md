@@ -1,71 +1,38 @@
-# Alps CC Harness — Universal Orchestration Contract
+# Alps CC Harness
 
-Wraps `superpowers` with `hooks.json` gates, `jev`, Clean Architecture, rot guards. No `${CLAUDE_PLUGIN_ROOT}` in shell: use the SessionStart `Harness scripts:` path for `"${CLAUDE_PLUGIN_ROOT}"/scripts`.
+Project-scoped; run gates via the SessionStart `cli` (`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py" <cmd>`).
 
-## 1. Session Intake, `jev` Routing & Two-Phase `opusplan` (`harness-orchestrator`)
-- Classify via `jev_classify` (`act_above: 0.80`):
-  - `quick_fix`: `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh quick-fix` (`track.json` exempts Pre-PR/Walkthrough; late registration `ask`s); skip Spec, micro `allowedFiles`, surgical TDD.
-  - `bug_investigation`: `superpowers:systematic-debugging` -> root-cause plan -> TDD (+ `docs/canon/lessons.md`).
-  - `small_change`: Plan (`<= 5` tasks; skip Spec unless trade-offs exist) -> SDD/inline TDD.
-  - `full_project`: `superpowers:brainstorming` -> Spec -> `superpowers:writing-plans` -> SDD/inline execution.
-  - `pr_review`: `review-pr` (`pr-auditor`). *(If `< 0.80`, default to `brainstorming`.)*
-- **Two-Phase `opusplan` (Opus Planner in plan mode ↔ Sonnet Executor):**
-  - **Planner:** `jev_classify`, research, `jev_check` (`ADR` options), `context7`, `AskUserQuestion`; hand off via `ExitPlanMode` + `Re-plan if:`.
-  - **Executor:** Branch/worktree, Spec/Plan/code, `stamp-gate.sh`, `run-quiet.sh`, PR gates; `EnterPlanMode` on failures/gaps.
-- **Zero-Fallback:** `jev` (`TYPESAFE_API_KEY`) is mandatory; if unreachable, **STOP** and run `"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh`.
+## 1. Intake & Parallel Phases
+- **Capsule:** When `.harness/state/<slug>/{phase-brief.md,track.json}` exist:
+  - Read `phase-brief.md` first; skip `jev_classify` and `spec-governance`.
+  - Touch ONLY `modifyFiles` and `createFiles`.
+- **Intake (`harness-orchestrator`):**
+  - `jev_classify` (`act_above: 0.80`; `< 0.80` -> `full_project`); stamp `track --class <track>` (`quick-fix` for `quick_fix`).
+  - If `jev` fails, STOP & run `doctor`.
+- **Plan (`spec-governance`, `superpowers:writing-plans`):** `Plan -> Fazlar (Faz 0..N) -> Görevler (Görev 1..K)`.
+  - No sub-phases (`Faz 1A`, `Phase 1.1` rejected by `validate-plan`).
+  - Multi-phase: `Faz 0` -> merge -> `init-worktrees`.
+  - Commit per green **Görev**; one PR per **Faz**.
 
-## 2. Branch & Worktree Isolation
-- Never edit/commit/merge/push on `main`/`master`/`trunk` (`pre-edit-guard.sh` & `pre-command-guard.sh` deny); switch to `superpowers:using-git-worktrees` or `feat/*`/`fix/*` first.
+## 2. Branch Lock & State Guard
+- **Protected `main|master|trunk`:** No prod edits or direct ref moves (`reference-transaction` + `PreToolUse` deny).
+  - Advance `main` only via stamped PR merge, `git merge --ff-only` or `git pull --ff-only`.
+  - Exceptions: `/AGENTS.md`, `PRODUCT.md`, `DESIGN.md`, `docs/superpowers/specs/*`, `docs/canon/*`.
+- **State:** Never read `.harness/secrets.env` or write `.harness/{config.json,state/**,evolution.jsonl,mutation.json}` via `Read`/`Write`/`Edit`/`Bash`.
+- **Local:** Never stage `.harness/` or `docs/{canon,superpowers,walkthroughs,parking-lot.md}`.
+- **Root `/AGENTS.md`:** Keep `<!-- HARNESS_EVOLVED_START/END -->` (`sha256`-locked); evolve `AGR-<NNN>` via `evolve`.
 
-## 3. Dependency Version Governance (`dependency-versions` + `context7`)
-- **Brownfield:** Read lockfiles/manifests & Spec `Global Constraints`; preserve locked major/minor versions.
-- **Greenfield:** Verify latest stable via `context7`, record in `Global Constraints`, run `stamp-gate.sh context7 --package "<pkg>" --version "<ver>" --source locked|greenfield-latest`.
+## 3. Anti-Bloat, Architecture & Packages
+- **Anti-Bloat:** `modifyFiles` default; justify `createFiles`; no `*Helper`/`*Utils`/`*Wrapper` or `part1`/`bridge` files; honor file/LOC caps.
+- **Layers:** Co-locate `Command/Query+Validator+Handler+Result` & `Aggregate+VOs` (`<= ~300` LOC).
+  - Inward deps (`Domain` pure); Rule of Three; park debt in `docs/parking-lot.md`.
+- **Packages:** Keep lockfiles; stamp `context7 --package <p> --version <v> --source locked|greenfield-latest`.
 
-## 4. Architectural Trade-Off Protocol (`architecture-tradeoffs`)
-- Before finalizing Spec (`jev_check >= 0.65`), present **2–3 options** (pros/cons + YAGNI pick) in Spec `## Architectural Decisions (ADR)`.
-
-## 5. Three-Part Domain Canon (`domain-canon`)
-- **`docs/canon/glossary.md`:** Canonical English identifiers in Specs, Plans, code, docstrings; forbidden aliases block merge.
-- **`docs/canon/flows.md`:** Preserve ordered step contracts/invariants unless approved.
-- **`docs/canon/lessons.md`:** Pre-screen via `jev_triage`/`jev_ask` (`>= 0.50`); record non-obvious root causes only.
-
-## 6. Proportionality, Scope Lock & Anti-Overengineering
-- **Boundary Over Ceremony:** Keep deps inward (`Domain` free of outer/ORM/UI/SDK deps), no pass-through layers.
-- **Rule of Three:** No single-use `IFooHelper`, `AbstractBase`, `Factory`, or speculative flags before 3 uses.
-- **Scope Lock:** Declare Plan budget, abstraction rationale, `Out-of-Scope` (`jev_ask`), edit only `allowedFiles`, log extras in `docs/parking-lot.md` (`entropy-sweep`).
-
-## 7. Hybrid `jev`, Model/Effort Routing & `Workflow`
-- **Tiers:** `Agent` `model` and `Workflow` script `model:` accept `inherit|haiku|sonnet|opus`. Others denied: unsupported parent: `inherit` -> `opus`.
-- **Fixed** (`alps-cc-harness:<name>`): `security-reviewer` (on-demand, `MAX`), `pr-auditor` (`HIGH`-`MAX`) -> `inherit`|`opus`.
-- **Dynamic (`general-purpose`, `Explore`, `Plan`, `canon-auditor` [on-demand], custom):** Score via `jev_classify`/`jev_score` (`>= 0.75`), register `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh dispatch --role "<Role>" --type "<TypeName>" --tier "<tier>" [--effort LOW|MEDIUM|HIGH|XHIGH|MAX]` (effort -> `low|medium|high|xhigh|max`):
-
-  | Tier by parent | opus / custom | sonnet | opusplan | haiku / unset |
-  |-|-|-|-|-|
-  | `trivial_lookup` (`LOW`) | `haiku` | `haiku` | `haiku` | `haiku` |
-  | `bounded_execution` (`MEDIUM`/`XHIGH`) | `opus` | `inherit` | `inherit` | `sonnet` |
-  | `multi_module_integration` (`HIGH`; `canon-auditor` floor) | `inherit` | `opus` | `opus` | `opus` |
-  | `critical_architecture_or_audit` (`MAX`) | `inherit` | `opus` | `opus` | `opus` |
-- **Guard (`Agent|Workflow`):** locks model/effort via `updatedInput`. `HARNESS_ROUTING_PROFILE=economy` (default `quality`): opus/custom + `bounded_execution` -> `sonnet`.
-
-## 8. Context Window Shield (`run-quiet.sh` & `mobile-logs.sh`)
-- Wrap noisy build/test/lint in `"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh <label> -- <cmd...>` (1-line summary; log `.harness/logs/last.log`).
-- Replace `adb logcat`/`xcrun simctl ... log stream` with `"${CLAUDE_PLUGIN_ROOT}"/scripts/mobile-logs.sh --platform ios|android`.
-
-## 9. Bilingual & Mandatory Glossary Standard
-- **English Code:** Code, identifiers, docstrings (`XMLDoc`, `TSDoc`, `Swift DocC`, `KDoc`), fitness checks (`REMEDIATION: ...`) MUST be English matching `docs/canon/glossary.md` (tests exempt).
-- **Turkish Docs & Glossary:** Only `README.md` & `docs/**/*.md` (Specs, Plans, `docs/walkthroughs/*.md`, `docs/canon/{flows,lessons}.md`) default to Turkish and MUST end with non-empty `## Teknik Terimler Sözlüğü` (`## Technical Glossary`); `docs/canon/glossary.md`, `docs/parking-lot.md`, `PRODUCT.md`, `DESIGN.md`, and `.impeccable/**` are exempt.
-
-## 10. Unified Pre-PR CLI (`agy -p`), UI (`impeccable`) & Single-Pass Post-PR Gates
-- **External CLI (`stamp-gate.sh review --kind spec-plan|pre-pr`):** Primary `agy -p` (`gemini-4-neon-medium`/`medium`; per review `HARNESS_AGY_{MODEL,EFFORT}_<KIND>`, e.g. `gemini-4-carbon-high`), 2-round `full`->`regression`. On `exit 42`, report `reason` and `AskUserQuestion` whether to use OpenRouter; if yes re-run it with `--provider openrouter` (model from `HARNESS_OPENROUTER_MODEL_SPEC_PLAN`/`_PRE_PR`/`_TDD`, key `OPENROUTER_API_KEY`; the harness never picks a model), on no STOP and report. Manual `PASS`/`--reset-rounds`/`--circuit-breaker-override`/`--llm-report` triggers `ask`.
-- **Before `gh pr create` (`pre-pr-readiness`):** Skip (2),(3),(4),(6) when `track.json == "quick_fix"`; else cheap gates first, mutation last:
-  1. `run-quiet.sh` build/test/fitness (+ `playwright-e2e`/`mobile-logs.sh`).
-  2. Conditional UI: if UI changed & `impeccable` installed, `stamp-gate.sh ui` -> `ui-pass.json` (`DO_NOT_TRACK=1`, `IMPECCABLE_LIVE_COPY_AGENT=chat|off`).
-  3. Unified 2-round Pre-PR: `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --auto-stamp` (Canon/Clean Arch, 7-Surface Security, TDD). Round 1 `PASS` -> `pr-review-pass.json`; `FAIL` -> 1 batch fix + commit -> Round 2 regression-only; Round 2 `FAIL`/3 errors -> `exit 43` (STOP).
-  4. Mutation gate (warns w/o Pre-PR): `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh mutation --auto-stamp [--threshold N] [--full]` -> `mutation.json` (`pass`/`skipped`+reason). Code change -> incremental; test-only keeps it; `--full` = full. `FAIL` -> 1 test fix; 2nd `FAIL`/3 errors -> `exit 43` (STOP). `needs_llm` -> 5-10 mutants via `--llm-report` (`ask`). Single-HTML (`index.html`): stamps `skipped`; add `os.tmpdir()` `tests/mutation-fitness.test.*`.
-  5. Retro (`harness-retro`): `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh retro [--last N] [--out FILE]` prints PROPOSED changes only; NEVER auto-edit `hooks.json`/guards/rules; `AskUserQuestion` first.
-  6. Post-freeze: prune resolved `docs/parking-lot.md`; only if `HARNESS_WALKTHROUGH=on` (settings `env`; default off) write `docs/walkthroughs/YYYY-MM-DD-<topic>.md` (`>= 2` `mermaid`, `## Dosya Bazlı Değişiklik Analizi` *Ne*/*Neden* per diff file, glossary).
-  7. `stamp-gate.sh verify-pr-stamps` (test-only drift = valid) + clean `git status` -> `gh pr create`.
-- **Post-PR (`review-pr`):** `stop-gate.sh` holds exit until **single-pass** `pr-auditor` finishes (Walkthrough `N/A` if off/`quick_fix`) & runs `stamp-gate.sh clear-pr-audit` (<= 1 fix commit + push; no re-loop).
-
-## 11. Local-Only Harness Outputs
-- `docs/superpowers/{specs,plans}/`, `docs/walkthroughs/`, `docs/canon/`, `docs/parking-lot.md` and `.harness/` are never `git add`ed or committed (`pre-command-guard.sh` denies it).
+## 4. JIT, Shield, Subagents & PR Gates
+- **JIT & Shield:** `PreToolUse` (`Read|Write|Edit`) injects `dotnet|android|angular|ios` slices; `Bash` builds/tests run via `quiet`, device logs via `mobile-logs`.
+- **Subagents & `jev`:** Prefix `Agent`/`Workflow` with `[TIER: trivial_lookup|bounded_execution|multi_module_integration|critical_architecture_or_audit]`; guard locks `model`/`effort`. Batch findings in 1 `jev_ask` (`jev_triage` only `> 8` files).
+- **Standards:** English code, `docs/canon/glossary.md` (`0` `forbiddenAliases`), boundary docstrings (no parrot), `REMEDIATION:` checks; `glossary`/`walkthrough` default `"off"`.
+- **Gates (`pre-pr-readiness`, `review-pr`):**
+  - `quick_fix` (`0` new, `<= 80` LOC): green `quiet` tests.
+  - Others: `pre-pr-run` (cross-family `agy_cli` -> `openrouter`; `exit 42` none ready, `exit 43` breaker) + UI-diff `ui` + `verify-pr-stamps`.
+  - `Stop`: single-pass `pr-auditor` + `clear-pr-audit` (`--dimensions` on `CHANGES_REQUESTED`).
