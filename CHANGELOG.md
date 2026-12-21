@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.0.0
+
+The v2 engine is live: one stdlib-only Python CLI (`scripts/harness.py` + `scripts/harness_lib/`) replaces the v1 bash hooks, the stamp-gate router and the background daemon. No pip dependencies, no `.sh` wrappers, no daemon, no writes outside the project.
+
+### Migration from 1.x
+- **Hooks:** every Claude Code event runs `python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py" hook <event>` (`session-start`, `pre-tool`, `post-tool`, `post-tool-failure`, `stop`). `PreToolUse` now also covers `Read|Grep|MultiEdit|NotebookEdit` and `mcp__*` tools (read-only `alps-jev`/`context7` tools are allowed, other MCP tools ask). `PostToolUse` runs for every tool.
+- **Removed:** `sidecars/` (daemon), `scripts/hooks/`, `scripts/lib/`, `scripts/*.sh` (`stamp-gate.sh`, `harness-doctor.sh`, `run-quiet.sh`, `mobile-logs.sh`) and the bash test suite. The old command names are still recognised by the command guard. Use `harness.py <subcommand>` (`doctor`, `quiet`, `mobile-logs`, `track`, `review`, `pre-pr-run`, ...). `dispatch`, `tdd` and `canon-pass` are gone.
+- **MCP:** the plugin now starts the project-scoped launcher `scripts/run-jev-mcp.py` as server `alps-jev` (child command: `HARNESS_JEV_MCP_CMD`, else `jev-mcp` on PATH, else `npx -y jev-mcp`; `TYPESAFE_API_KEY` comes from `.harness/secrets.env`). The `graphify` MCP entry is removed; an installed `graphify` CLI is still used when `graphify-out/` exists.
+- **Review providers:** `doctor` needs at least one ready provider. `openrouter` is ready when `OPENROUTER_API_KEY` is set in `.harness/secrets.env` or the environment. The check cannot see keys added by an egress proxy, so behind a credential-injecting proxy (for example a Claude Code cloud environment) put a placeholder such as `OPENROUTER_API_KEY=dummy` in `.harness/secrets.env`; the proxy replaces it on the wire.
+- **Review lock:** `--effort` is not a provider override. Like `--provider`, `--model` and `--max-rounds`, it is frozen once round 1 of a review cycle is recorded (`effort-locked-mid-cycle:use-reset-rounds`); only provider/model drift asks for approval in `PreToolUse`.
+- **Protected refs:** the git `reference-transaction` hook enforces fast-forward-only moves of `main`/`master`/`trunk`. A configured `baseBranch` (for example `release/v2`) is protected by the command guard (push, update-ref, rebase, reset, merge), not by the git hook; keep server-side branch protection for it.
+- **Self-hosting:** in the plugin repo itself the root `/AGENTS.md` must be git-ignored (`harness.py doctor --fix --only gitignore`); `doctor --fix --only agents-md` creates it.
+- **CI:** the `test` and `test-macos` jobs run `python3 -m unittest discover -s tests -v`; shellcheck and the bash suite are gone.
+
+### Acceptance (AGY SPEC §11, Claude Code edition)
+Certified by `tests/test_e2e_self_hosting.py` on this release:
+- No writes outside the project (`sys.addaudithook`) during SessionStart, 80 `PreToolUse` calls, `PostToolUse`, `Stop` and `doctor`.
+- `tools/list` 2,548 bytes (limit 3,500); `rules/AGENTS.md` 3,057 bytes (limit 3,072); fixed context ~2,780 tokens (limit 8,000).
+- `validate-plan --plan PLAN.md --check-assets` is `OK`; production `nanoFileCount` is 0; 15,636 tracked lines (limit 17,500).
+- `PreToolUse` handler p95 ~18 ms (limit 100 ms, no daemon). A full hook process, including interpreter start-up and imports, measured ~110 ms p50 / ~130 ms p95 in a Linux container.
+
 ## 1.2.0
 
 ### Changed - walkthrough is opt-in (`HARNESS_WALKTHROUGH`)
