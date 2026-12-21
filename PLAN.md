@@ -163,7 +163,7 @@ flowchart LR
 
 ### Görev 3: Dondurulmuş Kontrat Yüzeyi ve CLI Yönlendiricisi
 - **Kapsam:** AGY `harness_lib/{__init__,config,state,stamps}.py` temel alınarak:
-  - `__init__.py`: `COMMANDS` tembel tablosu, 14 `STAMP_SCHEMAS`, `METRIC_SCHEMAS` (`rule_hit`, `hook_latency_ms`, `token_ledger`, `code_footprint`), çıkış kodları `42/43` (`44` yok), `TOOL_NAMES = Bash/Read/Write/Edit/Agent/Workflow`, `PLATFORM_IDS`, `JIT_START/END` dilbilgisi, `VERDICT_SCHEMA`.
+  - `__init__.py`: `COMMANDS` tembel tablosu, 11 `STAMP_SCHEMAS` (AGY'nin 14 şemasından `exit 44` akışına ait `agent-step`/`workflow-verdict`/`workflow-executed` taşınmaz), `METRIC_SCHEMAS` (`rule_hit`, `hook_latency_ms`, `token_ledger`, `code_footprint`), çıkış kodları `42/43` (`44` yok), `TOOL_NAMES = Bash/Read/Write/Edit/Agent/Workflow`, `PLATFORM_IDS`, `JIT_START/END` dilbilgisi, `VERDICT_SCHEMA`.
   - `config.py`: SPEC §3.1 şeması; `review.providers = ["agy_cli", "openrouter"]`, `review.agyModels{spec-plan,pre-pr,tdd}`, `review.agyEfforts{...}`; v1 `HARNESS_AGY_MODEL_*`/`HARNESS_OPENROUTER_MODEL_*`/`HARNESS_ROUTING_PROFILE`/`HARNESS_WALKTHROUGH` env eşlemesi; `HARNESS_MAX_REVIEW_ROUNDS` yalnız düşürür.
   - `state.py`: worktree çözümü, `codeTreeSha`/`securityTreeSha`, `split_agents_md()`, oturum durumu (`session_id` anahtarlı), `append_metric()`, `reference-transaction` kurucusu, `detect_merged_lifecycles()`.
   - `stamps.py`: SPEC §10 damga komutları; iş sınıfı bütçeleri (`quick_fix` `0` yeni / `<= 80` LOC — v1'deki sınırsız muafiyet kapanır).
