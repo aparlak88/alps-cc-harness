@@ -1,5 +1,39 @@
 # Changelog
 
+## Unreleased
+
+### Fixed - `exclude` now narrows the mutation scope (all profiles)
+- `exclude` in `.harness/mutation.json` used to reach only the `{exclude:--mutate}` placeholder, verbatim: `["tests", "Migrations"]` became `--mutate tests --mutate Migrations` (positive patterns, so nothing was excluded), and the changed-file list was never filtered. EF migration files, their `.Designer.cs` and the model snapshot were mutated.
+- Entries are now normalized and applied **before** the run plan, so they work for every profile (Stryker, PIT, muter, mutmut, go-mutesting, cargo-mutants), not only `dotnet-stryker`:
+  - a bare name (`"Migrations"`, `"tests"`) matches that directory or file name at any depth;
+  - a glob or sub-path (`"**/Migrations/**"`, `"Persistence/*.cs"`) matches as a path suffix;
+  - a leading `!` (Stryker style, as the bundled dotnet profile writes it) is accepted and means the same;
+  - `..` or absolute entries are a config error (exit 2, no counter consumed).
+- Excluded files leave `changedFiles`, the unit file lists, `rerunFiles` and `fileResults`; Stryker additionally gets `--mutate '!**/Migrations/**'` (belt and braces). `--dry-run` lists them under `excludedFiles` with the matching pattern.
+- Generated sources are always excluded: `*.Designer.cs`, `*.g.cs`, `*.g.i.cs`, `*.generated.cs`, `*.AssemblyInfo.cs`, `*.pb.go`, `*_pb2.py`, `*_pb2_grpc.py`, `*.g.dart`, `*.freezed.dart`.
+- Changing `exclude` changes `configHash`, so the next run is full once.
+
+### Added - content-based carry-over (split phases, rebase, amend)
+- When the same-branch base cannot be used (no approval yet on this branch, `stamp commit … is not an ancestor of HEAD` after rebase/amend, another branch's approval), the gate no longer goes straight to a full run. It looks at the verified tool-mode `PASS` approvals of **every** branch in `.harness/state/*/mutation.json` (this branch first, then newest; at most 8) and reuses a per-file result when:
+  - `configHash` is the same;
+  - the files of the result are byte-identical between the approval's `headOid` and HEAD (git blob equality: the content hash; the two trees are compared directly, no ancestry needed);
+  - no in-scope build/config file changed between the two, and the result's group lost no test or production file (same rules as the same-branch mode);
+  - every file of the result is still a mutation target (multi-file results are never split).
+- Everything else is re-run. The stamp records `incremental.source: "content"`, `contentSources` (branch, `headOid`, reused entries) and `contentFallbackReason` (why the same-branch base was not usable).
+- Effect: after phase A (`1F-2a`) is squash-merged, the stacked branch B (`1F-2b`) mutates only B's files; A's files are `carried`. A rebase that changed none of the mutated files re-stamps with `runKind: "carried"` and no tool run; `verify-pr-stamps` then passes because the new stamp is bound to the current tree. `--full` still forces a full run.
+- Why the approvals and not a separate cache: each branch's latest approval already holds complete per-file results for its final content, is protected by the command guard and is bound to its commit (`codeTreeSha` of `headOid`). Approvals already on disk count, so the first run after upgrading benefits too. The approval's commit must still exist locally (it does after a rebase or squash merge until `git gc` prunes it).
+- Why tests are not part of the key: the same-branch mode already treats added/modified tests as harmless and deleted tests as group re-runs. A test-project hash in the key would invalidate every result as soon as a branch adds a test to a shared test project, which is what every phase does.
+
+### Changed - build/config drift is scoped to the profile root
+- A build/config change (anything that is not source, test or documentation) triggers a full run only when it is under the profile `root` or directly in one of its ancestor directories (repo-level `Directory.Build.props`, `Directory.Packages.props`, `global.json`, `nuget.config`, a root `package.json`, which the build reads from parent directories). Sibling trees such as `frontend/`, `.github/` or `docker/` no longer force a full backend run. Without `root` nothing changes.
+
+### Docs - test project cost (`dotnet-stryker`)
+Ordering `testProjects` ("fast projects first, skip the rest once a mutant is killed") is **not** implemented: Stryker.NET does that per mutant already, and a staged harness-side run could not be verified without a real Stryker.
+- `coverage-analysis` (default `perTest`) runs each mutant only against the tests that cover it; mutants no test covers become `NoCoverage` without starting any test. Keep the default; `off` runs every test for every mutant.
+- Bail is on by default: a mutant's test run stops at the first failing test. Do not pass `--disable-bail` in the gate.
+- `--test-case-filter` (`dotnet test --filter` syntax) limits which tests run at all, e.g. to keep slow container tests out of a group whose unit tests already cover it: `"groupRun": "dotnet stryker {project:--project} {test_project:--test-project} {repeat:--mutate} {exclude:--mutate} --test-case-filter 'Category!=Container' --reporter json --output {output}"`. A filtered-out test kills no mutant, so only exclude tests the unit suite fully replaces, and note that changing `groupRun` changes `configHash` (one full run).
+- Split groups by test cost: put modules whose logic is unit-testable in a group with only `tests/Unit/Unit.csproj`, and give the Integration/Api projects only to groups that really need them (persistence, endpoints). Container start-up then happens only for those units.
+
 ## 2.0.0
 
 The v2 engine is live: one stdlib-only Python CLI (`scripts/harness.py` + `scripts/harness_lib/`) replaces the v1 bash hooks, the stamp-gate router and the background daemon. No pip dependencies, no `.sh` wrappers, no daemon, no writes outside the project.
