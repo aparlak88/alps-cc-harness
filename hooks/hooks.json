@@ -1,70 +1,22 @@
 {
   "hooks": {
     "SessionStart": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks/session-start.sh",
-            "timeout": 15
-          }
-        ]
-      }
+      {"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/harness.py\" hook session-start", "timeout": 30}]}
     ],
     "PreToolUse": [
       {
-        "matcher": "Write|Edit",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks/pre-edit-guard.sh",
-            "timeout": 15
-          }
-        ]
-      },
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks/pre-command-guard.sh",
-            "timeout": 15
-          }
-        ]
-      },
-      {
-        "matcher": "Agent|Workflow",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks/pre-subagent-guard.sh",
-            "timeout": 15
-          }
-        ]
+        "matcher": "Bash|Read|Grep|Write|Edit|MultiEdit|NotebookEdit|Agent|Workflow|mcp__.*",
+        "hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/harness.py\" hook pre-tool", "timeout": 30}]
       }
     ],
     "PostToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks/post-command-hooks.sh",
-            "timeout": 30
-          }
-        ]
-      }
+      {"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/harness.py\" hook post-tool", "timeout": 30}]}
+    ],
+    "PostToolUseFailure": [
+      {"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/harness.py\" hook post-tool-failure", "timeout": 30}]}
     ],
     "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/hooks/stop-gate.sh",
-            "timeout": 15
-          }
-        ]
-      }
+      {"hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/harness.py\" hook stop", "timeout": 30}]}
     ]
   }
 }

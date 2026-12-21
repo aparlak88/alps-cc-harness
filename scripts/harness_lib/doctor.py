@@ -300,7 +300,7 @@ def run_doctor_checks(ctx: HarnessContext) -> dict[str, Any]:
     readiness = config_mod.provider_readiness(ctx.main_project_root, config=ctx.config, env={"PATH": ""} if not ctx.is_valid_scope else None)
     cfg_providers = list(ctx.config.get("review", {}).get("providers") or [])
     ready_provs = [p for p in cfg_providers if readiness.get(p, {}).get("ready")]
-    _add("review_providers", "OK" if ready_provs else "FAIL", f"Ready ({len(ready_provs)}/{len(cfg_providers)}): {', '.join(ready_provs)}" if ready_provs else f"0/{len(cfg_providers)} review providers ready", "" if ready_provs else "Install the agy CLI or set OPENROUTER_API_KEY in .harness/secrets.env")
+    _add("review_providers", "OK" if ready_provs else "FAIL", f"Ready ({len(ready_provs)}/{len(cfg_providers)}): {', '.join(ready_provs)}" if ready_provs else f"0/{len(cfg_providers)} review providers ready", "" if ready_provs else "Install the agy CLI or set OPENROUTER_API_KEY in .harness/secrets.env (behind a credential-injecting egress proxy a placeholder value such as OPENROUTER_API_KEY=dummy is enough)")
 
     secrets = config_mod.load_secrets_env(ctx.main_project_root) if ctx.is_valid_scope else {}
     has_ts = bool((secrets.get("TYPESAFE_API_KEY") or os.environ.get("TYPESAFE_API_KEY") or "").strip())
