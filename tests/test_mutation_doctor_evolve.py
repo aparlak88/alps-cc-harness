@@ -548,6 +548,7 @@ class DoctorTests(_Faz3TestCase):
             "import harness\n"
             "assert harness.main(['doctor', '--json']) == 0 and not VIOLATIONS, VIOLATIONS\n"
             "assert harness.main(['doctor', '--fix', '--json']) == 0 and not VIOLATIONS, VIOLATIONS\n"
+            "assert harness.main(['evolve', '--check', '--json']) == 0 and not VIOLATIONS, VIOLATIONS\n"
         )
         run_env = _git_env({"HOME": str(shome), "TMPDIR": str(stmp), "PATH": gpath, "CLAUDE_PROJECT_DIR": str(ws), "CLAUDE_PLUGIN_ROOT": str(mount), "CLAUDE_PLUGIN_DATA": str(plug_data)})
         ap = subprocess.run([sys.executable, "-B", "-c", runner], cwd=ws, env=run_env, capture_output=True, text=True)
@@ -590,6 +591,189 @@ class DoctorTests(_Faz3TestCase):
         fix = cmd_doctor(self._doc_args(fix=True, only="gitignore"), sh_ctx)
         self.assertIn("/AGENTS.md", (self_host / ".gitignore").read_text(encoding="utf-8"))
         self.assertEqual({c["name"]: c["status"] for c in fix.data["checks"]}["gitignore_hygiene"], "OK")
+
+
+class EvolveTests(_Faz3TestCase):
+    def _evo_args(self, check: bool = False, propose: bool = False, apply_id: str | None = None, rollback_id: str | None = None, close_branch: str | None = None):
+        return type("E", (), {"check": check, "propose": propose, "apply": apply_id, "rollback": rollback_id, "close_branch": close_branch, "json": False})()
+
+    def test_claude_code_floor_targets_and_release_branch_footprint(self) -> None:
+        from harness_lib import state as state_mod
+        from harness_lib.evolve import compute_code_footprint, validate_proposal_security_floor
+
+        for target in (".claude-plugin/plugin.json", "hooks/hooks.json", "scripts/harness_lib/hooks.py", ".claude/settings.json"):
+            self.assertFalse(validate_proposal_security_floor({"target": target, "kind": "file"}, {})[0], msg=target)
+        self.assertTrue(validate_proposal_security_floor({"target": "AGENTS.md", "kind": "agents_md"}, {})[0])
+
+        ws, env = self._repo("rel-foot"), _git_env()
+        subprocess.run(["git", "switch", "-c", "release/v2"], cwd=ws, env=env, check=True, capture_output=True)
+        (ws / "integrated.py").write_text("\n".join(f"A{i} = {i}" for i in range(50)) + "\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=ws, env=env, check=True)
+        subprocess.run(["git", "commit", "-m", "feat: integrated"], cwd=ws, env=env, check=True, capture_output=True)
+        subprocess.run(["git", "switch", "-c", "faz-x"], cwd=ws, env=env, check=True, capture_output=True)
+        (ws / "nano.py").write_text("X = 1\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=ws, env=env, check=True)
+        subprocess.run(["git", "commit", "-m", "feat: nano"], cwd=ws, env=env, check=True, capture_output=True)
+        on_main = compute_code_footprint(self._ctx(ws), "faz-x")
+        on_rel = compute_code_footprint(self._ctx(ws, env={"HARNESS_BASE_BRANCH": "release/v2"}), "faz-x")
+        self.assertEqual((on_main["createdFiles"], on_main["netLocDelta"]), (2, 51))
+        self.assertEqual((on_rel["createdFiles"], on_rel["netLocDelta"], on_rel["nanoFileCount"]), (1, 1, 1))
+        self.assertTrue(state_mod.get_head_oid(ws) != "UNBORN")
+
+    def test_close_lifecycle_scorecard_nano_files_dimension_ratchet_and_rule_hit_evolution(self) -> None:
+        from harness_lib import close_lifecycle, state as state_mod
+        from harness_lib.doctor import cmd_doctor
+        from harness_lib.evolve import cmd_evolve
+
+        ws, env = self._repo("lifecycle"), _git_env()
+        (ws / ".harness").mkdir(parents=True, exist_ok=True)
+        (ws / ".harness" / "secrets.env").write_text("OPENROUTER_API_KEY=sk-test\n", encoding="utf-8")
+
+        initial_agents = state_mod.render_agents_md(
+            "# AGENTS.md\n\n## Proje Temel Kuralları\n- Preserve this team rule untouched.",
+            "\n".join([
+                "- [AGR-001] [review] Validate all incoming DTO boundaries at application entrypoints.",
+                "- [AGR-002] [review] Legacy stale rule with zero hits across six merges.",
+                "- [AGR-003] [review] Keep helper calls aligned with `src/deleted_module.py`.",
+                "- [AGR-004] [review] Domain modules must never import infrastructure adapters.",
+            ]),
+        )
+        (ws / "AGENTS.md").write_text(initial_agents, encoding="utf-8")
+        (ws / "src").mkdir(exist_ok=True)
+        (ws / "src" / "keep.py").write_text("\n".join(f"LINE_{i} = {i}" for i in range(40)) + "\n", encoding="utf-8")
+        subprocess.run(["git", "add", "AGENTS.md", "src/keep.py"], cwd=ws, env=env, check=True)
+        subprocess.run(["git", "commit", "-m", "chore: seed tracked AGENTS.md"], cwd=ws, env=env, check=True, capture_output=True)
+        state_mod.install_reference_transaction(ws, strict=True)
+
+        subprocess.run(["git", "switch", "-c", "feat-nano"], cwd=ws, env=env, check=True, capture_output=True)
+        (ws / "src" / "tiny_prod.py").write_text("def tiny() -> int:\n    return 1\n", encoding="utf-8")
+        (ws / "src" / "meta.json").write_text('{"declarative": true}\n', encoding="utf-8")
+        (ws / "tests").mkdir(exist_ok=True)
+        (ws / "tests" / "test_tiny.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+        subprocess.run(["git", "add", "-A"], cwd=ws, env=env, check=True)
+        subprocess.run(["git", "commit", "-m", "feat: add tiny prod file"], cwd=ws, env=env, check=True, capture_output=True)
+        subprocess.run(["git", "switch", "main"], cwd=ws, env=env, check=True, capture_output=True)
+        subprocess.run(["git", "merge", "--ff-only", "feat-nano"], cwd=ws, env=env, check=True, capture_output=True)
+
+        for idx in range(5):
+            state_mod.append_metric(ws, "lifecycle_closed", {"branch": f"old-{idx}", "mode": "local", "escapeCount": 0})
+        state_mod.append_metric(ws, "rule_hit", {"ruleId": "AGR-001", "source": "review"})
+        state_mod.append_metric(ws, "rule_hit", {"ruleId": "AGR-004", "source": "fitness_test"})
+        for ms in (12, 18, 22, 45, 110):
+            state_mod.append_metric(ws, "hook_latency_ms", {"event": "PreToolUse", "tool": "Bash", "durationMs": ms})
+        state_mod.update_conv_state(ws, "c-1", lambda d: d.update(modelCalls=6, toolCalls=14, denyCount=1, denyRetryTurns=1, toolResultBytesEst=4096))
+        state_mod.append_metric(ws, "escapeCount", {"branch": "feat-nano", "postPrCritical": 0, "postPrImportant": 1, "escapedDimensions": ["d2", "d6"], "postPrFixCommits": 1})
+
+        self.assertTrue(close_lifecycle(self._ctx(ws), branch="feat-nano", mode="local").ok)
+        self.assertEqual(sorted(state_mod.read_json_file(ws / ".harness" / "config.json")["review"]["prAuditorFullDimensions"]), [1, 2, 3, 4, 6])
+
+        all_metrics = state_mod.read_metrics(ws)
+        self.assertTrue(any(m.get("kind") == "code_footprint" and m.get("nanoFileCount") == 1 for m in all_metrics))
+        self.assertTrue(any(m.get("kind") == "token_ledger" and m.get("modelCalls") == 6 for m in all_metrics))
+        sc = [m for m in all_metrics if m.get("kind") == "lifecycle_closed" and m.get("branch") == "feat-nano"][0]
+        self.assertEqual((sc["nanoFileCount"], sc["tokenLedger"]["modelCalls"]), (1, 6))
+        self.assertGreaterEqual(sc["hookLatencyMs"]["p95"], 45)
+        self.assertGreaterEqual(sc["hookLatencyMs"]["preToolUseP95"], 45)
+        # Idempotent close_lifecycle does not double-count merges (F3-M6)
+        closed_before = sum(1 for m in state_mod.read_metrics(ws) if m.get("kind") == "lifecycle_closed")
+        close_lifecycle(self._ctx(ws), branch="feat-nano", mode="local")
+        self.assertEqual(sum(1 for m in state_mod.read_metrics(ws) if m.get("kind") == "lifecycle_closed"), closed_before)
+
+        self.assertTrue(cmd_evolve(self._evo_args(check=True), self._ctx(ws)).data["triggered"])
+        prop = cmd_evolve(self._evo_args(propose=True), self._ctx(ws))
+        self.assertTrue(prop.ok)
+        agents_prop = next(p for p in prop.data["proposals"] if p["target"] == "AGENTS.md")
+        self.assertTrue(agents_prop["addedRules"])
+        self.assertEqual({r["ruleId"] for r in agents_prop["removedRules"]}, {"AGR-002", "AGR-003", "AGR-004"})
+
+        head_before = state_mod.get_head_oid(ws)
+        app = cmd_evolve(self._evo_args(apply_id=agents_prop["proposalId"]), self._ctx(ws))
+        self.assertTrue(app.ok, msg=f"{app.summary} {app.details}")
+        self.assertNotEqual(head_before, state_mod.get_head_oid(ws))
+        self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=ws, env=env, capture_output=True, text=True).stdout.strip(), "")
+
+        evolved_txt = (ws / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertTrue("Preserve this team rule untouched." in evolved_txt and "AGR-001" in evolved_txt and "AGR-005" in evolved_txt)
+        self.assertTrue(all(g not in evolved_txt for g in ("AGR-002", "AGR-003", "AGR-004")))
+        self.assertIn("AGR-002", (ws / "docs" / "canon" / "lessons.md").read_text(encoding="utf-8"))
+
+        # Subsequent propose WITHOUT injecting fake rule_hits on newly added AGR-005+ MUST keep new rules (age=0 < 6) and report up_to_date (F3-I2)
+        prop_clean = cmd_evolve(self._evo_args(propose=True), self._ctx(ws))
+        self.assertEqual(prop_clean.data["agentsMdStatus"], "up_to_date")
+
+        with mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}):
+            doc_ok = cmd_doctor(type("D", (), {"fix": False, "dry_run": False, "yes": False, "only": None, "json": False})(), self._ctx(ws, env={"PATH": "/usr/bin:/bin"}))
+            cmap = {c["name"]: c["status"] for c in doc_ok.data["checks"]}
+            self.assertEqual((cmap["evolved_block_integrity"], cmap["config_integrity"]), ("OK", "OK"))
+
+        rb = cmd_evolve(self._evo_args(rollback_id=app.data["evolutionId"]), self._ctx(ws))
+        self.assertTrue(rb.ok, msg=rb.summary)
+        self.assertEqual((ws / "AGENTS.md").read_text(encoding="utf-8"), initial_agents)
+        self.assertTrue((ws / "docs" / "canon" / "lessons.md").is_file())
+        self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=ws, env=env, capture_output=True, text=True).stdout.strip(), "")
+
+    def test_untouchable_security_floor_and_paired_quality_rollback_recommendation(self) -> None:
+        from harness_lib import close_lifecycle, state as state_mod
+        from harness_lib.evolve import cmd_evolve
+
+        ws = self._repo("floor")
+        (ws / ".harness" / "state").mkdir(parents=True, exist_ok=True)
+        state_mod.atomic_write_json(ws / ".harness", "config.json", {"review": {"prAuditorMode": "full"}})
+        state_mod.atomic_write_json(ws / ".harness" / "state", "evolve-proposals.json", {"proposals": [
+            {"proposalId": "bad-hook", "target": "command_guard.py", "kind": "file", "content": "# weaken"},
+            {"proposalId": "bad-thresh", "target": ".harness/config.json", "kind": "config", "patch": {"mutationThreshold": 50}},
+            {"proposalId": "bad-rounds", "target": ".harness/config.json", "kind": "config", "patch": {"review": {"maxReviewRounds": 0}}},
+            {"proposalId": "bad-relax", "target": ".harness/config.json", "kind": "config", "userApprovedRelaxation": True, "patch": {"review": {"prAuditorFullDimensions": [1]}}},
+            {"proposalId": "bad-mode", "target": ".harness/config.json", "kind": "config", "patch": {"review": {"prAuditorMode": "hybrid"}}},
+            {"proposalId": "bad-secrets", "target": ".harness/secrets.env", "kind": "file", "content": "OPENROUTER_API_KEY=x"},
+            {"proposalId": "good-econ", "target": ".harness/config.json", "kind": "config", "category": "economy", "patch": {"routingProfile": "economy"}},
+        ]})
+        for pid in ("bad-hook", "bad-thresh", "bad-rounds", "bad-relax", "bad-mode", "bad-secrets"):
+            rej = cmd_evolve(self._evo_args(apply_id=pid), self._ctx(ws))
+            self.assertFalse(rej.ok, msg=pid)
+            self.assertIn("security-floor", rej.summary)
+
+        ok_econ = cmd_evolve(self._evo_args(apply_id="good-econ"), self._ctx(ws))
+        self.assertTrue(ok_econ.ok)
+        # Remote squash-merge close (unmerged local branch ref, mode='remote') emits standalone code_footprint & token_ledger (F3-R3-M3)
+        state_mod.append_metric(ws, "escapeCount", {"branch": "feat-reg", "postPrCritical": 1, "postPrImportant": 0, "escapedDimensions": ["d2"], "postPrFixCommits": 1})
+        self.assertTrue(close_lifecycle(self._ctx(ws), branch="feat-reg", mode="remote").ok)
+        kinds_after = [m["kind"] for m in state_mod.read_metrics(ws)]
+        self.assertTrue("code_footprint" in kinds_after and "token_ledger" in kinds_after)
+        self.assertEqual(cmd_evolve(self._evo_args(check=True), self._ctx(ws)).data.get("recommendedRollbackId"), ok_econ.data["evolutionId"])
+
+        # Rolling back economy config MUST restore routingProfile='quality' WITHOUT undoing post-apply d2 ratchet or prAuditorMode='full' (F3-C1, F3-R3-M2)
+        rb_cfg = cmd_evolve(self._evo_args(rollback_id=ok_econ.data["evolutionId"]), self._ctx(ws))
+        self.assertTrue(rb_cfg.ok, msg=rb_cfg.summary)
+        final_cfg = state_mod.read_json_file(ws / ".harness" / "config.json")
+        self.assertEqual((final_cfg["routingProfile"], final_cfg["review"]["prAuditorMode"]), ("quality", "full"))
+        self.assertEqual(sorted(final_cfg["review"]["prAuditorFullDimensions"]), [1, 2, 3, 4])
+
+    def test_evolve_check_diagnostic_signals_leak_provider_and_mutation_blind_spot(self) -> None:
+        from harness_lib import state as state_mod
+        from harness_lib.evolve import cmd_evolve
+
+        ws = self._repo("diag-signals")
+        (ws / ".harness" / "state").mkdir(parents=True, exist_ok=True)
+        # Clean baseline stays untriggered
+        state_mod.append_metric(ws, "context_shield", {"label": "test", "rawBytes": 8000, "emittedBytes": 120, "exitCode": 0})
+        state_mod.append_metric(ws, "provider_attempt", {"kind": "pre-pr", "provider": "agy_cli", "model": "m", "status": "unavailable", "durationMs": 5.0})
+        state_mod.append_metric(ws, "mutation_efficiency", {"mode": "full", "totalUnits": 1, "executedUnits": 0, "score": 0.0, "verdict": "needs_llm", "branch": "feat-small"})
+        base_chk = cmd_evolve(self._evo_args(check=True), self._ctx(ws)).data
+        self.assertFalse(base_chk["triggered"], msg=base_chk)
+
+        # Trigger all 3 self-diagnostic signals
+        state_mod.append_metric(ws, "context_shield", {"label": "quiet-fail", "rawBytes": 33000, "emittedBytes": 33050, "exitCode": 1})
+        state_mod.append_metric(ws, "provider_attempt", {"kind": "pre-pr", "provider": "openrouter", "model": "m", "status": "insufficient_evidence", "durationMs": 12.0})
+        state_mod.append_metric(ws, "lifecycle_closed", {"branch": "feat-html", "mode": "local", "escapeCount": 0, "nanoFileCount": 0, "netLocDelta": 841, "hookLatencyMs": {"p95": 10.0}, "tokenLedger": {"toolCalls": 4, "denyRetryTurns": 0, "tokensPerNetLoc": 5.0}})
+        state_mod.append_metric(ws, "mutation_efficiency", {"mode": "skipped", "totalUnits": 0, "executedUnits": 0, "score": 100.0, "verdict": "skipped", "branch": "feat-html"})
+
+        chk = cmd_evolve(self._evo_args(check=True), self._ctx(ws)).data
+        self.assertTrue(chk["triggered"])
+        joined = " ".join(chk["reasons"])
+        self.assertIn("contextShieldLeak=33050B", joined)
+        self.assertIn("providerDegraded=2", joined)
+        self.assertIn("mutationBlindSpot=2", joined)
 
 
 if __name__ == "__main__":
