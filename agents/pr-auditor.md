@@ -108,6 +108,6 @@ Tag every surviving `Critical`/`Important` finding with its dimension (`d1..d7`)
 - `d7` Canon, Walkthrough & Glossary: PASS | FAIL | SAMPLED-PASS | N/A
 
 ### 3. Surviving Grounded Findings (`jev_ask >= 0.70`)
-- **[Critical | Important | Minor]** *(`d<1-7>` | `ruleId`: `<AGR-NNN|none>` | check=`<p>`) * `path/to/file:line` — <Evidence>
+- **[Critical | Important | Minor]** (`d<1-7>` | `ruleId`: `<AGR-NNN|none>` | check=`<p>`) `path/to/file:line` — <Evidence>
   - **Remediation:** <Minimal single-commit fix>
 ```
