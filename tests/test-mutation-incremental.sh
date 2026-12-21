@@ -410,37 +410,31 @@ test_walkthrough_and_parking_lot_do_not_count_as_drift() {
 _first_line() { grep -n -m1 -F -- "$2" "$1" | cut -d: -f1; }
 
 test_docs_follow_the_new_gate_order() {
+  # v2: rules/AGENTS.md keeps the gates in one line; pre-pr-readiness orders quiet/ui -> pre-pr-run -> walkthrough -> verify
   local agents="$REPO_ROOT/rules/AGENTS.md" skill="$REPO_ROOT/skills/pre-pr-readiness/SKILL.md"
-  local a_ui a_pre a_mut a_retro a_post a_ver
-  a_ui="$(_first_line "$agents" "stamp-gate.sh ui")"
-  a_pre="$(_first_line "$agents" "review --kind pre-pr --auto-stamp")"
-  a_mut="$(_first_line "$agents" "stamp-gate.sh mutation --auto-stamp")"
-  a_retro="$(_first_line "$agents" "stamp-gate.sh retro")"
-  a_post="$(_first_line "$agents" "docs/walkthroughs/YYYY-MM-DD")"
-  a_ver="$(_first_line "$agents" "stamp-gate.sh verify-pr-stamps")"
-  [ "$a_ui" -le "$a_pre" ] && [ "$a_pre" -lt "$a_mut" ] && [ "$a_mut" -lt "$a_retro" ] \
-    && [ "$a_retro" -lt "$a_post" ] && [ "$a_post" -lt "$a_ver" ] || {
-    echo "AGENTS.md section 10 order must be ui/pre-pr -> mutation -> retro -> post-freeze -> verify ($a_ui $a_pre $a_mut $a_retro $a_post $a_ver)" >&2
+  local gate_line
+  gate_line="$(grep -F -- "pre-pr-run" "$agents" | grep -F -- "verify-pr-stamps" | head -n 1)"
+  assert_contains "$gate_line" "\`pre-pr-run\`" "AGENTS.md gate line must run pre-pr-run"
+  assert_contains "$gate_line" "UI-diff \`ui\`" "AGENTS.md gate line must require the UI-diff ui stamp"
+  assert_contains "$gate_line" "\`verify-pr-stamps\`" "AGENTS.md gate line must end with verify-pr-stamps"
+  local s_ui s_pre s_post
+  s_ui="$(_first_line "$skill" "## 2. Adım 1 & Adım 2")"
+  s_pre="$(_first_line "$skill" "## 3. Adım 3: \`pre-pr-run\`")"
+  s_post="$(_first_line "$skill" "## 4. Adım 4 & Adım 5")"
+  [ -n "$s_ui" ] && [ -n "$s_pre" ] && [ -n "$s_post" ] && [ "$s_ui" -lt "$s_pre" ] && [ "$s_pre" -lt "$s_post" ] || {
+    echo "pre-pr-readiness steps must run quiet/ui(1-2) -> pre-pr-run(3) -> post-freeze/verify(4-5) ($s_ui $s_pre $s_post)" >&2
     return 1
   }
-  assert_not_contains "$(cat "$agents")" "1b." "old 1b numbering must be gone"
-  assert_not_contains "$(cat "$agents")" "1c." "old 1c numbering must be gone"
-  local pre mut retro post ver
-  pre="$(_first_line "$skill" "### Adım 3: Birleşik 2 Turlu Pre-PR")"
-  mut="$(_first_line "$skill" "### Adım 4: Mutasyon Kapısı")"
-  retro="$(_first_line "$skill" "### Adım 5: Retro")"
-  post="$(_first_line "$skill" "### Adım 6: Kod Donması Sonrası")"
-  ver="$(_first_line "$skill" "### Adım 7: Son Kapı Doğrulaması")"
-  [ -n "$pre" ] && [ -n "$mut" ] && [ -n "$retro" ] && [ -n "$post" ] && [ -n "$ver" ] \
-    && [ "$pre" -lt "$mut" ] && [ "$mut" -lt "$retro" ] && [ "$retro" -lt "$post" ] && [ "$post" -lt "$ver" ] || {
-    echo "pre-pr-readiness steps must run Pre-PR(3) -> mutation(4) -> retro(5) -> post-freeze(6) -> verify(7)" >&2
+  assert_contains "$(cat "$skill")" "\`review --kind pre-pr --auto-stamp\` (\`pr-review-pass.json\`) → \`mutation --auto-stamp\` → \`verify-pr-stamps\`" "pre-pr-run must order review -> mutation -> verify"
+  local s_wt s_ver
+  s_wt="$(_first_line "$skill" "docs/walkthroughs/YYYY-MM-DD")"
+  s_ver="$(grep -n -F -- "python3 <cli> verify-pr-stamps" "$skill" | tail -n 1 | cut -d: -f1)"
+  [ "$s_pre" -lt "$s_wt" ] && [ "$s_wt" -lt "$s_ver" ] || {
+    echo "walkthrough must follow pre-pr-run and precede the final verify-pr-stamps ($s_pre $s_wt $s_ver)" >&2
     return 1
   }
-  assert_not_contains "$(cat "$skill")" "Adım 1.5" "old 'Adım 1.5' mutation step must be gone"
-  assert_contains "$(cat "$skill")" "--incremental" "skill documents the incremental flag"
-  assert_contains "$(cat "$skill")" "--full" "skill documents the full flag"
-  assert_contains "$(cat "$REPO_ROOT/README.md")" "Build/Test -> UI -> 2-Tur pre-pr -> Mutation (artımlı)" "README flow diagram"
-  assert_contains "$(cat "$REPO_ROOT/skills/harness-retro/SKILL.md")" "TDD -> Pre-PR -> mutasyon kapısı -> PR" "retro skill order"
+  assert_contains "$(cat "$skill")" "Artımlı Mutasyon" "skill documents incremental mutation"
+  assert_contains "$(cat "$REPO_ROOT/README.md")" "ui → pre-pr-run (çapraz inceleme → mutasyon → verify-pr-stamps)" "README flow diagram"
   assert_not_contains "$(cat "$REPO_ROOT/skills/harness-orchestrator/SKILL.md")" "ve ardından **mutation kapısı**" "orchestrator must not run mutation right after tests"
 }
 
