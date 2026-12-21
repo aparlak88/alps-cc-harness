@@ -330,7 +330,10 @@ flowchart LR
     "skills/mobile-diagnostics/SKILL.md",
     "skills/revenuecat-integration/SKILL.md",
     "README.md",
-    "tests/test-plugin-bundle.sh"
+    "tests/test-plugin-bundle.sh",
+    "tests/test-rules-and-agents.sh",
+    "tests/test-retro-and-lessons.sh",
+    "tests/test-mutation-incremental.sh"
   ],
   "createFiles": [
     "skills/spec-governance/SKILL.md",
