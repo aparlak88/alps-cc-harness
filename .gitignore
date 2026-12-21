@@ -2,6 +2,7 @@ docs/
 # Alps CC Harness
 .harness/
 .worktrees/
+.agents/
 .superpowers/
 *.tmp
 .DS_Store
