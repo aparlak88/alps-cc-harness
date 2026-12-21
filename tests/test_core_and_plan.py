@@ -4,7 +4,9 @@ Run with: python3 -m unittest discover -s tests -v   (stdlib only)
 """
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
 import os
 import subprocess
@@ -12,6 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CLI = REPO_ROOT / "scripts" / "harness.py"
@@ -489,22 +492,39 @@ class StampsTest(_TempRepoCase):
         self.assertFalse(stamps_mod.is_ui_file("src/App.test.tsx"))
 
 
+_MISSING_MODULE = ("harness_lib._missing_for_contract_test", "cmd")
+
+
 class CliRouterTest(_TempRepoCase):
+    """Router behaviour with a guaranteed-missing handler module.
+
+    Runs in-process with COMMANDS patched, so these contracts stay true after the
+    parallel phases add review.py / hooks.py (which would otherwise answer).
+    """
+
+    def main_missing(self, *args: str, stdin: str = "", env: dict | None = None) -> tuple[int, str]:
+        import harness  # noqa: PLC0415
+        out = io.StringIO()
+        patched = {name: _MISSING_MODULE for name in ("review", "hook")}
+        with mock.patch.dict(hl.COMMANDS, patched), \
+                mock.patch.dict(os.environ, {"CLAUDE_PROJECT_DIR": str(self.root), **(env or {})}), \
+                mock.patch.object(sys, "stdin", io.StringIO(stdin)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            rc = harness.main(list(args))
+        return rc, out.getvalue()
+
     def test_missing_parallel_module_reports_module_not_loaded(self) -> None:
-        res = self.cli("review", "--kind", "pre-pr")
-        self.assertEqual(res.returncode, 1)
-        self.assertEqual(res.stdout.strip(), "FAIL review module-not-loaded")
+        self.assertEqual(self.main_missing("review", "--kind", "pre-pr"), (1, "FAIL review module-not-loaded\n"))
 
     def test_hook_without_hooks_module_fails_closed_with_exit_zero(self) -> None:
         payload = dict(GOLDEN_RUNTIME_FIXTURES["inputs"]["PreToolUse.Bash"], cwd=str(self.root))
-        res = self.cli("hook", "pre-tool", stdin=json.dumps(payload))
-        self.assertEqual(res.returncode, 0)
-        out = json.loads(res.stdout)
-        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
-        start = self.cli("hook", "session-start", stdin=json.dumps(GOLDEN_RUNTIME_FIXTURES["inputs"]["SessionStart"]))
-        self.assertEqual(start.returncode, 0)
-        self.assertIn("systemMessage", json.loads(start.stdout))
-        self.assertEqual(self.cli("hook", "stop", stdin="{}").stdout, "{}")
+        rc, out = self.main_missing("hook", "pre-tool", stdin=json.dumps(payload))
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
+        rc, out = self.main_missing("hook", "session-start", stdin=json.dumps(GOLDEN_RUNTIME_FIXTURES["inputs"]["SessionStart"]))
+        self.assertEqual(rc, 0)
+        self.assertIn("systemMessage", json.loads(out))
+        self.assertEqual(self.main_missing("hook", "stop", stdin="{}"), (0, "{}"))
 
     def test_stamp_commands_and_json_envelope(self) -> None:
         res = self.cli("track", "--class", "bug_investigation", "--json")
@@ -673,13 +693,16 @@ class ReviewRegressionTest(_TempRepoCase):
         self.assertIn("app.py", sc["changedFiles"])
 
     def test_watchdog_env_is_clamped_below_hook_timeout(self) -> None:
-        payload = json.dumps(dict(GOLDEN_RUNTIME_FIXTURES["inputs"]["PreToolUse.Bash"], cwd=str(self.root)))
-        for raw in ("999", "-5", "abc"):
-            res = self.cli("hook", "pre-tool", stdin=payload, extra_env={"HARNESS_WATCHDOG_SEC": raw})
-            self.assertEqual(res.returncode, 0)
-            self.assertEqual(json.loads(res.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
         import harness  # noqa: PLC0415
         self.assertLess(harness.WATCHDOG_MAX_SEC, 30)
+        payload = json.dumps(dict(GOLDEN_RUNTIME_FIXTURES["inputs"]["PreToolUse.Bash"], cwd=str(self.root)))
+        expected = {"999": harness.WATCHDOG_MAX_SEC, "-5": 1, "abc": harness.WATCHDOG_DEFAULT_SEC, "7": 7}
+        for raw, want in expected.items():
+            with mock.patch.object(harness.signal, "alarm") as alarm:
+                rc, out = CliRouterTest.main_missing(self, "hook", "pre-tool", stdin=payload, env={"HARNESS_WATCHDOG_SEC": raw})
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
+            self.assertEqual(alarm.call_args_list[0], mock.call(want), raw)
 
 
 if __name__ == "__main__":
