@@ -187,8 +187,8 @@ def _execute_grouped(ctx: HarnessContext, prof: dict[str, Any], root: Path, tool
             for idx, u in enumerate(g["units"], 1):
                 rem_tot = total_timeout - (time.monotonic() - started)
                 rem_grp = (group_timeout - (time.monotonic() - g_start)) if group_timeout else rem_tot
-                if rem_tot <= 0:
-                    gr.update(status="error", reason=f"total timeout ({total_timeout}s) exhausted")
+                if rem_tot <= 0 or rem_grp <= 0:
+                    gr.update(status="error", reason=f"total timeout ({total_timeout}s) exhausted" if rem_tot <= 0 else f"group timeout ({group_timeout}s) exhausted before {u['project']}")
                     break
                 sp = specs[(g["name"], idx)]
                 executed_units += 1
@@ -341,7 +341,10 @@ def cmd_mutation(args: Any, ctx: HarnessContext) -> GateResult:
     if getattr(args, "full", False) and getattr(args, "incremental", False):
         return GateResult(ok=False, gate="mutation", summary="mutually-exclusive-flags:full,incremental")
     raw_thr = getattr(args, "threshold", None)
-    threshold = int(raw_thr) if raw_thr is not None else int(ctx.config.get("mutationThreshold", 70))
+    try:
+        threshold = int(raw_thr) if raw_thr is not None else int(ctx.config.get("mutationThreshold", 70))
+    except (TypeError, ValueError):
+        return GateResult(ok=False, gate="mutation", summary=f"invalid-threshold:{raw_thr}")
     if threshold < 1 or threshold > 100:
         return GateResult(ok=False, gate="mutation", summary=f"invalid-threshold:{threshold}")
     if getattr(args, "auto_stamp", False) and threshold < 70:

@@ -396,6 +396,16 @@ class MutationEngineTests(_Faz3TestCase):
             self.assertEqual((res.get("score"), res.get("killed"), res.get("timeout"), len(res.get("survived") or [])), (score, killed, timeout, 1), msg=name)
         self.assertIn("malformed stryker report", parsers.parse_report("stryker", (fx / "malformed.json").read_text(encoding="utf-8"))["error"])
         self.assertEqual(parsers.parse_llm((fx / "llm-report.json").read_text(encoding="utf-8"))["score"], 75)
+        v3 = parsers.parse_report("mutmut", "src.billing.x_calc__mutmut_1: survived\nsrc.billing.x_calc__mutmut_2: killed\n")
+        self.assertEqual([x["file"] for x in v3["survived"]], ["src/billing.py"])
+
+    def test_malformed_threshold_returns_gate_result(self) -> None:
+        from harness_lib.mutation import cmd_mutation
+
+        ws = self._repo("thr")
+        res = cmd_mutation(_mut_args(threshold="abc"), self._ctx(ws))  # type: ignore[arg-type]
+        self.assertFalse(res.ok)
+        self.assertEqual(res.summary, "invalid-threshold:abc")
 
     def test_changed_files_follow_configured_integration_base_branch(self) -> None:
         from harness_lib.mutation import cmd_mutation
@@ -596,6 +606,21 @@ class DoctorTests(_Faz3TestCase):
 class EvolveTests(_Faz3TestCase):
     def _evo_args(self, check: bool = False, propose: bool = False, apply_id: str | None = None, rollback_id: str | None = None, close_branch: str | None = None):
         return type("E", (), {"check": check, "propose": propose, "apply": apply_id, "rollback": rollback_id, "close_branch": close_branch, "json": False})()
+
+    def test_dimension_ratchet_never_reapproves_tampered_config(self) -> None:
+        from harness_lib import close_lifecycle, state as state_mod
+        from harness_lib.doctor import cmd_doctor, read_recorded_integrity, record_integrity
+
+        ws = self._repo("ratchet-tamper")
+        (ws / ".harness").mkdir(parents=True, exist_ok=True)
+        state_mod.atomic_write_json(ws / ".harness", "config.json", {"walkthrough": "off"})
+        record_integrity(ws, config_sha256="0" * 64)
+        state_mod.append_metric(ws, "escapeCount", {"branch": "feat-t", "postPrCritical": 1, "postPrImportant": 0, "escapedDimensions": ["d5"], "postPrFixCommits": 1})
+        self.assertTrue(close_lifecycle(self._ctx(ws), branch="feat-t", mode="local").ok)
+        self.assertIn(5, state_mod.read_json_file(ws / ".harness" / "config.json")["review"]["prAuditorFullDimensions"])
+        self.assertEqual(read_recorded_integrity(ws)["configSha256"], "0" * 64)
+        doc = cmd_doctor(type("D", (), {"fix": False, "dry_run": False, "yes": False, "only": None, "json": False})(), self._ctx(ws, env={"PATH": "/usr/bin:/bin"}))
+        self.assertEqual({c["name"]: c["status"] for c in doc.data["checks"]}["config_integrity"], "WARN")
 
     def test_claude_code_floor_targets_and_release_branch_footprint(self) -> None:
         from harness_lib import state as state_mod
