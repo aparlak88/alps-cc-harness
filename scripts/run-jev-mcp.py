@@ -46,6 +46,7 @@ from typing import Any, BinaryIO, Optional, Sequence  # noqa: E402
 from harness_lib import config as config_mod, state as state_mod  # noqa: E402
 
 MAX_TOOLS_LIST_BYTES = 3500
+MAX_PENDING_TOOLS_LIST = 256
 DROPPED_JEV_TOOLS: frozenset[str] = frozenset({"jev_models"})
 ACTIVE_JEV_TOOL_DESCRIPTIONS: dict[str, str] = {
     "jev_classify": "Classify a query into candidate classes with calibrated probability and act_above threshold.",
@@ -294,7 +295,7 @@ def run_bridge(
                 except OSError:
                     break
         finally:
-            with contextlib.suppress(OSError):
+            with contextlib.suppress(OSError, ValueError):
                 proc.stdin.close()
 
     def _pump_stderr() -> None:
@@ -323,13 +324,14 @@ def run_bridge(
                 for item in parsed if isinstance(parsed, list) else [parsed]:
                     if isinstance(item, dict) and item.get("method") == "tools/list" and item.get("id") is not None:
                         with pending_lock:
-                            pending_ids.add(item["id"])
+                            if len(pending_ids) < MAX_PENDING_TOOLS_LIST:
+                                pending_ids.add(item["id"])
             try:
                 write_rpc_frame(proc.stdin, raw, framing)
-            except OSError:
+            except (OSError, ValueError):  # ValueError: the stdout pump closed the child's stdin concurrently
                 break
     finally:
-        with contextlib.suppress(OSError):
+        with contextlib.suppress(OSError, ValueError):
             proc.stdin.close()
         t_out.join(timeout=5.0)
         t_err.join(timeout=2.0)
