@@ -14,17 +14,6 @@ permissions:
   contents: read
 
 jobs:
-  unittest:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Run stdlib unittest suite (v2 engine)
-        run: python3 -m unittest discover -s tests -v
-
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -43,6 +32,8 @@ jobs:
         run: shellcheck -S warning scripts/*.sh scripts/hooks/*.sh tests/*.sh
       - name: Run test suite (Linux)
         run: bash tests/run-all.sh
+      - name: Run stdlib unittest suite (v2 engine)
+        run: python3 -m unittest discover -s tests -v
 
   test-macos:
     if: github.event_name == 'workflow_dispatch'
