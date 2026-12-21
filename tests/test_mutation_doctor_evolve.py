@@ -415,5 +415,182 @@ class MutationEngineTests(_Faz3TestCase):
         self.assertEqual(on_release.data.get("changedFiles"), ["feature.py"])
 
 
+class DoctorTests(_Faz3TestCase):
+    def _doc_args(self, fix: bool = False, dry_run: bool = False, yes: bool = False, only: str | None = None):
+        return type("D", (), {"fix": fix, "dry_run": dry_run, "yes": yes, "only": only, "json": False})()
+
+    def test_scope_leak_reftx_providers_and_four_component_budget_gates(self) -> None:
+        from harness_lib import state as state_mod
+        from harness_lib.doctor import cmd_doctor
+
+        ws = self._repo("gates")
+        mount = self._plug(ws)
+        fake_global = REPO_ROOT / ".harness" / "cache" / f"global-doc-{uuid.uuid4().hex[:6]}"
+        fake_global.mkdir(parents=True, exist_ok=True)
+        self._dirs.append(fake_global)
+        bad_ctx = state_mod.build_context(plugin_root=fake_global, cwd=ws)
+        g_res = cmd_doctor(self._doc_args(), bad_ctx)
+        self.assertFalse(g_res.ok)
+        self.assertEqual({c["name"]: c for c in g_res.data["checks"]}["project_scope"]["status"], "FAIL")
+        self.assertFalse(cmd_doctor(self._doc_args(fix=True, only="agents-md"), bad_ctx).ok)
+        self.assertFalse((ws / "AGENTS.md").exists())
+
+        gpath = "/usr/bin:/bin"
+        with mock.patch.dict(os.environ, {"PATH": gpath, "OPENROUTER_API_KEY": ""}):
+            r0 = cmd_doctor(self._doc_args(), self._ctx(ws, env={"PATH": gpath, "OPENROUTER_API_KEY": ""}))
+            self.assertFalse(r0.ok)
+            cmap0 = {c["name"]: c["status"] for c in r0.data["checks"]}
+            self.assertEqual((cmap0["reference_transaction_hook"], cmap0["review_providers"]), ("FAIL", "FAIL"))
+
+            state_mod.install_reference_transaction(ws, strict=True)
+            (ws / ".harness").mkdir(parents=True, exist_ok=True)
+            (ws / ".harness" / "secrets.env").write_text('OPENROUTER_API_KEY="sk-or-top-secret"\n', encoding="utf-8")
+            r1 = cmd_doctor(self._doc_args(), self._ctx(ws, env={"PATH": gpath}))
+            self.assertTrue(r1.ok, msg=f"{r1.summary} {r1.details}")
+            self.assertNotIn("sk-or-top-secret", json.dumps(r1.data))
+            cmap1 = {c["name"]: c["status"] for c in r1.data["checks"]}
+            self.assertEqual((cmap1["review_providers"], cmap1["fixed_context_budget"]), ("OK", "OK"))
+
+            leaked = mount / "AGENTS.md"
+            leaked.write_text("# Leaked\n", encoding="utf-8")
+            r_leak = cmd_doctor(self._doc_args(), self._ctx(ws, env={"PATH": gpath}))
+            self.assertFalse(r_leak.ok)
+            self.assertEqual({c["name"]: c["status"] for c in r_leak.data["checks"]}["leaked_plugin_agents_md"], "FAIL")
+            leaked.unlink()
+
+            (mount / "rules").mkdir(parents=True, exist_ok=True)
+            (mount / "rules" / "AGENTS.md").write_text("# Constitution\n" + ("rule " * 400), encoding="utf-8")
+            (mount / ".mcp.json").write_text(json.dumps({"mcpServers": {"jev": {"command": "python3"}}}), encoding="utf-8")
+            (mount / "skills" / "demo-skill").mkdir(parents=True, exist_ok=True)
+            (mount / "skills" / "demo-skill" / "SKILL.md").write_text("---\nname: demo-skill\ndescription: Concise engineering skill description.\n---\nBody\n", encoding="utf-8")
+
+            (ws / "CLAUDE.md").write_text("G" * 36000, encoding="utf-8")
+            r_warn = cmd_doctor(self._doc_args(), self._ctx(ws, env={"PATH": gpath}))
+            self.assertTrue(r_warn.ok)
+            self.assertEqual({c["name"]: c["status"] for c in r_warn.data["checks"]}["fixed_context_budget"], "WARN")
+            comps = r_warn.data["fixedContextBudget"]["components"]
+            self.assertTrue(comps["rulesAgentsBytes"] > 0 and comps["skillDescriptionsBytes"] > 0 and comps["mcpSchemaBytes"] > 0)
+
+            (ws / "CLAUDE.md").write_text("G" * 85000, encoding="utf-8")
+            r_fail = cmd_doctor(self._doc_args(), self._ctx(ws, env={"PATH": gpath}))
+            self.assertFalse(r_fail.ok)
+            self.assertEqual({c["name"]: c["status"] for c in r_fail.data["checks"]}["fixed_context_budget"], "FAIL")
+
+    def test_agents_md_bootstrap_preserve_large_user_section_tamper_warns_and_audithook(self) -> None:
+        from harness_lib import state as state_mod
+        from harness_lib.doctor import cmd_doctor
+
+        ws = self._repo("bootstrap")
+        mount = self._plug(ws)
+        state_mod.install_reference_transaction(ws, strict=True)
+        (ws / ".harness").mkdir(parents=True, exist_ok=True)
+        (ws / ".harness" / "secrets.env").write_text("OPENROUTER_API_KEY=sk-test\n", encoding="utf-8")
+        (ws / "pyproject.toml").write_text("[project]\nname='sample'\n", encoding="utf-8")
+        (ws / "src" / "domain").mkdir(parents=True, exist_ok=True)
+        (ws / "tests").mkdir(parents=True, exist_ok=True)
+        (ws / "tests" / "test_sample.py").write_text("import unittest\n", encoding="utf-8")
+        gpath = "/usr/bin:/bin"
+
+        with mock.patch.dict(os.environ, {"PATH": gpath}):
+            self.assertTrue(cmd_doctor(self._doc_args(fix=True, dry_run=True, only="agents-md"), self._ctx(ws, env={"PATH": gpath})).ok)
+            self.assertFalse((ws / "AGENTS.md").exists())
+
+            self.assertTrue(cmd_doctor(self._doc_args(fix=True, only="agents-md"), self._ctx(ws, env={"PATH": gpath})).ok)
+            agents_txt = (ws / "AGENTS.md").read_text(encoding="utf-8")
+            sp = state_mod.split_agents_md(agents_txt)
+            self.assertTrue("## Proje Temel Kuralları" in agents_txt and sp.has_markers and sp.marker_valid)
+
+            self.assertTrue(cmd_doctor(self._doc_args(fix=True, only="config"), self._ctx(ws, env={"PATH": gpath})).ok)
+            self.assertTrue(cmd_doctor(self._doc_args(fix=True, only="gitignore"), self._ctx(ws, env={"PATH": gpath})).ok)
+            self.assertIn("docs/canon/", (ws / ".gitignore").read_text(encoding="utf-8"))
+
+            cfg_obj = json.loads((ws / ".harness" / "config.json").read_text(encoding="utf-8"))
+            cfg_obj["walkthrough"] = "on"
+            (ws / ".harness" / "config.json").write_text(json.dumps(cfg_obj), encoding="utf-8")
+            (ws / "AGENTS.md").write_text(state_mod.render_agents_md(sp.user_section, "- [AGR-999] [review] Unauthorized."), encoding="utf-8")
+            ctx_t = self._ctx(ws, env={"PATH": gpath})
+            state_mod.atomic_write_json(ctx_t.branch_state_dir, "review-rounds-pre-pr.json", {"kind": "pre-pr", "currentRound": 1, "maxRoundsLocked": 2, "maxRoundsSource": "config", "providersLocked": ["openrouter"], "openFindings": [], "roundsStateSha256": "deadbeef", "updatedAt": state_mod.utc_now_iso()})
+            cmap_t = {c["name"]: c["status"] for c in cmd_doctor(self._doc_args(), ctx_t).data["checks"]}
+            self.assertEqual((cmap_t["config_integrity"], cmap_t["evolved_block_integrity"], cmap_t["rounds_state_integrity"]), ("WARN", "WARN", "WARN"))
+            # doctor --fix --only config without --yes MUST NOT launder tampered configSha256 (F3-I5)
+            after_no_yes = cmd_doctor(self._doc_args(fix=True, only="config"), self._ctx(ws, env={"PATH": gpath}))
+            self.assertEqual({c["name"]: c["status"] for c in after_no_yes.data["checks"]}["config_integrity"], "WARN")
+
+            large_user = "# Custom Team Constitution\n\n## Proje Temel Kuralları\n" + ("- Domain rule line that must never be truncated.\n" * 160)
+            (ws / "AGENTS.md").write_text(large_user, encoding="utf-8")
+            adopt = cmd_doctor(self._doc_args(fix=True, only="agents-md"), self._ctx(ws, env={"PATH": gpath}))
+            self.assertTrue(adopt.ok)
+            sp_large = state_mod.split_agents_md((ws / "AGENTS.md").read_text(encoding="utf-8"))
+            self.assertEqual(sp_large.user_section.strip(), large_user.strip())
+            self.assertEqual({c["name"]: c["status"] for c in adopt.data["checks"]}["root_agents_md"], "WARN")
+
+        shutil.copytree(SCRIPTS_DIR, mount / "scripts", dirs_exist_ok=True)
+        shome, stmp = ws / ".harness" / "cache" / "home", ws / ".harness" / "cache" / "tmp"
+        shome.mkdir(parents=True, exist_ok=True)
+        stmp.mkdir(parents=True, exist_ok=True)
+        plug_data = ws.parent / f"plug-{ws.name}" / "plugin-data"
+        plug_data.mkdir(parents=True, exist_ok=True)
+        # Reads may touch the out-of-project plugin install; every write must stay inside the project.
+        runner = (
+            "import os, sys\n"
+            f"WS = {str(ws.resolve())!r}\n"
+            f"READ_OK = (WS, {str(mount.resolve())!r}, os.path.realpath(sys.base_prefix), os.path.realpath(sys.exec_prefix), '/dev/null')\n"
+            "WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC\n"
+            "VIOLATIONS = []\n"
+            "def _within(r, roots): return any(r == x or r.startswith(x.rstrip('/') + '/') for x in roots)\n"
+            "def _h(ev, a):\n"
+            "    if ev not in ('open', 'os.listdir', 'os.scandir', 'os.mkdir', 'os.unlink', 'os.rename', 'os.remove', 'os.rmdir') or not a or isinstance(a[0], int): return\n"
+            "    s = os.fsdecode(a[0]); r = os.path.realpath(s if os.path.isabs(s) else os.path.join(os.getcwd(), s))\n"
+            "    writes = ev in ('os.mkdir', 'os.unlink', 'os.rename', 'os.remove', 'os.rmdir') or (ev == 'open' and ((isinstance(a[1], str) and any(c in a[1] for c in 'wax+')) or (isinstance(a[2], int) and a[2] & WRITE_FLAGS)))\n"
+            "    if not _within(r, (WS, '/dev/null') if writes else READ_OK): VIOLATIONS.append((ev, r))\n"
+            "sys.addaudithook(_h)\n"
+            f"sys.path.insert(0, {str((mount / 'scripts').resolve())!r})\n"
+            "import harness\n"
+            "assert harness.main(['doctor', '--json']) == 0 and not VIOLATIONS, VIOLATIONS\n"
+            "assert harness.main(['doctor', '--fix', '--json']) == 0 and not VIOLATIONS, VIOLATIONS\n"
+        )
+        run_env = _git_env({"HOME": str(shome), "TMPDIR": str(stmp), "PATH": gpath, "CLAUDE_PROJECT_DIR": str(ws), "CLAUDE_PLUGIN_ROOT": str(mount), "CLAUDE_PLUGIN_DATA": str(plug_data)})
+        ap = subprocess.run([sys.executable, "-B", "-c", runner], cwd=ws, env=run_env, capture_output=True, text=True)
+        self.assertEqual(ap.returncode, 0, msg=f"{ap.stdout}\n{ap.stderr}")
+        self.assertEqual(list(plug_data.iterdir()), [], "CLAUDE_PLUGIN_DATA must never be written")
+
+
+    def test_claude_code_plugin_assets_self_host_gitignore_and_claude_md_bridge(self) -> None:
+        from harness_lib import config as config_mod, state as state_mod
+        from harness_lib.doctor import build_initial_agents_md, check_plugin_assets, cmd_doctor
+
+        ws = self._repo("cc-assets")
+        plug = self._plug(ws)
+        self.assertEqual(check_plugin_assets(plug)[0], "OK")
+        (plug / ".mcp.json").write_text("[]", encoding="utf-8")
+        (plug / "hooks" / "hooks.json").write_text("{broken", encoding="utf-8")
+        status, msg = check_plugin_assets(plug)
+        self.assertEqual(status, "FAIL")
+        self.assertIn("hooks/hooks.json", msg)
+        self.assertIn(".mcp.json", msg)
+        ctx = self._ctx(ws, env={"PATH": "/usr/bin:/bin"})
+        self.assertEqual({c["name"]: c["status"] for c in cmd_doctor(self._doc_args(), ctx).data["checks"]}["plugin_assets"], "FAIL")
+
+        agents_md = build_initial_agents_md(ctx)
+        self.assertIn("${CLAUDE_PLUGIN_ROOT}/scripts/harness.py", agents_md)
+        self.assertNotIn(str(plug), agents_md)
+        (ws / "AGENTS.md").write_text(agents_md, encoding="utf-8")
+        bridge = lambda: {c["name"]: c["status"] for c in cmd_doctor(self._doc_args(), self._ctx(ws, env={"PATH": "/usr/bin:/bin"})).data["checks"]}["claude_md_bridge"]  # noqa: E731
+        self.assertEqual(bridge(), "WARN")
+        (ws / "CLAUDE.md").write_text("# Project\n@AGENTS.md\n", encoding="utf-8")
+        self.assertEqual(bridge(), "OK")
+
+        self_host = self._repo("cc-selfhost")
+        (self_host / ".claude-plugin").mkdir(parents=True, exist_ok=True)
+        (self_host / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": config_mod.PLUGIN_NAME}), encoding="utf-8")
+        (self_host / "hooks").mkdir(parents=True, exist_ok=True)
+        (self_host / "hooks" / "hooks.json").write_text(json.dumps({"hooks": {}}), encoding="utf-8")
+        sh_ctx = state_mod.build_context(plugin_root=self_host, cwd=self_host, env={"PATH": "/usr/bin:/bin"})
+        self.assertEqual(sh_ctx.scope_mode, "self_host_root")
+        fix = cmd_doctor(self._doc_args(fix=True, only="gitignore"), sh_ctx)
+        self.assertIn("/AGENTS.md", (self_host / ".gitignore").read_text(encoding="utf-8"))
+        self.assertEqual({c["name"]: c["status"] for c in fix.data["checks"]}["gitignore_hygiene"], "OK")
+
+
 if __name__ == "__main__":
     unittest.main()
