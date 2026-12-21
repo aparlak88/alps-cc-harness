@@ -333,7 +333,8 @@ flowchart LR
     "tests/test-plugin-bundle.sh",
     "tests/test-rules-and-agents.sh",
     "tests/test-retro-and-lessons.sh",
-    "tests/test-mutation-incremental.sh"
+    "tests/test-mutation-incremental.sh",
+    "tests/test-utilities.sh"
   ],
   "createFiles": [
     "skills/spec-governance/SKILL.md",
