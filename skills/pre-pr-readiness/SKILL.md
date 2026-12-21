@@ -1,166 +1,66 @@
 ---
 name: pre-pr-readiness
-description: "PR açılışı öncesi son doğrulama orkestratörü: quick_fix muafiyetini kontrol eder, sessiz derleme/test ve koşullu UI kapısından sonra tek birleşik 2-turlu pre-pr incelemesini (pr-review-pass.json) tamamlar, ardından en pahalı kapı olan mutasyonu (mutation.json; kod değiştiyse artımlı) koşturur, kod donması sonrası parking-lot temizliğini ve yerel Walkthrough'u üretip damgaları doğrular."
+description: "PR/merge öncesi pre-pr-run çapraz inceleme, artımlı mutasyon, Playwright sıfır-konsol ui damgası ve walkthrough kapısını yürütür."
 ---
 
-# Pre-PR Readiness: Birleşik PR Öncesi Hazırlık ve Kod-Donması Sonrası Rehber
+# Pre-PR Readiness: Birleşik PR ve Yerel FF-Merge Hazırlık Hattı
 
-Bu skill, bir geliştirme dalında tüm kodlama görevleri tamamlandığında ve PR açılmadan (veya yerel `git merge` çalıştırılmadan) hemen önce devreye giren zorunlu doğrulama orkestratörüdür.
+Kodlama görevleri tamamlandığında `gh pr create` veya `main` üzerinde yerel `git merge --ff-only <dal>` çalıştırılmadan hemen önce işletilen deterministik kalite orkestratörüdür. Ucuz kapıları önce, en pahalı kapı olan artımlı mutasyonu Pre-PR onayından sonra koşturur.
 
-Tek bir birleşik Pre-PR inceleme kapısı (`pr-review-pass.json`), maksimum **2 turlu devre kesici (`exit 43`)**, **kod donması sonrası Walkthrough üretimi** ve **`quick_fix` dal muafiyeti (`track.json`)** ile kaskad denetim döngülerini engeller.
+## 1. Adım 0: `quick_fix` Muafiyeti ve Sert Bütçe Sınırı
 
-> [!IMPORTANT]
-> **Sıra ilkesi (v1.0.6): ucuz kapılar önce, pahalı kapı en son.** Pre-PR dakikalar, mutasyon saatler sürer. Pre-PR'ın ürettiği her düzeltme kodu değiştirdiğinden, mutasyon Pre-PR'dan önce koşarsa her düzeltme pahalı kapıyı yeniden ödetir. Bu yüzden sıra: `1` derleme/test → `2` UI (koşullu) → `3` Pre-PR (2 tur) → `4` **mutasyon** → `5` retro → `6` kod donması sonrası (parking-lot, Walkthrough) → `7` `verify-pr-stamps` → `gh pr create`. Mutasyon, geçerli bir Pre-PR onayı yokken çalıştırılırsa **uyarı verir ama engellemez** (erken koşmak istenebilir).
-
----
-
-## 1. Kesin Doğrulama Sırası (Post-Freeze Akışı)
-
-PR açılmadan önce aşağıdaki adımlar **tam olarak bu sırayla** yürütülmelidir:
-
-### Adım 0: `quick_fix` Muafiyet Kontrolü (`track.json`)
-Önce aktif dalın `.harness/state/<branch-slug>/track.json` kaydını kontrol edin:
-- Görev oturum başında `jev_classify` ile `quick_fix` olarak sınıflandırılmış ve `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh quick-fix` (veya `stamp-gate.sh track --class quick_fix`) ile kaydedilmişse (`recordedHeadOid` mevcut `HEAD`'in atasıysa):
-  - **Adım 2 (UI damgası), Adım 3 (`pr-review-pass.json`), Adım 4 (mutasyon) ve Adım 6 (Walkthrough) tamamen muaftır** (dosya veya satır sınırı yoktur).
-  - Yine de **Adım 1 (`run-quiet.sh` testleri)**, temiz `git status --porcelain` ve değiştirilen `.md` dokümanlarının sonunda `## Teknik Terimler Sözlüğü` bulunması zorunludur.
-  - Adım 1 geçince doğrudan `gh pr create` çalıştırın (`review-pr` / `pr-auditor` tek geçişli olarak otomatik çalışır).
-- *(Güvenlik kuralı: Spec/Plan veya `pre-pr-review.json` oluşmuş bir dalda sonradan `quick-fix` kaydı açmak `pre-command-guard.sh` üzerinde kullanıcı onaylı `ask` kuralına takılır.)*
+Aktif dalın `.harness/state/<branch-slug>/track.json` kaydını kontrol edin:
+- Dal `quick_fix` ise **ve** bütçe sınırları içindeyse (`0` yeni dosya, `<= 80` net LOC): Pre-PR çapraz inceleme, mutasyon, `ui-pass.json` ve walkthrough adımlarından muaftır.
+- Yalnızca **Adım 1 (`quiet` testleri)**, temiz `git status --porcelain`, (`glossary == "on"` ise) doküman sözlüğü ve `python3 <cli> verify-pr-stamps` (`OK`) zorunludur.
+- **Bütçe Aşımı Engeli:** `quick_fix` dalı `0` yeni dosya veya `80` net LOC sınırını aşarsa `verify-pr-stamps` `STAMP_MISSING` ile birleştirmeyi kesin reddeder; bu durumda `python3 <cli> track --class small_change` ile tam incelemeli rotaya geçin.
 
 ---
 
-### Adım 1: Sessiz Derleme, Test ve Fitness Koşusu
-Tüm platform derleme ve testlerini `run-quiet.sh` üzerinden çalıştırıp her değişikliğin commit edildiğinden emin olun:
-```bash
-"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh test-suite -- dotnet test
-# veya
-"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh test-suite -- npm test
-```
-- Mimari fitness testlerinin (`NetArchTest`, `Sheriff`, `Konsist`) geçtiğini doğrulayın.
-- Web UI dosyaları değiştiyse `playwright-e2e` ile sıfır-konsol-hatası kontrolü yapın.
-- Mobil dosyalar değiştiyse `mobile-diagnostics` (`mobile-logs.sh`) ile kilitlenme ve log temizliğini kontrol edin.
-- Üretim/test dosyalarını commit edin (`stamp-gate.sh review --kind pre-pr` kirli çalışma ağacında çalışmaz).
+## 2. Adım 1 & Adım 2: Sessiz Testler ve Koşullu Playwright UI Kapısı
 
----
-
-### Adım 2 (Koşullu): UI/Frontend Kalite ve Anti-Slop Kapısı (`stamp-gate.sh ui`)
-Bu adım **yalnızca** dal farkında üretim UI dosyaları (`.html`, `.tsx`, `.css`, `.scss`, `.component.ts`, `.xaml`, SwiftUI `Features`/`Views`, Compose `features`/`ui`) değiştiyse **VE** ortamda `impeccable` kuruluysa zorunludur (saf backend görevlerinde ve `impeccable` kurulu değilken atlanır):
-1. Impeccable `critique` / `audit` bulgularında `P0 = 0` ve `P1 = 0` olduğunu doğrulayın (`PRODUCT.md` / `DESIGN.md` uyumu dahil).
-2. `stamp-gate.sh ui` komutu Web UI dosyaları için `impeccable detect --json` taramasını (`DO_NOT_TRACK=1 IMPECCABLE_LIVE_COPY_AGENT=off`) otomatik çalıştırır ve sıfır bulgu aldığında `codeTreeSha` özetine bağlı `ui-pass.json` damgasını yazar:
+1. **Sessiz Derleme, Test ve Fitness (`quiet`):**
    ```bash
-   "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh ui --verdict PASS --p0 0 --p1 0
+   python3 <cli> quiet test-suite -- <proje-test-komutu>
    ```
-   *(Not: `detect` exit kodu `2` dönerse veya `P0`/`P1 > 0` ise `PASS` damgası reddedilir.)*
+   Mimari fitness (`REMEDIATION:`) testlerinin geçtiğini, mobil değişiklik varsa `mobile-logs` çıktısının temiz olduğunu ve tüm üretim/test değişikliklerinin commit edildiğini doğrulayın.
+2. **Koşullu UI & Playwright Sıfır-Konsol Kapısı (`ui-pass.json`, tek `ui` damgası):**
+   Dal farkında deterministik UI dosyası (`.html`, `.htm`, `.tsx`, `.jsx`, `.vue`, `.svelte`, `.astro`, `.css`, `.scss`, `.sass`, `.less`, `.component.ts` veya `res/layout/*.xml`) değiştiyse `verify-pr-stamps` `ui-pass.json` damgasını zorunlu tutar *(SwiftUI `.swift` ve Jetpack Compose `.kt` görünüm değişikliklerinde isteğe bağlı/önerilen kalite adımı olarak da çalıştırılabilir)*:
+   - `@playwright/mcp` (`browser_console_messages`, `browser_network_requests`, erişilebilirlik anlık görüntüsü; ayrıntılı ağ/performans için `Chrome DevTools`) ve projenin Playwright E2E paketiyle **0 `pageerror`, 0 beklenmeyen `console.error`, 0 HTTP `5xx`/CORS** ve `P0 = 0, P1 = 0` erişilebilirlik/görsel uyumunu doğrulayın. E2E testlerini `python3 <cli> quiet pw-e2e -- npx playwright test` ile koşturun.
+   - Playwright temel fikstürü `page.on('pageerror')`, beklenmeyen `console.error` ve `response.status() >= 500` dinleyicilerini bağlayıp İngilizce `REMEDIATION:` mesajıyla testi düşürmelidir (şablon: [platform-contracts.md](../spec-governance/references/platform-contracts.md) `Angular` bölümü). Konumlayıcılarda `getByRole`/`getByLabel` kullanın; kırılgan CSS yollarından kaçının.
+   - Commit sonrasında `codeTreeSha`-bağlı UI damgasını yazın:
+     ```bash
+     python3 <cli> ui --verdict PASS --p0 0 --p1 0
+     ```
 
 ---
 
-### Adım 3: Birleşik 2 Turlu Pre-PR İncelemesi (`stamp-gate.sh review --kind pre-pr --auto-stamp`)
-Domain Canon (`glossary`, `flows`, `lessons`), Clean Architecture + İngilizce `REMEDIATION:`, YAGNI / Rule of Three, `allowedFiles` kapsam kilidi, 7-Yüzey Güvenlik ve (kod/betik değiştiyse) TDD davranışsal test kapsamı **tek bir birleşik incelemede** denetlenir (salt doküman PR'larında TDD bölümü otomatik `N/A` olur; Walkthrough henüz yazılmadığı için bu incelemeden bilinçli olarak hariç tutulur):
+## 3. Adım 3: `pre-pr-run`, Çapraz Aile İnceleme Zinciri ve `maxReviewRounds`
 
-1. **1. Tur — Tam Denetim (`agy -p`; model/efor `HARNESS_AGY_MODEL_PRE_PR`/`HARNESS_AGY_EFFORT_PRE_PR`, varsayılan `gemini-4-neon-medium`/`medium`):**
-   ```bash
-   "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review \
-     --kind pre-pr \
-     --plan "docs/superpowers/plans/YYYY-MM-DD-<konu>.md" \
-     --allow-file "src/..." \
-     --auto-stamp
-   ```
-   - **`exit 42` (`agy` erişilemez) OpenRouter Fallback Protokolü:** `agy` CLI kurulu değilse veya hata/zaman aşımı verirse komut `exit 42` ve `reason` JSON'ı döner (tur hakkı yakmaz). Kullanıcıya `reason` bilgisini bildirip `AskUserQuestion` ile aynı incelemenin OpenRouter üzerinden sürdürülüp sürdürülmeyeceğini sorun (zamanlayıcı kurulmaz):
-     - **Evet:** Aynı komutu `--provider openrouter` ile yeniden çalıştırın (TDD incelemesinde `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind tdd --provider openrouter --auto-stamp`). Model harness tarafından seçilmez; projenin `.claude/settings.json` `env` alanındaki `HARNESS_OPENROUTER_MODEL_PRE_PR` (`tdd` için `HARNESS_OPENROUTER_MODEL_TDD`) ile `.claude/settings.local.json` `env` alanındaki (veya kabuk ortamındaki) `OPENROUTER_API_KEY` kullanılır, eksik değişken `exit 42` ile adıyla bildirilir:
-       ```bash
-       "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --provider openrouter --auto-stamp
-       ```
-     - **Hayır:** DURUN ve durumu kullanıcıya raporlayın.
-   - **1. Tur `PASS` (`criticalCount == 0`, `importantCount == 0`):** `--auto-stamp` doğrudan `pr-review-pass.json` damgasını yazar. Doğrudan **Adım 4**'e geçin.
-2. **1. Tur `FAIL` -> Tek Toplu Düzeltme (*Batch Fix*) + 2. Tur Regresyon Modu:**
-   - Raporlanan tüm `Critical` ve `Important` bulguları **tek bir toplu düzeltme diliminde** giderin, testleri yeniden `run-quiet.sh` ile doğrulayın ve tüm değişiklikleri **yeni bir tek commit olarak kaydedin** (`git commit --amend` kullanmayın; aynı `mergeBaseOid` üzerindeki `--amend` devre kesiciyi sıfırlamaz ve 2. tura sayılır); dal farkında (`<base>..HEAD`) UI dosyası varsa ve `impeccable` kuruluysa yeni `HEAD` üzerinde **commit sonrasında** Adım 2 (`stamp-gate.sh ui`) damgasını tazeleyin (`ui-pass.json`, `HEAD`'in `codeTreeSha` özetine bağlandığı için commit öncesinde basılan damga commit ile bayatlar).
-   - Ardından `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --auto-stamp` komutunu ikinci kez çalıştırın (varsa yeni test dosyalarını `--allow-file` ile ekleyin; motor 1. tur kümesiyle otomatik birleştirir).
-   - 2. tur otomatik olarak **Yalnızca Regresyon Modunda** çalışır: yalnızca 1. tur bulgularının kapanışını ve `<round1HeadOid>..HEAD` düzeltme farkının yeni hata sokmadığını denetler; dokunulmamış kod için yeni stil veya spekülatif istek üretmez.
-3. **PASS Sonrası Kod Değişirse (v1.0.6) — ucuz yeniden onay:** Onay (`pr-review-pass.json`) bir `headOid`'e bağlıdır; sonraki commit'ler o noktaya göre sınıflandırılır:
-   - **Yalnızca test dosyası eklendi/değişti** (mutasyon FAIL → test düzeltme turu gibi): onay geçerli kalır; `review --kind pre-pr` dış inceleme çağırmadan `cached: true`, `driftClass: "test-only"` döner ve `verify-pr-stamps` "test-only change, stamp still valid" notu verir. Gerekçe: Pre-PR'ın kapsamı üretim yüzeyidir (Canon, Clean Architecture, 7-yüzey güvenlik); testler üretim davranışını değiştirmez.
-   - **Üretim dosyası değişti:** tam tur değil, **regresyon modu** — yalnızca onaylı `headOid..HEAD` farkı incelenir (`mode: "regression"`, tur sayacı ve 2 turlu devre kesici aynen geçerlidir).
-   - **Test silindi, doküman değişti, yapılandırma/`.csproj` değişti veya taban ilişkilendirilemedi:** onay geçerli sayılmaz (silinen test, TDD kapsamını sessizce düşürebilir); regresyon modunda yeniden incelenir.
-4. **Devre Kesici (`exit 43`):**
-   - 2. tur sonunda hâlâ `FAIL` dönerse (veya ardışık `>= 3` çalıştırma hatası alınırsa) komut **`exit 43`** (`circuitBreakerTripped: true`) ile durur.
-   - **Otomatik düzeltme/inceleme döngüsünü derhal kesin** ve kalan bulguları kullanıcıya sunun. Kullanıcı açıkça onaylamadan manuel `pr-review --verdict PASS`, `--reset-rounds` veya `--circuit-breaker-override` çağırmayın (`pre-command-guard.sh` bunları `ask` ile kilitler).
+Tek komutluk orkestratörü başlatın (sırasıyla `review --kind pre-pr --auto-stamp` (`pr-review-pass.json`) → `mutation --auto-stamp` → `verify-pr-stamps` adımlarını yürütür):
 
-> [!NOTE]
-> `canon-auditor` ve `security-reviewer` alt ajanları zorunlu Pre-PR kapısından çıkarılmıştır; yalnızca derin mimari veya tehdit modellemesi gerektiren durumlarda isteğe bağlı (*on-demand*) uzman alt ajan olarak çağrılabilirler.
-
----
-
-### Adım 4: Mutasyon Kapısı (`stamp-gate.sh mutation --auto-stamp`) — en pahalı kapı, Pre-PR'dan SONRA
-Sıra: **build/test yeşil → UI → Pre-PR → mutasyon**. Değişen kaynak dosyalarda mutasyon testi çalıştırılır:
 ```bash
-"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh mutation --auto-stamp            # varsayılan eşik 70; kod değiştiyse otomatik artımlı
-"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh mutation --auto-stamp --threshold 80
-"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh mutation --auto-stamp --full         # her zaman tam koşu
-"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh mutation --auto-stamp --incremental  # tam koşuya düşmek yerine hata ver (saatler sürebilir)
-"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh mutation --dry-run                   # planı göster (rerun/carried), hiçbir şey koşturma
+python3 <cli> pre-pr-run [--plan PLAN.md]
 ```
-- **Pre-PR bağımlılığı:** geçerli bir `pr-review-pass.json` yokken çalıştırılırsa uyarı (`warnings`) basılır ama **engellenmez**. Mutasyondan sonra çıkan Pre-PR üretim düzeltmesi bu damgayı bayatlatır (aşağıdaki artımlı koşu yalnızca değişen dosyaları yeniden koşar).
-- `pass` veya gerekçeli `skipped` → `.harness/state/<branch-slug>/mutation.json` (`codeTreeSha`'ya ve `headOid`'e bağlı) damgalanır. `fail`, `error` ve `needs_llm` **asla** damgalanmaz.
-- **Damga içeriği (v1.0.6):** `schemaVersion: 2`, `headOid`, `runKind` (`full` | `incremental` | `carried`), `basedOn` (üzerine kurulduğu önceki onay) + `chain` (izlenebilir zincir), `configHash`, `mutatedFiles`, `carriedFiles` ve dosya bazında `fileResults` (killed/timeout/survived/noCoverage + survived listesi, grup/proje).
-- **Artımlı yeniden onay (otomatik):** önceki onay geçerli bir taban ise (aynı dal, `schemaVersion >= 2`, `codeTreeSha` kayıtlı `headOid`'in ağacıyla eşleşiyor, `configHash` değişmemiş) yalnızca taban→HEAD farkındaki **üretim** dosyaları mutasyona sokulur; değişmeyenlerin sonuçları taşınır; birleşik ağırlıklı skor `(killed+timeout)/(toplam mutant)` eşikle karşılaştırılır ve yeni `codeTreeSha` ile damgalanır.
-  - **Yalnızca test eklendi/değişti** → araç hiç çalışmaz (`runKind: "carried"`); test eklemek skoru düşürmez. `verify-pr-stamps` bu durumda damgayı eski `codeTreeSha` ile de geçerli sayar.
-  - **Test silindi** → silinen testin hizmet ettiği grupların tamamı yeniden koşar (silinen test öldürdüğü mutantları geri getirebilir); sahibi bilinmeyen test için tüm gruplar.
-  - **Üretim dosyası silindi/yeniden adlandırıldı** → o dosyanın grubu yeniden koşar (grup yoksa tam koşu).
-  - **Yapılandırma/profil/grup değişti, `.csproj`/build dosyası değişti, taban yok/bozuk/eski (1.0.5) veya zincir kopuk** → güvenli tarafta tam koşu; neden `fullReason` alanında yazılır.
-  - Test kalıbı profil bazındadır (`testPatterns`; .NET: `tests/**`, `**/*Tests.cs`, `**/*.Tests/**` …) ve `.harness/mutation.json` ile ayarlanabilir.
-- `fail` (exit `1`): hayatta kalan mutantlar için **yalnızca test dosyalarını** güçlendirin, commit edin ve **bir kez** yeniden çalıştırın (test-only düzeltme Pre-PR onayını bozmaz). Düzeltme üretim kodunu da değiştirdiyse Pre-PR önce regresyon modunda yeniden onaylanmalıdır. 2. `FAIL` (veya 3 ardışık `error`) → **`exit 43`** devre kesici: DURUN ve kullanıcıya eskalasyon yapın.
-- `needs_llm` (araç yok, exit `0`): 5–10 hedefli mutant üretip testleri çalıştırın, raporu yazın ve `--llm-report <dosya>` ile içeri alın (damga `mode: llm`; güvenlik gereği `--llm-report` her zaman `pre-command-guard.sh` üzerinde **`ask` kullanıcı onayına** bağlıdır). LLM damgaları artımlı taban olmaz.
-- **Tek-HTML (`index.html`) Teslimatları:** Tüm üretim JS kodunun satır içi `<script>` barındıran tek bir `index.html` içinde yaşadığı projelerde `scripts/lib/mutation/run.py` içindeki `SRC_EXT` `.html` uzantısını içermediğinden `stamp-gate.sh mutation --auto-stamp` doğrudan `status: "skipped"` (`reason: "no changed source files"`) damgalar; bu tür projelerde gerçek mutasyon güvencesi için `os.tmpdir()` üzerinde çalışan otomatik bir mutasyon fitness testi (`tests/mutation-fitness.test.*`) eklenmesi önerilen desendir.
-- Eşik (`>= 70`), 2. `FAIL`/3 hata → `exit 43` devre kesici ve `ask` kilitleri (`--threshold < 70`, `--llm-report`, `--reset-rounds`) artımlı modda da aynen geçerlidir. `quick_fix` dalları muaftır.
+
+### A. Otonom `agy_cli` → `openrouter` Zinciri
+- Kod Claude tarafından yazıldığı için inceleme **çapraz ailedir**: önce salt-okunur `agy -p` (`agy_cli`, Gemini), hazır değilse soru sormadan `openrouter` denenir (`review.providers`). Anahtarlar yalnızca `.harness/secrets.env` içinden bellekte okunur; asla ekrana basılmaz.
+- Hiçbir sağlayıcı hazır değilse tur yakılmadan **`exit 42`** döner: nedeni raporlayıp `python3 <cli> doctor` önerin. Sağlayıcı/model **sapması** (`--provider`, `--model`) `force_ask` onayı gerektirir.
+- Yanıtta `VERDICT_JSON` yoksa sonuç `insufficient_evidence` sayılır ve tur yakılmaz; hükmü elle `PASS` yazmak yasaktır.
+
+### B. Parametrik `review.maxReviewRounds` (`1..5`, Varsayılan `2`) ve Artımlı Mutasyon
+- **Tur ve Sağlayıcı Kilidi:** 1. turda (`full`) etkin tur tavanı (`maxRoundsLocked`) ve sağlayıcı zinciri (`providersLocked`: `["agy_cli", "openrouter"]`) `review-rounds-pre-pr.json` içine kilitlenir (`PASS` alındığında sayaç arşivlenip sıfırlanır).
+- **Regresyon ve Devre Kesici:** 1. tur `FAIL` dönerse tüm `Critical`/`Important` bulguları **tek toplu düzeltme commit'inde** giderin (UI varsa `ui` damgasını tazeleyin) ve `pre-pr-run` komutunu yeniden çalıştırın (`2..maxRoundsLocked` turları yalnızca açık bulguları + `fix_diff ±20` kesitini gönderir). Son turda da `FAIL` olursa **`exit 43`** devre kesicisi tetiklenir: otomatik döngüyü durdurup kullanıcıya raporlayın (`review --reset-rounds`, `pr-review ... --circuit-breaker-override --reason "<gerekçe>"`, `review` üzerindeki `--provider`/`--model` sapmaları ve `config.json` üstü `--max-rounds` `force_ask` gerektirir). Tüm sağlayıcılar erişilemezse tur yakmadan **`exit 42`** döner.
+- **7 Dilli Artımlı Mutasyon (`schemaVersion: 2`, Eşik `>= 70`):** Pre-PR `PASS` sonrasında yalnızca etkilenen üretim birimleri mutasyona girer (`test-only` ve `/AGENTS.md` değişikliklerinde `carried` olarak anında geçer). Hayatta kalan mutant varsa yalnızca testleri güçlendirip commit edin ve yeniden koşturun (`needs_llm` durumunda `--llm-report <dosya>` `force_ask` onayına tabidir).
 
 ---
 
-### Adım 5: Retro (`harness-retro`)
-`"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh retro [--last N] [--out FILE]` yalnızca **önerilen** değişiklikleri basar (tam / artımlı / taşınan mutasyon koşuları süre ve dosya sayılarıyla ayrı gösterilir); `hooks.json`/guard/kural dosyalarını asla otomatik değiştirmez, önce `AskUserQuestion` sorulur.
+## 4. Adım 4 & Adım 5: Kod Donması Sonrası Walkthrough ve Son Doğrulama
 
----
-
-### Adım 6: Kod Donması Sonrası `docs/parking-lot.md` Temizliği ve Walkthrough Üretimi
-> [!NOTE]
-> **Walkthrough varsayılan olarak KAPALIDIR.** Yalnızca projenin `.claude/settings.json` (veya `settings.local.json`) `env` bloğunda `"HARNESS_WALKTHROUGH": "on"` (`1`/`true`/`yes`/`enabled`/`required` da kabul edilir) ayarlıysa, ya da ortam değişkeni olarak verilmişse üretilir ve `gh pr create` / yerel `git merge` kapıları onu zorunlu kılar. Değer yoksa veya başka bir değerse **bu adımın 3. maddesini (Walkthrough üretimi) atlayın**; `docs/parking-lot.md` temizliği (2. madde) yine yapılır.
-
-`pr-review-pass.json`, `mutation.json` (ve varsa `ui-pass.json`) damgaları alınıp **kod tamamen donduktan sonra** tek seferde PR mühendislik rehberini hazırlayın. `codeTreeSha` hesabı `docs/walkthroughs/` ve `docs/parking-lot.md` yollarını dışarıda bıraktığı için bu adım mevcut damgaları bozmaz. Bu dosyalar harness çıktısıdır: **yalnızca yerelde üretilir/güncellenir, asla `git add` veya commit edilmez** (`pre-command-guard.sh` bu yolları hedefleyen `git add -f` ve commit girişimlerini reddeder).
-
-1. **Tam Dal Farkını Çıkarın:**
+1. **Yerel Otopark ve Parametrik Walkthrough (`walkthrough == "on"`):**
+   - Bu dalda çözülmüş maddeleri yerel `docs/parking-lot.md` içinden temizleyin.
+   - `.harness/config.json` içinde `walkthrough` varsayılan olarak `"off"` değerindedir (`"off"` iken walkthrough üretmeyin). **`walkthrough == "on"`** ise [walkthrough-template.md](./templates/walkthrough-template.md) şablonunu kullanarak yerel `docs/walkthroughs/YYYY-MM-DD-<konu>.md` dosyasını (`>= 2` gerçek bileşenli Mermaid diyagramı + `## 3. Dosya Bazlı Değişiklik Analizi` altında `%100` diff dosyaları için somut *Ne/Neden* analizi; `glossary == "on"` ise sonda `## Teknik Terimler Sözlüğü`) oluşturun. Yerel çıktıları asla `git add` etmeyin.
+2. **Son Damga Kapısı ve PR / Yerel FF-Merge:**
    ```bash
-   git diff --name-status <base>..HEAD
-   git diff --stat <base>..HEAD
+   python3 <cli> verify-pr-stamps
    ```
-2. **Çözülmüş Otopark Kayıtlarını Temizleyin (`docs/parking-lot.md`):**
-   Mevcut dal farkının (`git diff <base>..HEAD`) `docs/parking-lot.md` içindeki herhangi bir maddeyi zaten çözüp çözmediğini kontrol edin; bu dalda çözülmüş maddeleri PR açmadan önce `docs/parking-lot.md` dosyasından yerelde temizleyin.
-3. **Şablondan Rehberi Üretin (`docs/walkthroughs/YYYY-MM-DD-<ozellik>.md`):**
-   `${CLAUDE_PLUGIN_ROOT}/skills/pre-pr-readiness/templates/walkthrough-template.md` şablonunu okuyup tüm köşeli parantez yer tutucularını gerçek proje bilgileriyle doldurun:
-   - **Problem Bağlamı ve Mimari Kararlar:** Kök problem, seçilen yaklaşım ve trade-off'lar.
-   - **Mimari ve Veri Akışı Diyagramları (`>= 2` Mermaid):** Gerçek sınıf, arayüz ve metod adlarıyla en az 2 adet ```` ```mermaid ```` diyagramı.
-   - **`## 3. Dosya Bazlı Değişiklik Analizi` (Tam Kapsama):** `git diff --name-status <base>..HEAD` içindeki (`docs/walkthroughs/*` ve `docs/parking-lot.md` hariç) **her bir dosya** için `[ÜRETİLDİ | GÜNCELLENDİ | SİLİNDİ]` başlığı altında somut **Ne Değişti / Ne Üretildi?** ve **Neden Değişti / Neden Üretildi?** açıklamaları.
-   - **Kenar Durumlar, Somut Doğrulama Kanıtları ve Sözlük:** `pr-review-pass.json` (+ varsa `ui-pass.json`) sonuçları, çalıştırılan komutlar, kapsam dışı notlar ve doküman sonunda boş olmayan `## Teknik Terimler Sözlüğü`.
-
-   *(`pre-command-guard.sh` yerel `.md` dosyasını aynı `Ne`/`Neden` ve sözlük kuralıyla otomatik doğrular.)*
-
----
-
-### Adım 7: Son Kapı Doğrulaması (`verify-pr-stamps`) ve `gh pr create`
-Damgaların güncel `codeTreeSha` özetiyle eşleştiğini (veya yalnızca test değişikliği nedeniyle geçerli sayıldığını) doğrulayın:
-```bash
-"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh verify-pr-stamps
-```
-`codeTreeSha` uyuşmazlığı doğrudan hata yerine **sınıflandırılır**: `test-only change ... stamp still valid` (not, exit `0`) veya `production files changed: <liste>; run ... mutation --auto-stamp (incremental ...)` / `review --kind pre-pr --auto-stamp (regression mode ...)` (eyleme dönük hata, exit `1`). Pre-PR onayı test **silinince** ve doküman değişince de bayatlar; mutasyon onayı doküman değişikliğinde geçerli kalır. `ui-pass.json` değişmeden katıdır.
-Çıkış kodu `0` ise, (`HARNESS_WALKTHROUGH` açıksa) `docs/walkthroughs/*.md` dal farkındaki tüm dosyaları kapsıyorsa ve `git status --porcelain` tamamen temiz ise `gh pr create` komutunu çalıştırın. PR oluşturulduktan sonra `stop-gate.sh`, tek geçişli `review-pr` (`pr-auditor`) denetimini tetikleyecektir.
-
----
-
-## Teknik Terimler Sözlüğü
-
-| Terim | Açıklama |
-| :--- | :--- |
-| **`codeTreeSha`** | `docs/walkthroughs/*` ve `docs/parking-lot.md` hariç tutularak hesaplanan, Pre-PR damgalarını kriptografik olarak kilitleyen ağaç özeti. |
-| **`exit 43` (Circuit Breaker)** | Birleşik Pre-PR incelemesinde 2. tur sonunda `FAIL` veya 3 ardışık hata oluştuğunda döngüyü durduran çıkış kodu. |
-| **Post-Freeze Walkthrough** | Tüm kod ve inceleme düzeltmeleri bitip `pr-review-pass.json` alındıktan sonra üretilen mühendislik PR rehberi. |
-| **`mutation.json`** | Değişen kaynak kodda mutasyon skorunun eşiği geçtiğini (veya gerekçeli `skipped`) `codeTreeSha`/`headOid`'e bağlı kanıtlayan damga; dosya bazlı sonuçları (`fileResults`) ve üzerine kurulduğu tabanı (`basedOn`, `chain`) taşır; `verify-pr-stamps` zorunlu kılar. |
-| **Artımlı mutasyon (`runKind: incremental`)** | Kod değiştiğinde yalnızca değişen üretim dosyalarını (veya etkilenen grupları) yeniden mutasyona sokup diğer sonuçları önceki onaydan taşıyan koşu; `carried` = hiçbir araç çalışmadan (test-only değişiklik) yeniden damga; `full` = tam koşu (`--full` veya güvenli geri dönüş). |
-| **`testPatterns`** | Hangi yolların "test dosyası" sayıldığını belirleyen glob listesi (profil/`.harness/mutation.json`); test-only değişiklik kuralının temeli. |
-| **`pr-review-pass.json`** | Domain Canon, Clean Architecture, 7-Yüzey Güvenlik ve TDD test kapsamını tek geçişte onaylayan birleşik Pre-PR damgası. |
-| **`track.json` (`quick_fix`)** | Küçük düzeltme dallarını Pre-PR incelemesi ve Walkthrough zorunluluğundan muaf tutan dal bazlı durum kaydı. |
+   `OK` döndüğünde (`BUDGET_EXCEEDED` yalnızca kullanıcı `force_ask` onayıyla geçebilir) `gh pr create` veya `main` üzerinde `git merge --ff-only <dal>` çalıştırın; ardından `Stop` kancasının tetiklediği `review-pr` denetimini tamamlayın.

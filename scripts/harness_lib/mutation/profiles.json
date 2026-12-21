@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 2,
+  "order": [
+    "ts-stryker",
+    "dotnet-stryker",
+    "kotlin-pit",
+    "swift-muter",
+    "python-mutmut",
+    "go-mutesting",
+    "rust-cargo-mutants"
+  ],
+  "profiles": {
+    "ts-stryker": {
+      "id": "ts-stryker",
+      "detect": ["package.json"],
+      "extensions": [".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"],
+      "check": "npx --no-install stryker --version",
+      "run": "npx --no-install stryker run --mutate {changed_files} --reporters json,clear-text",
+      "report": "reports/mutation/mutation.json",
+      "parser": "stryker",
+      "cleanupPaths": ["reports/mutation", ".stryker-tmp"]
+    },
+    "dotnet-stryker": {
+      "id": "dotnet-stryker",
+      "detect": ["*.sln", "*.slnx", "*.csproj"],
+      "extensions": [".cs"],
+      "check": "dotnet stryker --help",
+      "run": "dotnet stryker {solution:--solution} {repeat:--mutate} {exclude:--mutate} --reporter json --output StrykerOutput",
+      "exclude": ["!**/tests/**"],
+      "report": "StrykerOutput/**/mutation-report.json",
+      "parser": "stryker",
+      "cleanupPaths": ["StrykerOutput"],
+      "timeout": 5400,
+      "unitCwd": "project",
+      "groupRun": "dotnet stryker {project:--project} {test_project:--test-project} {repeat:--mutate} {exclude:--mutate} --reporter json --output {output}",
+      "outputDir": "StrykerOutput",
+      "testPatterns": [
+        "tests/**",
+        "**/tests/**",
+        "**/test/**",
+        "**/*.Tests/**",
+        "**/*.Test/**",
+        "**/*Tests.cs",
+        "**/*Test.cs"
+      ]
+    },
+    "kotlin-pit": {
+      "id": "kotlin-pit",
+      "detect": ["build.gradle", "build.gradle.kts"],
+      "extensions": [".kt", ".kts", ".java"],
+      "check": "test -x ./gradlew && ./gradlew tasks --all 2>/dev/null | grep -Eq '(^|:)pitest([[:space:]]|$)'",
+      "run": "./gradlew pitest",
+      "report": "build/reports/pitest/**/mutations.xml",
+      "parser": "pit",
+      "filterReportToChanged": true
+    },
+    "swift-muter": {
+      "id": "swift-muter",
+      "detect": ["Package.swift", "*.xcodeproj"],
+      "extensions": [".swift"],
+      "check": "command -v muter",
+      "run": "muter run --format stryker --output muter-report.json --files-to-mutate {changed_files}",
+      "report": "muter-report.json",
+      "parser": "stryker",
+      "cleanupPaths": ["muter-report.json"]
+    },
+    "python-mutmut": {
+      "id": "python-mutmut",
+      "detect": ["pyproject.toml", "setup.py", "requirements.txt"],
+      "extensions": [".py"],
+      "check": "command -v mutmut",
+      "run": "mutmut run && mutmut results --all true > mutmut-report.txt",
+      "report": "mutmut-report.txt",
+      "parser": "mutmut",
+      "filterReportToChanged": true,
+      "allowedExitCodes": [0, 2],
+      "cleanupPaths": ["mutants", ".mutmut-cache", "mutmut-report.txt"]
+    },
+    "go-mutesting": {
+      "id": "go-mutesting",
+      "detect": ["go.mod"],
+      "extensions": [".go"],
+      "check": "command -v go-mutesting",
+      "run": "go-mutesting {changed_files_space} > go-mutesting-report.txt",
+      "report": "go-mutesting-report.txt",
+      "parser": "go-mutesting",
+      "cleanupPaths": ["go-mutesting-report.txt"]
+    },
+    "rust-cargo-mutants": {
+      "id": "rust-cargo-mutants",
+      "detect": ["Cargo.toml"],
+      "extensions": [".rs"],
+      "check": "cargo mutants --version",
+      "run": "cargo mutants {repeat:--file}",
+      "report": "mutants.out/outcomes.json",
+      "parser": "cargo-mutants",
+      "allowedExitCodes": [0, 2, 3],
+      "cleanupPaths": ["mutants.out"]
+    }
+  }
+}

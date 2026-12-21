@@ -1,9 +1,9 @@
-name: Harness Test Suite & Lint
+name: Harness Test Suite
 on:
   push:
-    branches: [main]
+    branches: [main, release/v2]
   pull_request:
-    branches: [main]
+    branches: [main, release/v2]
   workflow_dispatch:
 
 concurrency:
@@ -17,31 +17,20 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      HARNESS_PERF_BUDGET_MS: "5000"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Ensure shellcheck and jq are installed
-        run: |
-          if ! command -v shellcheck >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
-            sudo apt-get update && sudo apt-get install -y shellcheck jq
-          fi
-      - name: Run shellcheck
-        run: shellcheck -S warning scripts/*.sh scripts/hooks/*.sh tests/*.sh
-      - name: Run test suite (Linux)
-        run: bash tests/run-all.sh
+      - name: Run stdlib unittest suite (Linux)
+        run: python3 -m unittest discover -s tests -v
 
   test-macos:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 30
-    env:
-      HARNESS_PERF_BUDGET_MS: "5000"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Run test suite (macOS /bin/bash 3.2)
-        run: /bin/bash tests/run-all.sh
+      - name: Run stdlib unittest suite (macOS)
+        run: python3 -m unittest discover -s tests -v

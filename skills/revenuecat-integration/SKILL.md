@@ -1,81 +1,99 @@
 ---
 name: revenuecat-integration
-description: "`revenuecat` plugin'i ve Clean Architecture ile abonelik, yetki (entitlement) ve webhook entegrasyonu: istemci makbuzuna asla güvenmeme ilkesi, eştkili (idempotent) webhook işleme ve Domain katmanı izolasyonu uygular."
+description: "Clean Architecture Domain saflığı, sunucu tarafı yetki doğrulaması ve idempotent webhook ile RevenueCat abonelik entegrasyonu kurar."
 ---
 
-# RevenueCat Integration & In-App Purchase Engineering
+# RevenueCat Integration: Clean Architecture Abonelik ve Webhook Kontratı
 
-Bu skill, iOS, Android, Web ve .NET backend platformlarında RevenueCat entegrasyonunu Clean Architecture ve DDD prensiplerine tam uyumlu olarak tasarlamak ve uygulamak için rehberlik eder.
+iOS, Android, Web/Angular ve `.NET` backend projelerinde RevenueCat abonelik/yetki (*entitlement*) entegrasyonunu Clean Architecture katman saflığı, sıfır istemci-makbuzu güveni ve eştkili (*idempotent*) webhook güvenliğiyle uygular. Paket eklemeden önce sürüm kilidini [spec-governance](../spec-governance/SKILL.md) (`harness.py context7`) üzerinden doğrulayın.
 
-Bağımlılık: `revenuecat@claude-plugins-official` plugin'i (RevenueCat MCP araçları ve SDK rehberi) ve `context7@claude-plugins-official` (resmi SDK dokümantasyonu). Bu skill yalnızca harness'a özgü mimari kuralları ekler.
+## 1. Pazarlıksız Mimari ve Güvenlik Değişmezleri
 
----
-
-## 1. Temel Mimari İlkeler (Non-Negotiable Invariants)
-
-1. **Katman İzolasyonu (Domain Saflığı):**
-   - RevenueCat SDK'ları (`Purchases`, `CustomerInfo`, `Package`, `Offering` vb.) kesinlikle `Domain` veya `Presentation` (View/Controller) katmanlarına doğrudan sızamaz.
-   - `Domain` katmanında sağlayıcıdan bağımsız `ISubscriptionGateway` veya `ISubscriptionRepository` arayüzü tanımlanır.
-   - Somut RevenueCat SDK çağrıları yalnızca `Infrastructure` (backend) veya `Data` (mobil/web) katmanındaki adaptör sınıfında yer alır.
-2. **Asla İstemci Makbuzuna Güvenme (Server-Side Entitlement Truth):**
-   - Mobil istemciden gelen "satın alma başarılı" yanıtına dayanarak kullanıcıya kalıcı hak tanınamaz.
-   - Gerçek yetki durumu daima sunucu tarafında doğrulanmış `Entitlements` verisiyle belirlenir.
-3. **Eştkili (Idempotent) Webhook Yönetimi:**
-   - Apple App Store ve Google Play yenileme, iptal ve süre uzatım olayları RevenueCat webhook'ları üzerinden asenkron gelir.
-   - Webhook işleyicisi aynı `event_timestamp_ms` veya `id` ile gelen bildirimleri iki kez işlemez (Idempotency Key / Outbox deseni).
+1. **Tam `Domain` ve `Presentation` İzolasyonu:**
+   - RevenueCat SDK/REST tipleri (`Purchases`, `CustomerInfo`, `Offering`, `Package` vb.) `Domain` veya `Presentation`/`Features` katmanlarına **asla import edilemez**.
+   - `Domain` (veya `Application`) katmanında sağlayıcıdan bağımsız çıkış portu (`IBillingGateway` / `SubscriptionRepository`) ve kanonik değer nesneleri (`CustomerSubscription`, `SubscriptionTier` — `docs/canon/glossary.md` ile uyumlu) tanımlanır; SDK/HTTP adaptörü ve DTO eşleyicileri yalnızca `Infrastructure` / `Data` içinde yaşar.
+2. **İstemci Makbuzuna Asla Güvenmeme (*Server-Side Entitlement Truth*):**
+   - Mobil/web istemciden gelen satın alma dönüşü tek başına kalıcı yetki açamaz; yetki kararı sunucu tarafında doğrulanmış RevenueCat REST API / webhook durumuna dayanır.
+   - Mobil tarafta kullanıcı kimliği ve oturum anahtarları yalnızca iOS `Keychain` veya Android `Keystore` / `EncryptedSharedPreferences` içinde tutulur.
+3. **Sabit-Zamanlı İmza Doğrulamalı & Eştkili (*Idempotent*) Webhook İşleme:**
+   - Webhook `Authorization` paylaşımlı sırrını doğrularken uzunluk sızıntısını önlemek için her iki değeri önce sabit boyutlu `SHA-256` / HMAC özetine indirgeyip sabit-zamanlı karşılaştırma (`CryptographicOperations.FixedTimeEquals`, `hmac.compare_digest`, `timingSafeEqual`) uygulayın.
+   - Asenkron mağaza olaylarını (`INITIAL_PURCHASE`, `RENEWAL`, `BILLING_ISSUE`, `CANCELLATION`, `EXPIRATION`) benzersiz `event.id` (`IdempotencyKey` + Outbox) ile tekilleştirin ve sıra dışı (*out-of-order*) teslimlerin daha yeni `event_timestamp_ms` durumunu geri düşürmesini engelleyin.
+   - Dış RevenueCat HTTP çağrılarında yalnızca `2xx` durum koduna güvenmeyip gövde-içi hata alanlarını doğrulayın ve hata yanıtlarında `RequestUri` gizli sorgu parametrelerini asla loglamayın.
 
 ---
 
-## 2. RevenueCat Plugin Kullanımı
+## 2. Dikey Dilim Port ve Adaptör Referansı (`.NET` Örneği)
 
-Ürün yapılandırması, yetki adları ve müşteri durumu doğrulaması (Offering/ürün kimliği, test kullanıcısı `CustomerInfo`, webhook şeması ve imza testi) için `revenuecat` plugin'inin MCP araçlarını kullanın; yöntem plugin'de tanımlıdır, burada tekrarlanmaz.
-
----
-
-## 3. Katman Dağılımı ve Kod Örneği
-
-### Domain Katmanı (Saf İş Mantığı)
 ```csharp
-namespace Domain.Subscriptions;
+namespace App.Domain.Subscriptions;
 
-public record SubscriptionTier(string Value)
+/// <summary>Canonical immutable entitlement tier aligned with <c>docs/canon/glossary.md</c>.</summary>
+public readonly record struct SubscriptionTier(string Value)
 {
     public static readonly SubscriptionTier Free = new("free");
     public static readonly SubscriptionTier Pro = new("pro");
 }
 
-public interface ISubscriptionGateway
+/// <summary>Outbound billing port isolating Domain/Application from RevenueCat SDK and transport DTOs.</summary>
+public interface IBillingGateway
 {
-    Task<bool> HasActiveEntitlementAsync(string customerId, string entitlementId, CancellationToken ct = default);
+    Task<SubscriptionTier> GetVerifiedTierAsync(string customerId, string entitlementId, CancellationToken ct = default);
 }
 ```
 
-### Infrastructure Katmanı (RevenueCat Adaptörü)
 ```csharp
-namespace Infrastructure.Billing;
+namespace App.Infrastructure.Billing;
 
-using Domain.Subscriptions;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using App.Domain.Subscriptions;
 
-public class RevenueCatBillingGateway : ISubscriptionGateway
+/// <summary>Infrastructure RevenueCat adapter enforcing constant-time webhook auth, in-body error checks, and fail-closed entitlement verification.</summary>
+public sealed class RevenueCatBillingGateway(HttpClient httpClient, TimeProvider timeProvider) : IBillingGateway
 {
-    private readonly HttpClient _httpClient;
-
-    public RevenueCatBillingGateway(HttpClient httpClient) => _httpClient = httpClient;
-
-    public async Task<bool> HasActiveEntitlementAsync(string customerId, string entitlementId, CancellationToken ct = default)
+    /// <summary>Verifies webhook bearer secret in length-hiding constant time using SHA-256 digests.</summary>
+    public static bool VerifyWebhookAuthorization(string? providedHeader, string expectedHeader)
     {
-        var response = await _httpClient.GetAsync($"v1/subscribers/{customerId}", ct);
+        if (string.IsNullOrEmpty(providedHeader) || string.IsNullOrEmpty(expectedHeader)) return false;
+        Span<byte> left = stackalloc byte[32];
+        Span<byte> right = stackalloc byte[32];
+        SHA256.HashData(Encoding.UTF8.GetBytes(providedHeader), left);
+        SHA256.HashData(Encoding.UTF8.GetBytes(expectedHeader), right);
+        return CryptographicOperations.FixedTimeEquals(left, right);
+    }
+
+    public async Task<SubscriptionTier> GetVerifiedTierAsync(string customerId, string entitlementId, CancellationToken ct = default)
+    {
+        using var response = await httpClient.GetAsync($"v1/subscribers/{Uri.EscapeDataString(customerId)}", ct);
         response.EnsureSuccessStatusCode();
-        // DTO çözümleme ve Domain tipine dönüştürme
-        return true;
+        await using var stream = await response.Content.ReadAsStreamAsync(ct);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        var root = doc.RootElement;
+
+        if (root.TryGetProperty("code", out _) || root.TryGetProperty("errors", out _))
+            throw new InvalidOperationException("RevenueCat returned an in-body logical error payload inside HTTP 2xx.");
+
+        if (!root.TryGetProperty("subscriber", out var sub) ||
+            !sub.TryGetProperty("entitlements", out var entitlements) ||
+            !entitlements.TryGetProperty(entitlementId, out var ent))
+        {
+            return SubscriptionTier.Free;
+        }
+
+        if (!ent.TryGetProperty("expires_date", out var expProp) || expProp.ValueKind == JsonValueKind.Null)
+            return SubscriptionTier.Pro; // Lifetime verified entitlement
+
+        return expProp.TryGetDateTimeOffset(out var expiresAtUtc) && expiresAtUtc > timeProvider.GetUtcNow()
+            ? SubscriptionTier.Pro
+            : SubscriptionTier.Free;
     }
 }
 ```
 
 ---
 
-## 4. Doğrulama ve Testler
+## 3. Zorunlu Doğrulama Testleri
 
-- **Birim Testleri:** `ISubscriptionGateway` sahte nesnesi (*mock*) ile iş kurallarını test edin.
-- **Entegrasyon Testleri:** Webhook payload'unun veritabanı durumunu doğru güncellediğini ve aynı payload tekrar geldiğinde yan etki üretmediğini doğrulayın.
-- **Sürüm Doğrulaması:** Paket eklemeden önce `dependency-versions` skill'i ile sürümü `context7` üzerinden sabitleyin.
+- **Mimari Fitness Testi:** `Domain` ve `Presentation`/`Features` katmanlarının `RevenueCat` ad alanına sıfır bağımlılık taşıdığını `REMEDIATION:` mesajlı fitness testiyle kanıtlayın.
+- **Webhook Eşzamanlılık & Tekrarlama Testi:** Aynı `event.id` ile çift teslimin ikinci kez yan etki üretmediğini ve eşzamanlı yarışta deterministik bariyerle (`TaskCompletionSource` / `Barrier`) ileri durumun korunduğunu doğrulayın.
