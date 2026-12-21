@@ -142,6 +142,36 @@ def _resolve_baseline(workspace: Path, state_dir: Path, branch: str) -> tuple[Op
     if not state_mod.HEX_OID_RE.fullmatch(head_oid) or state_mod.compute_code_tree_sha(workspace, head_oid) != rec_sha:
         return None, "previous approval is not bound to its recorded commit (chain broken)"
     return data, ""
+def _verified_pass_stamp(workspace: Path, data: Any) -> bool:
+    if not isinstance(data, dict) or data.get("verdict") != "PASS" or data.get("status") != "pass" or data.get("mode") != "tool":
+        return False
+    if type(data.get("schemaVersion")) is not int or data["schemaVersion"] < MUTATION_SCHEMA_VERSION or not isinstance(data.get("fileResults"), list):
+        return False
+    head_oid = str(data.get("headOid") or "")
+    return bool(state_mod.HEX_OID_RE.fullmatch(head_oid)) and state_mod.compute_code_tree_sha(workspace, head_oid) == str(data.get("codeTreeSha") or "")
+def _content_candidates(ctx: HarnessContext, config_hash: str) -> list[dict[str, Any]]:
+    """Verified tool-mode PASS approvals of every branch (this one included), newest first, for content carry-over."""
+    if not ctx.state_root.is_dir():
+        return []
+    raw = []
+    for entry in sorted(ctx.state_root.iterdir()):
+        if entry.is_dir() and not entry.is_symlink():
+            data = state_mod.read_json_file(entry / MUTATION_STAMP_FILE)
+            if isinstance(data, dict) and data.get("verdict") == "PASS" and data.get("configHash") == config_hash and isinstance(data.get("fileResults"), list):
+                raw.append(data)
+    raw.sort(key=lambda d: (d.get("branch") == ctx.branch, str(d.get("timestamp") or "")), reverse=True)
+    out: list[dict[str, Any]] = []
+    for data in raw:
+        if len(out) >= discover.MAX_CONTENT_CANDIDATES:
+            break
+        if _verified_pass_stamp(ctx.workspace, data):
+            out.append(data)
+    return out
+def _inc_meta(inc: dict[str, Any], carried_files: list[str], rerun_groups: Optional[list[str]] = None, carried_groups: Optional[list[str]] = None) -> dict[str, Any]:
+    meta = {"basedOn": inc["basedOn"], "classification": inc["classification"], "rerunFiles": inc["rerunFiles"], "carriedFiles": carried_files, "droppedFiles": inc["droppedFiles"], "rerunGroups": inc["rerunGroups"] if rerun_groups is None else rerun_groups, "carriedGroups": carried_groups or []}
+    if inc.get("source") == "content":
+        meta.update(source="content", contentSources=inc.get("contentSources") or [], contentFallbackReason=inc.get("contentFallbackReason") or "")
+    return meta
 def _unit_spec(root: Path, prof: dict[str, Any], group: dict[str, Any], idx: int, unit: dict[str, Any], exclude: Sequence[str]) -> dict[str, Any]:
     cwd = root if prof.get("unitCwd", "project") == "root" else (root / os.path.dirname(unit["project"]))
     unit_out = f"{prof['outputDir']}/{group['name']}/{idx}-{re.sub(r'[^A-Za-z0-9._-]', '_', os.path.splitext(os.path.basename(unit['project']))[0])}"
@@ -160,7 +190,7 @@ def _execute_grouped(ctx: HarnessContext, prof: dict[str, Any], root: Path, tool
     if bad_unmapped:
         desc = ", ".join(f"{u['file']} ({u['reason']})" for u in bad_unmapped[:8])
         return {"status": "error", "mode": "error", "errorKind": "config", "reason": f"changed production file(s) unmapped by mutation groups: {desc}"}
-    exclude = [str(x) for x in (prof.get("exclude") or [])] if isinstance(prof.get("exclude"), list) else []
+    exclude = discover.stryker_exclude_args(prof)
     allowed = prof.get("allowedExitCodes") if isinstance(prof.get("allowedExitCodes"), list) else [0, 1]
     specs: dict[tuple[str, int], dict[str, Any]] = {}
     for g in pl["groups"]:
@@ -172,7 +202,8 @@ def _execute_grouped(ctx: HarnessContext, prof: dict[str, Any], root: Path, tool
             specs[(g["name"], idx)] = sp
     total_units = sum(len(g["units"]) for g in pl["groups"]) + len(inc["carried"])
     if dry_run:
-        return {"status": "dry_run", "mode": "dry_run", "tool": prof["id"], "threshold": threshold, "runKind": inc["runKind"], "fullReason": inc["fullReason"], "incremental": inc if inc["runKind"] != "full" else None, "configHash": discover.config_fingerprint(ctx.workspace, prof), "changedFiles": tool_files, "totalUnits": total_units, "executedUnits": 0}
+        units = [{"group": g["name"], "project": u["project"], "files": [normalize_rel_path(_rel_posix(root / f, ctx.workspace)) for f in u["files"]], "cwd": _rel_posix(specs[(g["name"], i)]["cwd"], ctx.workspace) or ".", "command": specs[(g["name"], i)]["command"]} for g in pl["groups"] for i, u in enumerate(g["units"], 1)]
+        return {"status": "dry_run", "mode": "dry_run", "tool": prof["id"], "threshold": threshold, "runKind": inc["runKind"], "fullReason": inc["fullReason"], "incremental": inc if inc["runKind"] != "full" else None, "configHash": discover.config_fingerprint(ctx.workspace, prof), "changedFiles": tool_files, "units": units, "totalUnits": total_units, "executedUnits": 0}
 
     cleanup_cands = [str(p) for p in (prof.get("cleanupPaths") or []) if isinstance(p, str) and p and not (root / p).exists()]
     _clean_stale_reports(root, prof["report"])
@@ -233,7 +264,7 @@ def _execute_grouped(ctx: HarnessContext, prof: dict[str, Any], root: Path, tool
 
     failed, merged = [s for s in summaries if s["status"] == "error"], parsers.merge_groups(results + carried_res)
     carried_files = sorted({f for e in inc["carried"] for f in e.get("files", [])})
-    inc_meta = None if inc["runKind"] == "full" else {"basedOn": inc["basedOn"], "classification": inc["classification"], "rerunFiles": inc["rerunFiles"], "carriedFiles": carried_files, "droppedFiles": inc["droppedFiles"], "rerunGroups": inc["rerunGroups"], "carriedGroups": sorted({str(e["group"]) for e in inc["carried"] if e.get("group")} - set(inc["rerunGroups"]))}
+    inc_meta = None if inc["runKind"] == "full" else _inc_meta(inc, carried_files, carried_groups=sorted({str(e["group"]) for e in inc["carried"] if e.get("group")} - set(inc["rerunGroups"])))
     base_out: dict[str, Any] = {"tool": prof["id"], "mode": "tool", "threshold": threshold, "changedFiles": tool_files, "groups": summaries, "killed": merged["killed"], "timeout": merged["timeout"], "survived": merged["survived"], "score": merged["score"], "runKind": inc["runKind"], "fullReason": inc["fullReason"], "configHash": discover.config_fingerprint(ctx.workspace, prof), "mutatedFiles": inc["rerunFiles"] if inc["runKind"] != "carried" else [], "incremental": inc_meta, "fileResults": (inc["carried"] + new_entries) if (entries_complete and not failed) else None, "totalUnits": max(1, total_units), "executedUnits": executed_units}
     if failed:
         return {**base_out, "status": "error", "mode": "error", "score": None, "reason": "group(s) failed: " + "; ".join(f"{s['name']}: {s['reason']}" for s in failed)}
@@ -246,6 +277,7 @@ def _execute_mutation_plan(args: Any, ctx: HarnessContext, threshold: float, bas
     files, diff_err = discover.changed_source_files(ws, state_mod.resolve_base_branch(ws, str(ctx.config.get("baseBranch") or "")))
     if files is None:
         return {"status": "error", "mode": "error", "reason": f"cannot compute changed files: {diff_err}", "totalUnits": 0, "executedUnits": 0}
+    files, excluded = discover.split_excluded(files, ())
     dry_run, llm_report = bool(getattr(args, "dry_run", False)), str(getattr(args, "llm_report", "") or "").strip()
     if llm_report:
         lpath = Path(llm_report).resolve() if os.path.isabs(llm_report) else (ws / llm_report).resolve()
@@ -254,6 +286,8 @@ def _execute_mutation_plan(args: Any, ctx: HarnessContext, threshold: float, bas
         prof = discover.detect_profile(ws, ctx.main_project_root)
         if isinstance(prof, dict) and "_error" in prof:
             return {"status": "error", "mode": "error", "errorKind": "config", "reason": prof["_error"], "totalUnits": 0, "executedUnits": 0}
+        if prof is not None:
+            files = discover.split_excluded(files, discover.exclude_globs(prof)[0])[0]
         if prof is not None and files and len(discover.filter_profile_files(ws, files, prof)) == len(files) and _run_proc(str(prof.get("check", "true")), Path(str(prof["_root"])), 30)[0] == 0:
             return {"status": "error", "mode": "error", "reason": f"real mutation tool is available ({prof['id']}); --llm-report forbidden", "totalUnits": len(files), "executedUnits": 0}
         try:
@@ -265,6 +299,12 @@ def _execute_mutation_plan(args: Any, ctx: HarnessContext, threshold: float, bas
         ok = float(parsed["score"]) >= threshold
         return {"status": "pass" if ok else "fail", "mode": "llm", "tool": "llm", "score": parsed["score"], "threshold": threshold, "killed": parsed["killed"], "timeout": 0, "survived": parsed["survived"], "changedFiles": files, "runKind": "full", "fullReason": "llm-report", "totalUnits": max(1, len(files)), "executedUnits": max(1, len(files)), "reason": f"llm score {parsed['score']:.2f} {'>=' if ok else '<'} threshold {threshold}"}
 
+    res = _plan_with_profile(args, ctx, threshold, baseline, baseline_why, files, excluded, dry_run)
+    if excluded:
+        res["excludedFiles"] = excluded
+    return res
+def _plan_with_profile(args: Any, ctx: HarnessContext, threshold: float, baseline: Optional[dict[str, Any]], baseline_why: str, files: list[str], excluded: list[dict[str, str]], dry_run: bool) -> dict[str, Any]:
+    ws = ctx.workspace
     if not files:
         return {"status": "skipped", "mode": "skipped", "tool": None, "score": None, "threshold": threshold, "survived": [], "changedFiles": [], "runKind": "full", "reason": "no changed source files", "totalUnits": 0, "executedUnits": 0}
     prof = discover.detect_profile(ws, ctx.main_project_root)
@@ -272,16 +312,27 @@ def _execute_mutation_plan(args: Any, ctx: HarnessContext, threshold: float, bas
         return {"status": "error", "mode": "error", "errorKind": "config", "reason": prof["_error"], "changedFiles": files, "totalUnits": len(files), "executedUnits": 0}
     if prof is None:
         return {"status": "needs_llm", "mode": "llm", "tool": None, "score": None, "threshold": threshold, "survived": [], "changedFiles": files, "reason": "no mutation profile matched", "totalUnits": len(files), "executedUnits": 0}
+    ex_globs, ex_err = discover.exclude_globs(prof)
+    if ex_err:
+        return {"status": "error", "mode": "error", "errorKind": "config", "reason": f".harness/mutation.json {ex_err}", "changedFiles": files, "totalUnits": len(files), "executedUnits": 0}
+    files, user_excluded = discover.split_excluded(files, ex_globs)
+    excluded.extend(user_excluded)
+    if not files:
+        return {"status": "skipped", "mode": "skipped", "tool": prof["id"], "score": None, "threshold": threshold, "survived": [], "changedFiles": [], "runKind": "full", "reason": "all changed source files are excluded", "totalUnits": 0, "executedUnits": 0}
     tool_files = discover.filter_profile_files(ws, files, prof)
     if not tool_files or len(tool_files) < len(files):
         return {"status": "needs_llm", "mode": "llm", "tool": prof["id"], "score": None, "threshold": threshold, "survived": [], "changedFiles": files, "reason": f"uncovered files for {prof['id']}", "totalUnits": len(files), "executedUnits": 0}
 
-    inc = discover.incremental_decision(ws, prof, tool_files, baseline, baseline_rejected=baseline_why, force_full=bool(getattr(args, "full", False)))
+    force_full = bool(getattr(args, "full", False))
+    inc = discover.incremental_decision(ws, prof, tool_files, baseline, baseline_rejected=baseline_why, force_full=force_full)
+    if inc["runKind"] == "full" and not force_full:
+        # Same-branch ancestry failed (first run of a split phase, rebase/amend, ...): fall back to content equality.
+        inc = discover.content_carry_decision(ws, prof, tool_files, _content_candidates(ctx, discover.config_fingerprint(ws, prof)), inc["fullReason"])
     if getattr(args, "incremental", False) and inc["runKind"] == "full":
         return {"status": "error", "mode": "error", "errorKind": "config", "reason": "--incremental requested but full run would be needed: " + inc["fullReason"], "changedFiles": tool_files, "totalUnits": len(tool_files), "executedUnits": 0}
     if inc["runKind"] == "carried" and not dry_run:
         m, carried_files = parsers.merge_entries(inc["carried"]), sorted({f for e in inc["carried"] for f in e.get("files", [])})
-        inc_meta = {"basedOn": inc["basedOn"], "classification": inc["classification"], "rerunFiles": [], "carriedFiles": carried_files, "droppedFiles": inc["droppedFiles"], "rerunGroups": [], "carriedGroups": sorted({str(e["group"]) for e in inc["carried"] if e.get("group")})}
+        inc_meta = _inc_meta(inc, carried_files, rerun_groups=[], carried_groups=sorted({str(e["group"]) for e in inc["carried"] if e.get("group")}))
         if not m["total"]:
             return {"status": "skipped", "mode": "skipped", "tool": prof["id"], "score": None, "threshold": threshold, "survived": [], "changedFiles": tool_files, "runKind": "carried", "configHash": discover.config_fingerprint(ws, prof), "incremental": inc_meta, "fileResults": inc["carried"], "mutatedFiles": [], "reason": "no mutatable code (carried)", "totalUnits": len(tool_files), "executedUnits": 0}
         ok = float(m["score"]) >= threshold
@@ -300,7 +351,7 @@ def _execute_mutation_plan(args: Any, ctx: HarnessContext, threshold: float, bas
     sol, sol_err = find_solution(root, prof)
     if sol_err and "{solution" in str(prof["run"]):
         return {"status": "error", "mode": "error", "errorKind": "config", "reason": sol_err, "changedFiles": tool_files, "totalUnits": len(tool_files), "executedUnits": 0}
-    cmd = render_command(str(prof["run"]), rel_files, solution=sol, exclude=[str(x) for x in (prof.get("exclude") or [])] if isinstance(prof.get("exclude"), list) else [])
+    cmd = render_command(str(prof["run"]), rel_files, solution=sol, exclude=discover.stryker_exclude_args(prof))
     if dry_run:
         return {"status": "dry_run", "mode": "dry_run", "tool": prof["id"], "threshold": threshold, "runKind": inc["runKind"], "fullReason": inc["fullReason"], "incremental": inc if inc["runKind"] != "full" else None, "changedFiles": tool_files, "units": [{"cwd": _rel_posix(root, ws), "command": cmd}], "totalUnits": len(tool_files), "executedUnits": 0}
 
@@ -331,7 +382,7 @@ def _execute_mutation_plan(args: Any, ctx: HarnessContext, threshold: float, bas
         all_entries = inc["carried"] + new_ents
         m = parsers.merge_entries(all_entries)
         parsed = {"no_mutants": True, "tool": prof["id"]} if not m["total"] else {"score": m["score"], "tool": prof["id"], "mode": "tool", "survived": m["survived"], "killed": m["killed"], "timeout": m["timeout"]}
-    inc_meta = None if inc["runKind"] == "full" else {"basedOn": inc["basedOn"], "classification": inc["classification"], "rerunFiles": inc["rerunFiles"], "carriedFiles": carried_files, "droppedFiles": inc["droppedFiles"], "rerunGroups": [], "carriedGroups": []}
+    inc_meta = None if inc["runKind"] == "full" else _inc_meta(inc, carried_files, rerun_groups=[])
     if parsed.get("no_mutants"):
         return {"status": "skipped", "mode": "skipped", "tool": prof["id"], "score": None, "threshold": threshold, "survived": [], "changedFiles": tool_files, "runKind": inc["runKind"], "configHash": discover.config_fingerprint(ws, prof), "mutatedFiles": run_files, "incremental": inc_meta, "fileResults": all_entries, "reason": "no mutatable code in changed files (0 mutants)", "totalUnits": len(tool_files), "executedUnits": len(run_files)}
     ok = float(parsed["score"]) >= threshold

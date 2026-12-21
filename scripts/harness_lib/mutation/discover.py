@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import glob, hashlib, json, os, re  # noqa: E401
 from pathlib import Path
-from typing import Any, Optional, Sequence, Union
+from typing import Any, Callable, Optional, Sequence, Union
 
 from harness_lib import normalize_rel_path, state as state_mod
 
@@ -20,6 +20,12 @@ DEFAULT_TEST_PATTERNS: tuple[str, ...] = (
     "**/*.Tests/**", "**/*.Test/**", "**/*Tests.cs", "**/*Test.cs", "**/*Spec.cs",
     "**/*.test.*", "**/*.spec.*", "**/*_test.*", "**/*_spec.*", "**/test_*",
 )
+# Tool-generated sources never mutated, whatever the profile (EF/WinForms/resx designers, source generators, protobuf, Dart codegen).
+GENERATED_PATTERNS: tuple[str, ...] = (
+    "**/*.Designer.cs", "**/*.g.cs", "**/*.g.i.cs", "**/*.generated.cs", "**/*.AssemblyInfo.cs",
+    "**/*.pb.go", "**/*_pb2.py", "**/*_pb2_grpc.py", "**/*.g.dart", "**/*.freezed.dart",
+)
+MAX_CONTENT_CANDIDATES = 8
 SKIP_DIRS: frozenset[str] = frozenset({"bin", "obj", "node_modules", ".git", ".harness", ".worktrees", ".agents", ".claude"})
 GROUP_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _GLOB_RX_CACHE: dict[str, re.Pattern[str]] = {}
@@ -403,14 +409,66 @@ def _glob_regex(pattern: str) -> re.Pattern[str]:
 def is_test_path(rel_path: str, patterns: Optional[Sequence[str]] = None) -> bool:
     norm = normalize_rel_path(rel_path)
     return any(_glob_regex(p).match(norm) for p in (patterns or DEFAULT_TEST_PATTERNS))
-def classify_drift(workspace: Path, base_head: str, patterns: Optional[Sequence[str]] = None, head: str = "HEAD") -> dict[str, Any]:
-    """Classify git changes in base_head..head into unchanged/test-only/test-removed/production/unknown."""
+def exclude_globs(prof: dict[str, Any]) -> tuple[list[str], Optional[str]]:
+    """Normalize profile 'exclude' entries into path globs that match anywhere in a repo-relative path.
+
+    Accepted forms: a bare name ("Migrations", "tests") matches that directory or file name at any depth;
+    a glob or sub-path ("**/Migrations/**", "Persistence/*.cs") matches as a path suffix. A leading "!"
+    (Stryker style, as the bundled dotnet profile writes it) is ignored, so both spellings mean "exclude".
+    """
+    raw = prof.get("exclude")
+    if raw is None:
+        return [], None
+    if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
+        return [], "'exclude' must be a list of strings"
+    out: list[str] = []
+    for x in raw:
+        s = x.strip().replace("\\", "/").lstrip("!").strip()
+        while s.startswith("./"):
+            s = s[2:]
+        s = s.strip("/")
+        if not s or os.path.isabs(x.strip().lstrip("!")) or ".." in s.split("/"):
+            return [], f"'exclude' entry must be a non-empty relative pattern without '..': {x!r}"
+        if any(ch in s for ch in "*?["):
+            out.append(s if s.startswith("**/") else f"**/{s}")
+        else:
+            out.extend((f"**/{s}/**", f"**/{s}"))
+    return list(dict.fromkeys(out)), None
+def stryker_exclude_args(prof: dict[str, Any]) -> list[str]:
+    """Render normalized exclude globs as Stryker negated --mutate patterns ("!**/Migrations/**")."""
+    return [f"!{g}" for g in exclude_globs(prof)[0]]
+def excluded_by(rel_path: str, globs: Sequence[str]) -> Optional[str]:
+    """Return the first glob (generated defaults first) that excludes rel_path from mutation, else None."""
+    norm = normalize_rel_path(rel_path)
+    return next((g for g in (*GENERATED_PATTERNS, *globs) if _glob_regex(g).match(norm)), None)
+def split_excluded(files: Sequence[str], globs: Sequence[str]) -> tuple[list[str], list[dict[str, str]]]:
+    kept, dropped = [], []
+    for f in files:
+        hit = excluded_by(f, globs)
+        (dropped.append({"file": f, "pattern": hit}) if hit else kept.append(f))
+    return kept, dropped
+def _config_in_scope(rel_path: str, root_rel: str) -> bool:
+    """Build/config files count when under the profile root or directly in one of its ancestor directories.
+
+    The ancestor rule keeps repo-level files such as Directory.Build.props, global.json or a root package.json
+    (MSBuild/npm read them from parent directories) while sibling trees (frontend/, .github/, docker/) are ignored.
+    """
+    if not root_rel or root_rel == ".":
+        return True
+    d = os.path.dirname(rel_path)
+    return rel_path.startswith(root_rel + "/") or d == "" or (root_rel + "/").startswith(d + "/")
+def classify_drift(workspace: Path, base_head: str, patterns: Optional[Sequence[str]] = None, head: str = "HEAD", require_ancestor: bool = True, ignore: Optional[Callable[[str], bool]] = None, config_root: str = "") -> dict[str, Any]:
+    """Classify git changes in base_head..head into unchanged/test-only/test-removed/production/unknown.
+
+    With require_ancestor=False the two trees are compared directly (content comparison), so a rebased or
+    foreign-branch base still classifies; changes coming from the base branch then show up as drift too.
+    """
     res: dict[str, Any] = {"state": "unknown", "baseHeadOid": base_head, "reason": "", "prodAdded": [], "prodModified": [], "prodDeleted": [], "testAdded": [], "testModified": [], "testDeleted": [], "docChanged": [], "configChanged": []}
     if not isinstance(base_head, str) or not state_mod.HEX_OID_RE.fullmatch(base_head):
         return {**res, "reason": "stamp has no valid headOid (legacy stamp)"}
     if state_mod.run_git(workspace, ["cat-file", "-e", f"{base_head}^{{commit}}"]).returncode != 0:
         return {**res, "reason": f"stamp commit {base_head[:12]} is not in repository"}
-    if state_mod.run_git(workspace, ["merge-base", "--is-ancestor", base_head, head]).returncode != 0:
+    if require_ancestor and state_mod.run_git(workspace, ["merge-base", "--is-ancestor", base_head, head]).returncode != 0:
         return {**res, "reason": f"stamp commit {base_head[:12]} is not an ancestor of {head}"}
     diff_res = state_mod.run_git(workspace, ["-c", "core.quotePath=false", "diff", "--name-status", "--no-renames", "-z", base_head, head])
     if diff_res.returncode != 0:
@@ -423,6 +481,9 @@ def classify_drift(workspace: Path, base_head: str, patterns: Optional[Sequence[
             continue
         low = raw_p.lower()
         cat = "test" if is_test_path(raw_p, patterns) else ("prod" if low.endswith(SRC_EXT) else ("doc" if low.endswith(DOC_EXT) else "config"))
+        # Excluded/generated production files are never mutation targets; test drift must still be seen.
+        if (cat == "prod" and ignore is not None and ignore(raw_p)) or (cat == "config" and not _config_in_scope(raw_p, config_root)):
+            continue
         if cat == "test":
             res["testDeleted" if st == "D" else ("testAdded" if st == "A" else "testModified")].append(raw_p)
         elif cat == "prod":
@@ -431,6 +492,46 @@ def classify_drift(workspace: Path, base_head: str, patterns: Optional[Sequence[
             res["docChanged" if cat == "doc" else "configChanged"].append(raw_p)
     res["state"] = "production" if (res["prodAdded"] or res["prodModified"] or res["prodDeleted"] or res["configChanged"]) else ("test-removed" if res["testDeleted"] else ("test-only" if (res["testAdded"] or res["testModified"]) else "unchanged"))
     return res
+def _test_patterns(prof: dict[str, Any]) -> list[str]:
+    return prof.get("testPatterns") if isinstance(prof.get("testPatterns"), list) and prof.get("testPatterns") else list(DEFAULT_TEST_PATTERNS)
+def _drift_options(workspace: Path, prof: dict[str, Any]) -> dict[str, Any]:
+    root = Path(str(prof["_root"])).resolve()
+    globs = exclude_globs(prof)[0]
+    return {"patterns": _test_patterns(prof), "ignore": (lambda p: excluded_by(p, globs) is not None), "config_root": os.path.relpath(str(root), str(workspace.resolve())).replace(os.sep, "/")}
+def _current_pairs(workspace: Path, prof: dict[str, Any], tool_files: Sequence[str]) -> dict[str, Any]:
+    """Map current tool files to (group, file) pairs; group is None without project groups."""
+    root, grouped = Path(str(prof["_root"])).resolve(), grouping_enabled(prof)
+    if not grouped:
+        return {"grouped": False, "root": root, "pairs": {(None, f) for f in tool_files}, "groups": {}}
+    pl = plan_groups(root, prof, workdir_relative(workspace, root, tool_files))
+    if "error" in pl:
+        return {"error": "group plan error: " + pl["error"]}
+    bad_unmapped = [u["file"] for u in (pl.get("unmappedFiles") or []) if str(u.get("reason") or "") in ("no project", "project not in any group")]
+    if bad_unmapped:
+        return {"error": "unmapped production files: " + ", ".join(bad_unmapped[:8])}
+    pairs = {(g["name"], normalize_rel_path(os.path.relpath(str((root / f).resolve()), str(workspace)))) for g in pl["groups"] for u in g["units"] for f in u["files"]}
+    return {"grouped": True, "root": root, "pairs": pairs, "groups": {g["name"]: g for g in pl["groups"]}}
+def _removed_groups(workspace: Path, cp: dict[str, Any], cls: dict[str, Any], entries: Sequence[dict[str, Any]]) -> tuple[set[str], str]:
+    """Groups that must re-run because production/test files were deleted since the base (or a full-run reason)."""
+    removed = cls["prodDeleted"] + cls["testDeleted"]
+    if not removed:
+        return set(), ""
+    if not cp["grouped"]:
+        return set(), "production/test file deleted or renamed without groups: " + ", ".join(removed[:8])
+    root, group_info, hit_all = cp["root"], cp["groups"], set()
+    base_group_of = {f: e.get("group") for e in entries for f in e.get("files", [])}
+    for path in removed:
+        is_t = path in cls["testDeleted"]
+        owners = owner_projects(root, os.path.relpath(str(workspace / path), str(root)).replace(os.sep, "/"))
+        hit = {gn for gn, g in group_info.items() if any(o in (g["testProjects"] if is_t else g["projects"]) for o in owners)}
+        if not is_t and base_group_of.get(path):
+            hit.add(str(base_group_of[path]))
+        if not hit and not is_t:
+            return set(), f"deleted production file {path} cannot be mapped to a group"
+        hit_all |= (hit or set(group_info.keys()))
+    return hit_all, ""
+def _based_on(stamp: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return {"codeTreeSha": stamp.get("codeTreeSha"), "headOid": stamp["headOid"], "runKind": stamp.get("runKind", "full"), "timestamp": stamp.get("timestamp"), **extra}
 def incremental_decision(workspace: Path, prof: dict[str, Any], tool_files: Sequence[str], baseline: Optional[dict[str, Any]], baseline_rejected: str = "", force_full: bool = False) -> dict[str, Any]:
     """Determine full vs incremental vs carried mutation scope against a schemaVersion-2 baseline."""
     out: dict[str, Any] = {"runKind": "full", "fullReason": "", "carried": [], "rerunFiles": list(tool_files), "droppedFiles": [], "rerunGroups": [], "basedOn": None, "classification": None}
@@ -441,38 +542,17 @@ def incremental_decision(workspace: Path, prof: dict[str, Any], tool_files: Sequ
         return {**out, "fullReason": "baseline lacks schemaVersion-2 per-file results"}
     if baseline["configHash"] != config_fingerprint(workspace, prof):
         return {**out, "fullReason": "mutation profile/group configuration changed since baseline"}
-    pats = prof.get("testPatterns") if isinstance(prof.get("testPatterns"), list) and prof.get("testPatterns") else list(DEFAULT_TEST_PATTERNS)
-    cls = classify_drift(workspace, baseline["headOid"], pats)
+    cls = classify_drift(workspace, baseline["headOid"], **_drift_options(workspace, prof))
     out["classification"] = {k: cls[k] for k in ("state", "prodAdded", "prodModified", "prodDeleted", "testAdded", "testModified", "testDeleted", "docChanged", "configChanged")}
     if cls["state"] == "unknown" or cls["configChanged"]:
         return {**out, "fullReason": ("baseline cannot be related to HEAD: " + cls.get("reason", "unknown")) if cls["state"] == "unknown" else ("build/config files changed since baseline: " + ", ".join(cls["configChanged"][:8]))}
-    root, grouped, cur = Path(str(prof["_root"])).resolve(), grouping_enabled(prof), set(tool_files)
-    changed_prod, removed, group_info = set(cls["prodAdded"]) | set(cls["prodModified"]), cls["prodDeleted"] + cls["testDeleted"], {}
-    if grouped:
-        pl = plan_groups(root, prof, workdir_relative(workspace, root, tool_files))
-        if "error" in pl:
-            return {**out, "fullReason": "group plan error: " + pl["error"]}
-        bad_unmapped = [u["file"] for u in (pl.get("unmappedFiles") or []) if str(u.get("reason") or "") in ("no project", "project not in any group")]
-        if bad_unmapped:
-            return {**out, "fullReason": "unmapped production files: " + ", ".join(bad_unmapped[:8])}
-        cur_pairs = {(g["name"], normalize_rel_path(os.path.relpath(str((root / f).resolve()), str(workspace)))) for g in pl["groups"] for u in g["units"] for f in u["files"]}
-        group_info = {g["name"]: g for g in pl["groups"]}
-    else:
-        cur_pairs = {(None, f) for f in tool_files}
-    rerun_groups: set[str] = set()
-    if removed:
-        if not grouped:
-            return {**out, "fullReason": "production/test file deleted or renamed without groups: " + ", ".join(removed[:8])}
-        base_group_of = {f: e.get("group") for e in entries for f in e.get("files", [])}
-        for path in removed:
-            is_t = path in cls["testDeleted"]
-            owners = owner_projects(root, os.path.relpath(str(workspace / path), str(root)).replace(os.sep, "/"))
-            hit = {gn for gn, g in group_info.items() if any(o in (g["testProjects"] if is_t else g["projects"]) for o in owners)}
-            if not is_t and base_group_of.get(path):
-                hit.add(str(base_group_of[path]))
-            if not hit and not is_t:
-                return {**out, "fullReason": f"deleted production file {path} cannot be mapped to a group"}
-            rerun_groups |= (hit or set(group_info.keys()))
+    cp = _current_pairs(workspace, prof, tool_files)
+    if "error" in cp:
+        return {**out, "fullReason": cp["error"]}
+    cur, cur_pairs, changed_prod = set(tool_files), cp["pairs"], set(cls["prodAdded"]) | set(cls["prodModified"])
+    rerun_groups, rm_err = _removed_groups(workspace, cp, cls, entries)
+    if rm_err:
+        return {**out, "fullReason": rm_err}
     _aff = lambda e: e.get("group") in rerun_groups or any(f in changed_prod or f not in cur for f in e.get("files", []))  # noqa: E731
     covered = {(e.get("group"), f) for e in entries for f in e.get("files", [])}
     need = set(cur_pairs - covered) | {p for p in cur_pairs if p[0] in rerun_groups}
@@ -490,4 +570,57 @@ def incremental_decision(workspace: Path, prof: dict[str, Any], tool_files: Sequ
                 if extra:
                     rerun, expanded = rerun | extra, True
     carried = [e for e in entries if not _aff(e) and not any(f in rerun for f in e.get("files", []))]
-    return {**out, "runKind": "incremental" if rerun else "carried", "carried": carried, "rerunFiles": sorted(rerun), "droppedFiles": sorted({f for e in entries for f in e.get("files", [])} - cur), "rerunGroups": sorted({g for g, _ in need if g} | rerun_groups), "basedOn": {"codeTreeSha": baseline.get("codeTreeSha"), "headOid": baseline["headOid"], "runKind": baseline.get("runKind", "full"), "timestamp": baseline.get("timestamp")}}
+    return {**out, "runKind": "incremental" if rerun else "carried", "carried": carried, "rerunFiles": sorted(rerun), "droppedFiles": sorted({f for e in entries for f in e.get("files", [])} - cur), "rerunGroups": sorted({g for g, _ in need if g} | rerun_groups), "basedOn": _based_on(baseline)}
+def content_carry_decision(workspace: Path, prof: dict[str, Any], tool_files: Sequence[str], candidates: Sequence[dict[str, Any]], fallback_reason: str) -> dict[str, Any]:
+    """Reuse per-file results of any verified approval (any branch, any ancestry) whose files are byte-identical now.
+
+    A candidate approval S contributes an entry when: same configHash; S..HEAD (direct tree comparison, no
+    ancestry needed) shows no in-scope build/config change; none of the entry's files changed between S and
+    HEAD (git blob equality = content hash); the entry's group lost no test/production files since S; and every
+    file of the entry is still a current mutation target (multi-file entries are never split). Newest
+    candidates win; files no candidate covers are re-run.
+    """
+    out: dict[str, Any] = {"runKind": "full", "fullReason": fallback_reason, "carried": [], "rerunFiles": list(tool_files), "droppedFiles": [], "rerunGroups": [], "basedOn": None, "classification": None}
+    if not candidates or not tool_files:
+        return out
+    cp = _current_pairs(workspace, prof, tool_files)
+    if "error" in cp:
+        return out
+    cfg_hash, cur, opts = config_fingerprint(workspace, prof), set(tool_files), _drift_options(workspace, prof)
+    chosen: list[dict[str, Any]] = []
+    covered: set[tuple[Optional[str], str]] = set()
+    sources: list[dict[str, Any]] = []
+    rejected: list[str] = []
+    first_cls: Optional[dict[str, Any]] = None
+    for cand in list(candidates)[:MAX_CONTENT_CANDIDATES]:
+        label = f"{cand.get('branch')}@{str(cand.get('headOid'))[:12]}"
+        entries = cand.get("fileResults")
+        if cand.get("configHash") != cfg_hash or not isinstance(entries, list):
+            rejected.append(f"{label}: configuration differs")
+            continue
+        cls = classify_drift(workspace, str(cand.get("headOid") or ""), require_ancestor=False, **opts)
+        if cls["state"] == "unknown" or cls["configChanged"]:
+            rejected.append(f"{label}: " + (cls.get("reason") or "unknown") if cls["state"] == "unknown" else f"{label}: build/config changed ({', '.join(cls['configChanged'][:3])})")
+            continue
+        bad_groups, rm_err = _removed_groups(workspace, cp, cls, entries)
+        if rm_err:
+            rejected.append(f"{label}: {rm_err}")
+            continue
+        changed, used = set(cls["prodAdded"]) | set(cls["prodModified"]), 0
+        for e in entries:
+            files, grp = [f for f in (e.get("files") or []) if isinstance(f, str)], e.get("group")
+            pairs = {(grp if cp["grouped"] else None, f) for f in files}
+            if not files or grp in bad_groups or any(f not in cur or f in changed for f in files) or not pairs <= cp["pairs"] or pairs & covered:
+                continue
+            chosen.append(e)
+            covered |= pairs
+            used += 1
+        if used:
+            sources.append(_based_on(cand, branch=cand.get("branch"), entries=used))
+            first_cls = first_cls or cls
+    if not chosen:
+        return {**out, "fullReason": fallback_reason + "; no reusable per-file results by content" + (f" ({'; '.join(rejected[:4])})" if rejected else "")}
+    rest = cp["pairs"] - covered
+    rerun = sorted({f for _, f in rest})
+    cls_view = {k: first_cls[k] for k in ("state", "prodAdded", "prodModified", "prodDeleted", "testAdded", "testModified", "testDeleted", "docChanged", "configChanged")} if first_cls else None
+    return {**out, "runKind": "incremental" if rerun else "carried", "fullReason": "", "carried": chosen, "rerunFiles": rerun, "rerunGroups": sorted({g for g, _ in rest if g}), "basedOn": dict(sources[0], source="content"), "classification": cls_view, "source": "content", "contentSources": sources, "contentFallbackReason": fallback_reason}

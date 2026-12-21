@@ -337,7 +337,7 @@ def verify_pr_stamps(ctx: HarnessContext, target_branch: Optional[str] = None) -
         cfg_thr = float(ctx.config.get("mutationThreshold", 70))
         eff_thr = max(cfg_thr, float(mut.get("threshold", cfg_thr) or cfg_thr))
         if not (mut.get("verdict") == "PASS" and mut.get("codeTreeSha") == code_sha and float(mut.get("score", 0)) >= eff_thr):
-            return GateResult(ok=False, gate="verify-pr-stamps", status=VERIFY_STATUS_STAMP_MISSING, summary="missing-or-stale-mutation-stamp", next_cmd=f"{cli} mutation --auto-stamp")
+            return GateResult(ok=False, gate="verify-pr-stamps", status=VERIFY_STATUS_STAMP_MISSING, summary="missing-or-stale-mutation-stamp", next_cmd=f"{cli} mutation --auto-stamp", details=["mutation --auto-stamp reuses per-file results whose content is unchanged (same branch, rebase/amend or an earlier split-phase branch); a rebase that changed no mutated file re-stamps without running the tool"])
 
         ui_file = state_dir / "ui-pass.json"
         if any(is_ui_file(f) for f in diffs) or ui_file.is_file():
