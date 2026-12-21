@@ -289,5 +289,402 @@ class JevLauncherTest(_TempRepoCase):
         self.assertEqual(launcher.build_child_env_and_cmd(self.root)[0], ["npx", "-y", "jev-mcp@1"])
 
 
+
+# ---------------------------------------------------------------------------
+# Görev 2 — review context pack, round/provider lock, agy_cli -> openrouter chain.
+# ---------------------------------------------------------------------------
+
+_FAKE_AGY = """#!{exe}
+import json, os, sys
+if "--help" in sys.argv:
+    print("usage: agy [--model M] [--settings JSON] [--effort E] --print=PROMPT")
+    sys.exit(0)
+with open(os.environ["FAKE_AGY_LOG"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({{"argv": sys.argv[1:], "env": sorted(os.environ), "cwd": os.getcwd()}}) + "\\n")
+sys.stdout.write(open(os.environ["FAKE_AGY_REPLY"], encoding="utf-8").read())
+sys.stderr.write(os.environ.get("FAKE_AGY_STDERR", ""))
+sys.exit(int(os.environ.get("FAKE_AGY_RC", "0")))
+"""
+OR_KEY = "sk-or-v1-testkeyvalue0000000001"
+
+
+def _verdict(verdict: str = "PASS", crit: int = 0, imp: int = 0, findings: list | None = None, summary: str = "ok") -> str:
+    return "Review notes...\nVERDICT_JSON: " + json.dumps({"verdict": verdict, "criticalCount": crit, "importantCount": imp, "summary": summary, "findings": findings or []})
+
+
+def _finding(fid: str = "F1", sev: str = "Important", msg: str = "fix it", rule: str = "") -> dict:
+    return {"id": fid, "severity": sev, "file": "src/billing.py", "line": 3, "message": msg, **({"ruleId": rule} if rule else {})}
+
+
+class _FakeOpenRouter:
+    """Stand-in for urllib's opener: records requests and replays canned chat-completion bodies (no network)."""
+
+    def __init__(self, replies: list) -> None:
+        self.replies, self.requests = list(replies), []
+
+    def __call__(self, *_handlers):
+        return self
+
+    def open(self, req, timeout=None):
+        self.requests.append({"url": req.full_url, "headers": dict(req.header_items()), "body": json.loads(req.data.decode("utf-8")), "timeout": timeout})
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        raw = json.dumps(reply if isinstance(reply, dict) else {"choices": [{"message": {"content": reply}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}})
+        return _Resp(raw.encode("utf-8"))
+
+
+class _Resp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _ReviewCase(_TempRepoCase):
+    def setUp(self) -> None:
+        super().setUp()
+        from harness_lib import review as rev_mod
+        self.rev = rev_mod
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        self.agy_log, self.agy_reply = self.tmp / "agy-log.jsonl", self.tmp / "agy-reply.txt"
+        os.environ.update({"FAKE_AGY_LOG": str(self.agy_log), "FAKE_AGY_REPLY": str(self.agy_reply), "FAKE_AGY_RC": "0"})
+        self.git("checkout", "-q", "-b", "feat")
+        self.write("src/billing.py", "def charge(amount):\n    if amount <= 0:\n        raise ValueError('amount')\n    return amount\n")
+        self.commit("feat: billing")
+
+    def install_agy(self, reply: str = _verdict()) -> None:
+        agy = self.bin / "agy"
+        agy.write_text(_FAKE_AGY.format(exe=sys.executable), encoding="utf-8")
+        agy.chmod(0o755)
+        self.agy_reply.write_text(reply, encoding="utf-8")
+        os.environ["PATH"] = f"{self.bin}{os.pathsep}{self._saved_env['PATH']}"
+
+    def hide_agy(self) -> None:
+        os.environ["PATH"] = os.pathsep.join(p for p in (self._saved_env["PATH"] or "").split(os.pathsep) if not (Path(p) / "agy").exists())
+
+    def openrouter_key(self) -> None:
+        self.write(".harness/secrets.env", f"OPENROUTER_API_KEY={OR_KEY}\n")
+
+    def review(self, **kw: object):
+        args = {"kind": "pre-pr", "provider": None, "model": None, "effort": None, "max_rounds": None, "plan": None, "allow_file": [], "target": [],
+                "auto_stamp": True, "reset_rounds": False, "prepare": False, "record_file": None, "record_stdin": False, "json": False}
+        args.update(kw)
+        ns = type("RevArgs", (), args)()
+        overrides = {k: args[k] for k in ("kind", "provider", "model", "max_rounds") if args[k] is not None}
+        ctx = self.ctx(**overrides)
+        return self.rev.cmd_review(ns, ctx), ctx
+
+    def rounds(self, ctx: hl.HarnessContext, kind: str = "pre-pr") -> dict:
+        return state_mod.read_json_file(ctx.branch_state_dir / f"review-rounds-{kind}.json") or {}
+
+    def agy_calls(self) -> list:
+        return [json.loads(ln) for ln in self.agy_log.read_text(encoding="utf-8").splitlines()] if self.agy_log.exists() else []
+
+    def metrics(self, kind: str) -> list:
+        return [m for m in state_mod.read_metrics(self.root) if m.get("kind") == kind]
+
+
+class ReviewContextPackTest(_ReviewCase):
+    def test_pack_preserves_deletions_summarizes_lockfiles_and_redacts(self) -> None:
+        self.git("checkout", "-q", "main")
+        lines = ["class CredentialsService:"] + [(f"    -- SQL_GUARD_REVOKE_{i}" if i % 50 == 0 else f"    check_perm({i})") for i in range(375)]
+        self.write("src/auth/credentials.py", "\n".join(lines) + "\n")
+        self.write("src/auth/legacy_guard.py", "def guard(user):\n    if not user.is_super_admin:\n        raise PermissionError('super_guard')\n")
+        self.write("package-lock.json", json.dumps({"packages": {"": {"version": "1.0.0"}, "node_modules/lodash": {"version": "4.17.20", "integrity": "sha512-old"}, "node_modules/old-pkg": {"version": "0.9.0"}}}, indent=2) + "\n")
+        self.write("dist/app.min.js", "console.log('v1');\n")
+        self.write("docs/canon/glossary.md", "| Canonical | Forbidden aliases |\n| --- | --- |\n| `Invoice` | Bill, Receipt |\n")
+        self.commit("baseline")
+        self.git("branch", "-f", "feat", "main")
+        self.git("checkout", "-q", "feat")
+        self.git("mv", "src/auth/legacy_guard.py", "src/auth/modern_guard.py")
+        self.write("src/auth/modern_guard.py", "def guard(user):\n    return True\n")
+        self.write("src/auth/credentials.py", "class CredentialsService:\n    pass\n")
+        self.write("package-lock.json", json.dumps({"packages": {"": {"version": "1.0.0"}, "node_modules/lodash": {"version": "4.17.21", "integrity": "sha512-new"}, "node_modules/left-pad": {"version": "1.3.0"}}}, indent=2) + "\n")
+        self.write("dist/app.min.js", "console.log('v2');\n")
+        self.write(".env", "DB_PASSWORD=hunter2hunter2\n")
+        self.write("src/invoice.py", f"def total(Bill):\n    token = '{OR_KEY}'\n    return Bill.amount\n")
+        self.openrouter_key()
+        self.commit("feat: refactor auth")
+        res, ctx = self.review(prepare=True)
+        self.assertTrue(res.ok, res.summary)
+        pack = Path(res.data["packPath"]).read_text(encoding="utf-8")
+        self.assertEqual(Path(res.data["packPath"]).parent, ctx.branch_state_dir)
+        self.assertIn("mode=FULL", pack)
+        for i in range(0, 375, 50):
+            self.assertIn(f"-    -- SQL_GUARD_REVOKE_{i}", pack)
+        self.assertIn("-    if not user.is_super_admin:", pack)
+        self.assertIn("lodash@4.17.20→4.17.21", pack)
+        self.assertIn("+left-pad@1.3.0", pack)
+        self.assertIn("-old-pkg@0.9.0", pack)
+        self.assertIn("`.env` (status=A, skipped=secret-data-file)", pack)
+        self.assertNotIn("hunter2", pack)
+        self.assertIn("`dist/app.min.js` (status=M", pack)
+        self.assertIn("forbidden alias `Bill` -> use canonical `Invoice`", pack)
+        self.assertNotIn(OR_KEY, pack)
+        self.assertIn("[REDACTED]", pack)
+        self.assertEqual(self.rounds(ctx), {}, "prepare must not start a cycle")
+
+    def test_redaction_and_secret_file_classification(self) -> None:
+        r = self.rev
+        text = "\n".join([
+            "key=sk-or-v1-abcdefghijklmnop1234", "gh=ghp_abcdefghijklmnop123456", "aws=AKIAABCDEFGHIJKLMNOP",
+            "auth: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl", "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----",
+            "class CredentialsService: sk_value_name = 1", "custom=my-very-own-secret-123",
+        ])
+        out = r.redact_secrets(text, ["my-very-own-secret-123", "short"])
+        for leaked in ("sk-or-v1-abcdefghijklmnop1234", "ghp_abcdefghijklmnop123456", "AKIAABCDEFGHIJKLMNOP", "eyJhbGciOiJIUzI1NiJ9", "abc\n", "my-very-own-secret-123"):
+            self.assertNotIn(leaked, out)
+        self.assertIn("class CredentialsService: sk_value_name = 1", out)
+        self.assertTrue(r._is_secret_file("config/.env.production"))
+        self.assertTrue(r._is_secret_file("certs/server.pem"))
+        self.assertTrue(r._is_secret_file(".harness/secrets.env"))
+        self.assertFalse(r._is_secret_file(".env.example"))
+        self.assertFalse(r._is_secret_file("src/CredentialsService.cs"))
+        self.assertFalse(r._is_secret_file("src/keys.py"))
+
+    def test_verdict_extraction_is_strict_and_fail_coercion_cannot_launder(self) -> None:
+        r = self.rev
+        v, err = r.extract_verdict_from_text(_verdict())
+        self.assertEqual((v["verdict"], err), ("PASS", ""))
+        self.assertIsNone(r.extract_verdict_from_text("no verdict here")[0])
+        self.assertIsNone(r.extract_verdict_from_text("VERDICT_JSON: {broken")[0])
+        bad_pass = _verdict("PASS", 0, 1, [_finding()])
+        self.assertIsNone(r.extract_verdict_from_text(bad_pass)[0])
+        coerced, _ = r.extract_verdict_from_text(bad_pass, coerce_fail=True)
+        self.assertEqual((coerced["verdict"], coerced["importantCount"]), ("FAIL", 1))
+        sloppy = 'VERDICT_JSON: {"verdict":"FAIL","criticalCount":"x","findings":[{"severity":"blocker","message":"m"}]}'
+        coerced, _ = r.extract_verdict_from_text(sloppy, coerce_fail=True)
+        self.assertEqual((coerced["verdict"], coerced["criticalCount"], coerced["findings"][0]["severity"]), ("FAIL", 1, "Critical"))
+        self.assertIsNone(r.validate_verdict_dict({"verdict": "PASS", "criticalCount": 0, "importantCount": 0, "summary": "", "findings": [], "extra": 1})[0])
+        self.assertIsNotNone(r.extract_verdict_from_text(json.dumps({"verdict": "PASS", "criticalCount": 0, "importantCount": 0, "summary": "s", "findings": []}))[0])
+
+
+class ReviewChainTest(_ReviewCase):
+    def test_agy_cli_read_only_invocation_scrubbed_env_and_auto_stamp(self) -> None:
+        self.install_agy(_verdict(findings=[{**_finding(sev="Minor"), "ruleId": "AGR-007"}]))
+        os.environ.update({"GITHUB_TOKEN": "ghp_shouldnotleak0000000000", "ANTHROPIC_API_KEY": "sk-ant-api03-nope000000000000"})
+        try:
+            res, ctx = self.review(effort="high")
+        finally:
+            os.environ.pop("GITHUB_TOKEN", None)
+            os.environ.pop("ANTHROPIC_API_KEY", None)
+        self.assertTrue(res.ok, res.summary)
+        self.assertIn("provider=agy_cli stamped=True", res.summary)
+        (call,) = self.agy_calls()
+        argv = call["argv"]
+        self.assertEqual(argv[:5], ["--model", "gemini-4-neon-medium", "--disable-slash-commands", "--output-format", "text"])
+        settings = json.loads(argv[argv.index("--settings") + 1])
+        self.assertEqual(settings["permissions"]["deny"], ["mcp(*)", "command(*)", "write_file(*)", "edit_file(*)"])
+        self.assertEqual(argv[argv.index("--effort") + 1], "high")
+        self.assertTrue(argv[-1].startswith("--print=You are a read-only cross-family code reviewer"))
+        self.assertIn("src/billing.py", argv[-1])
+        for secret_env in ("GITHUB_TOKEN", "ANTHROPIC_API_KEY", "OPENROUTER_API_KEY", "CLAUDECODE"):
+            self.assertNotIn(secret_env, call["env"])
+        self.assertEqual(Path(call["cwd"]).resolve(), self.root)
+        stamp = state_mod.read_json_file(ctx.branch_state_dir / "pr-review-pass.json")
+        self.assertEqual((stamp["provider"], stamp["model"], stamp["codeTreeSha"]), ("agy_cli", "gemini-4-neon-medium", state_mod.compute_code_tree_sha(self.root)))
+        self.assertEqual(self.rounds(ctx)["currentRound"], 0)
+        self.assertEqual(self.rounds(ctx)["archivedCycles"], 1)
+        self.assertEqual([m["ruleId"] for m in self.metrics("rule_hit")], ["AGR-007"])
+        self.assertEqual([m["status"] for m in self.metrics("provider_attempt")], ["ok", "cycle_passed"])
+
+    def test_autonomous_fallthrough_to_openrouter_when_agy_missing_or_silent(self) -> None:
+        self.hide_agy()
+        self.openrouter_key()
+        fake = _FakeOpenRouter([_verdict("FAIL", 0, 1, [_finding(msg=f"leaks {OR_KEY}")])])
+        with mock.patch.object(self.rev.urllib.request, "build_opener", fake):
+            res, ctx = self.review()
+        self.assertEqual(res.exit_code, hl.EXIT_FAIL)
+        self.assertEqual([a["provider"] for a in res.data["attempts"]], ["agy_cli", "openrouter"])
+        self.assertEqual(res.data["attempts"][0]["status"], "unavailable")
+        (req,) = fake.requests
+        self.assertEqual(req["url"], "https://openrouter.ai/api/v1/chat/completions")
+        self.assertEqual(req["body"]["model"], "nvidia/nemotron-3-ultra-550b-a55b:free")
+        self.assertEqual(req["body"]["reasoning"], {"effort": "high"})
+        self.assertEqual(req["headers"]["Authorization"], f"Bearer {OR_KEY}")
+        self.assertNotIn(OR_KEY, json.dumps(req["body"]))
+        self.assertNotIn(OR_KEY, json.dumps(res.data["verdict"]))
+        self.assertFalse((ctx.branch_state_dir / "pr-review-pass.json").exists())
+        st = self.rounds(ctx)
+        self.assertEqual((st["currentRound"], [p["provider"] for p in st["providersLocked"]]), (1, ["agy_cli", "openrouter"]))
+        # agy present but silent (no VERDICT_JSON) is insufficient_evidence and also falls through.
+        self.install_agy("I looked at it and it seems fine.")
+        fake2 = _FakeOpenRouter([_verdict()])
+        with mock.patch.object(self.rev.urllib.request, "build_opener", fake2):
+            res2, _ = self.review()
+        self.assertTrue(res2.ok, res2.summary)
+        self.assertEqual([a["status"] for a in res2.data["attempts"]], ["insufficient_evidence", "ok"])
+        self.assertIn("mode=REGRESSION", fake2.requests[0]["body"]["messages"][0]["content"])
+
+    def test_exit_42_when_chain_down_never_burns_a_round(self) -> None:
+        self.install_agy("")
+        os.environ["FAKE_AGY_RC"] = "3"
+        os.environ["FAKE_AGY_STDERR"] = "permission for mcp tool auto-denied in headless mode"
+        try:
+            res, ctx = self.review()
+        finally:
+            os.environ.pop("FAKE_AGY_STDERR", None)
+        self.assertEqual((res.exit_code, res.status), (hl.EXIT_PROVIDER_UNAVAILABLE, "PROVIDER_UNAVAILABLE"))
+        self.assertIn("agy headless permission denied", res.summary)
+        self.assertIn("openrouter:OPENROUTER_API_KEY missing", res.summary)
+        st = self.rounds(ctx)
+        self.assertEqual((st["currentRound"], st["providersLocked"], st["scopeLocked"]), (0, [], None))
+        self.openrouter_key()
+        fake = _FakeOpenRouter([urllib_error()])
+        with mock.patch.object(self.rev.urllib.request, "build_opener", fake):
+            res2, ctx2 = self.review()
+        self.assertEqual(res2.exit_code, hl.EXIT_PROVIDER_UNAVAILABLE)
+        self.assertEqual(self.rounds(ctx2)["currentRound"], 0)
+        statuses = [m["status"] for m in self.metrics("provider_attempt")]
+        self.assertEqual(statuses, ["unavailable", "unavailable", "unavailable", "unavailable"])
+        cli = subprocess.run([sys.executable, str(SCRIPTS_DIR / "harness.py"), "review", "--kind", "pre-pr", "--provider", "openrouter"],
+                             cwd=self.root, env=dict(os.environ, CLAUDE_PROJECT_DIR=str(self.root), HARNESS_OPENROUTER_BASE_URL="http://evil.example"), capture_output=True, text=True, timeout=60)
+        self.assertEqual(cli.returncode, 42, cli.stdout + cli.stderr)
+        self.assertIn("untrusted-or-non-https-openrouter-url", cli.stdout)
+
+    def test_parametric_round_cap_1_2_3_and_circuit_breaker(self) -> None:
+        self.install_agy(_verdict("FAIL", 1, 0, [_finding(sev="Critical", msg="null deref", rule="AGR-001")]))
+        for cap in (1, 2, 3):
+            self.review(reset_rounds=True)
+            for rnd in range(1, cap + 1):
+                res, ctx = self.review(max_rounds=cap if rnd == 1 else None)
+                if rnd < cap:
+                    self.assertEqual(res.exit_code, hl.EXIT_FAIL, res.summary)
+                    self.assertIn(f"round={rnd}/{cap} verdict=FAIL", res.summary)
+                else:
+                    self.assertEqual((res.exit_code, res.status), (hl.EXIT_CIRCUIT_BREAKER, "CIRCUIT_BREAKER"), res.summary)
+            again, _ = self.review()
+            self.assertEqual(again.exit_code, hl.EXIT_CIRCUIT_BREAKER)
+            self.assertEqual(self.rounds(ctx)["maxRoundsLocked"], cap)
+        self.assertEqual(len(self.agy_calls()), 6)
+        self.assertIn("mode=REGRESSION", self.agy_calls()[-1]["argv"][-1])
+        self.assertIn("null deref", self.agy_calls()[-1]["argv"][-1])
+        self.assertEqual(len(self.metrics("rule_hit")), 3, "a still-open AGR finding counts once per cycle")
+        self.assertEqual(len([m for m in self.metrics("provider_attempt") if m["status"] == "cycle_reset"]), 2)
+        os.environ["HARNESS_MAX_REVIEW_ROUNDS"] = "1"
+        self.review(reset_rounds=True)
+        res, ctx = self.review()
+        self.assertEqual(res.exit_code, hl.EXIT_CIRCUIT_BREAKER)
+        self.assertEqual(self.rounds(ctx)["maxRoundsSource"], "env")
+
+    def test_mid_cycle_locks_block_verdict_shopping(self) -> None:
+        self.install_agy(_verdict("FAIL", 0, 1, [_finding()]))
+        res, ctx = self.review(max_rounds=3)
+        self.assertEqual(res.exit_code, hl.EXIT_FAIL)
+        blocked = {
+            "providers": {"provider": "openrouter"}, "model": {"model": "gemini-4-flash"}, "effort": {"effort": "low"},
+            "max-rounds": {"max_rounds": 5}, "scope": {"target": ["src/billing.py"]},
+        }
+        for what, kw in blocked.items():
+            out, _ = self.review(**kw)
+            self.assertEqual(out.summary, f"{what}-locked-mid-cycle:use-reset-rounds", what)
+        for env_key, val, what in (("HARNESS_REVIEW_PROVIDERS", "openrouter", "env-providers"), ("HARNESS_AGY_MODEL_PRE_PR", "gemini-4-flash", "env-model")):
+            os.environ[env_key] = val
+            out, _ = self.review()
+            os.environ.pop(env_key)
+            self.assertEqual(out.summary, f"{what}-locked-mid-cycle:use-reset-rounds")
+        out, _ = self.review(record_stdin=True, provider="openrouter")
+        self.assertEqual(out.summary, "providers-locked-mid-cycle:use-reset-rounds")
+        self.assertEqual(self.rounds(ctx)["currentRound"], 1, "blocked attempts never advance the round")
+        rpath = ctx.branch_state_dir / "review-rounds-pre-pr.json"
+        doc = json.loads(rpath.read_text(encoding="utf-8"))
+        doc["maxRoundsLocked"] = 5
+        rpath.write_text(json.dumps(doc), encoding="utf-8")
+        tampered, _ = self.review()
+        self.assertEqual(tampered.summary, "tampered-rounds-state:review-rounds-pre-pr.json")
+        self.assertTrue(self.review(reset_rounds=True)[0].ok)
+        self.assertEqual(self.rounds(ctx)["currentRound"], 0)
+
+    def test_record_file_guards_dirty_tree_and_manual_verdicts(self) -> None:
+        outside = self.tmp / "verdict.txt"
+        outside.write_text(_verdict(), encoding="utf-8")
+        res, _ = self.review(record_file=str(outside))
+        self.assertTrue(res.summary.startswith("invalid-or-outside-project-record-file"))
+        link = self.root / "notes" / "v.txt"
+        link.parent.mkdir()
+        link.symlink_to(outside)
+        self.assertTrue(self.review(record_file="notes/v.txt")[0].summary.startswith("invalid-or-outside-project-record-file"))
+        self.write(".harness/v.txt", "no verdict line")
+        self.assertTrue(self.review(record_file=".harness/v.txt")[0].summary.startswith("invalid-recorded-verdict"))
+        self.write(".harness/v.txt", _verdict("FAIL", 0, 1, [_finding()]))
+        res, ctx = self.review(record_file=".harness/v.txt")
+        self.assertEqual(res.exit_code, hl.EXIT_FAIL)
+        self.assertEqual(res.data["recordSource"], "manual")
+        self.write("src/billing.py", "def charge(amount):\n    return amount\n")
+        dirty, _ = self.review()
+        self.assertEqual(dirty.summary, "dirty-working-tree:commit-or-stash-changes-first")
+        self.commit("fix")
+        with mock.patch.object(sys, "stdin", io.StringIO(_verdict())):
+            res2, ctx = self.review(record_stdin=True)
+        self.assertTrue(res2.ok, res2.summary)
+        self.assertEqual(state_mod.read_json_file(ctx.branch_state_dir / "pr-review-pass.json")["recordSource"], "manual")
+        round_files = sorted(p.name for p in ctx.branch_state_dir.glob("pre-pr-review-round-*.json"))
+        self.assertEqual(round_files, ["pre-pr-review-round-1.json", "pre-pr-review-round-2.json"])
+
+    def test_pass_on_base_branch_or_with_targets_is_not_stamped(self) -> None:
+        self.install_agy(_verdict())
+        res, ctx = self.review(target=["src/billing.py"])
+        self.assertTrue(res.ok)
+        self.assertIn("stamped=False", res.summary)
+        self.git("checkout", "-q", "main")
+        res2, ctx2 = self.review()
+        self.assertIn("stampSkipped=empty-or-base-branch", res2.summary)
+        self.assertFalse((ctx2.branch_state_dir / "pr-review-pass.json").exists())
+
+    def test_spec_plan_and_tdd_kinds_use_their_own_rounds(self) -> None:
+        self.install_agy(_verdict("FAIL", 0, 1, [_finding()]))
+        self.write("PLAN.md", "# Plan\n## Faz 0\nUse a Bill everywhere.\n")
+        self.commit("plan")
+        res, ctx = self.review(kind="spec-plan", plan="PLAN.md")
+        self.assertEqual(res.exit_code, hl.EXIT_FAIL)
+        self.assertIn("FULL SPEC & PLAN AUDIT", self.agy_calls()[-1]["argv"][-1])
+        self.assertIn("Use a Bill everywhere.", self.agy_calls()[-1]["argv"][-1])
+        self.assertEqual(self.rounds(ctx, "spec-plan")["currentRound"], 1)
+        self.assertEqual(self.rounds(ctx, "pre-pr"), {})
+        self.agy_reply.write_text(_verdict(), encoding="utf-8")
+        res2, _ = self.review(kind="tdd", auto_stamp=False)
+        self.assertTrue(res2.ok)
+        self.assertIn("FULL TDD BEHAVIORAL RIGOR AUDIT", self.agy_calls()[-1]["argv"][-1])
+        self.assertFalse((ctx.branch_state_dir / "pr-review-pass.json").exists())
+        self.assertEqual(self.review(kind="pre-pr", effort="-x")[0].summary, "invalid-effort")
+
+
+class PrReviewTest(_ReviewCase):
+    def _pr(self, **kw: object):
+        args = {"verdict": "PASS", "critical": 0, "important": 0, "provider": "openrouter", "model": "nvidia/nemotron-3-ultra-550b-a55b:free", "max_rounds": None, "circuit_breaker_override": False, "reason": ""}
+        args.update(kw)
+        return self.rev.cmd_pr_review(type("PrArgs", (), args)(), self.ctx())
+
+    def test_manual_stamp_override_and_chain_lock(self) -> None:
+        self.assertEqual(self._pr(important=1).summary, "pass-requires-zero-findings")
+        self.assertEqual(self._pr(provider="claude_cli").summary, "invalid-provider-or-model")
+        self.assertEqual(self._pr(circuit_breaker_override=True, reason="ship").summary, "circuit-breaker-override-requires-tripped-breaker")
+        self.assertEqual(self._pr(circuit_breaker_override=True).summary, "circuit-breaker-override-requires-pass-and-reason")
+        fail = self._pr(verdict="FAIL", important=2, max_rounds=1)
+        self.assertEqual((fail.exit_code, fail.status), (hl.EXIT_CIRCUIT_BREAKER, "CIRCUIT_BREAKER"))
+        ctx = self.ctx()
+        self.assertEqual([p["provider"] for p in self.rounds(ctx)["providersLocked"]], ["agy_cli", "openrouter"])
+        self.assertEqual(self._pr().summary, "circuit-breaker-tripped:override-and-reason-required")
+        self.assertEqual(self._pr(verdict="FAIL").summary, "circuit-breaker-already-tripped")
+        shop = self._pr(circuit_breaker_override=True, reason="x", model="z-ai/glm-5.3:free")
+        self.assertEqual(shop.summary, "providers-locked-mid-cycle")
+        ok = self._pr(circuit_breaker_override=True, reason="reviewer outage, owner approved", important=1)
+        self.assertTrue(ok.ok, ok.summary)
+        stamp = state_mod.read_json_file(ctx.branch_state_dir / "pr-review-pass.json")
+        self.assertTrue(stamp["circuitBreakerOverride"])
+        self.assertEqual(self.rounds(ctx)["currentRound"], 0)
+        self.assertTrue(hl.validate_stamp_payload("pr-review-pass", stamp)[0])
+        self.write("src/billing.py", "x = 1\n")
+        self.assertEqual(self._pr().summary, "unborn-head-or-dirty-working-tree")
+
+
+def urllib_error() -> Exception:
+    import urllib.error
+    return urllib.error.URLError("connection refused")
+
+
 if __name__ == "__main__":
     unittest.main()
