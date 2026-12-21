@@ -676,6 +676,28 @@ class CommandGuardAndRefLockTests(_ProjectCase):
                 self.assertEqual(dec.decision, "deny")
                 if "state/feat-g" in cmd.lower():
                     self.assertEqual(dec.rule_id, "GUARD-HARNESS-WRITE")
+        # Review round 2: program-text writes (awk/sed) and file-borne payloads (patch, archive, script) into protected state.
+        import io, tarfile  # noqa: PLC0415
+        (ws / "p.diff").write_text(f"diff --git a/{sdir}/track.json b/{sdir}/track.json\n--- a/{sdir}/track.json\n+++ b/{sdir}/track.json\n@@ -1 +1 @@\n-a\n+b\n", encoding="utf-8")
+        (ws / "ok.diff").write_text("--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# init\n+# ok\n", encoding="utf-8")
+        with tarfile.open(ws / "b.tar", "w") as tf:
+            info = tarfile.TarInfo(f"./{sdir}/track.json")
+            info.size = 2
+            tf.addfile(info, io.BytesIO(b"{}"))
+        with tarfile.open(ws / "ok.tar", "w") as tf:
+            tf.add(ws / "README.md", arcname="README.md")
+        (ws / "do_write.py").write_text(f"open('{sdir}/track.json', 'w').write('{{}}')\n", encoding="utf-8")
+        (ws / "tool.py").write_text("print(open('README.md').read())\n", encoding="utf-8")
+        for cmd in (
+            f"awk 'BEGIN{{print \"x\" > \"{sdir}/track.json\"}}' /dev/null", "awk 'BEGIN{print \"x\" > \".git/config\"}' /dev/null",
+            "sed 'w .harness/config.json' README.md", "sed 's/a/b/w .git/hooks/reference-transaction' README.md", f"sed -n -e '1w {sdir}/track.json' README.md",
+            "git apply p.diff", "patch -p1 < p.diff", "cat p.diff | git apply", "tar -xf b.tar", "tar xf b.tar", "tar -xf missing.tar", "python3 do_write.py",
+        ):
+            with self.subTest(payload=cmd):
+                self.assertEqual(self.decide(cmd, ctx), "deny")
+        for cmd in ("git apply ok.diff", "git apply --check p.diff", "tar -xf ok.tar", "tar -tf b.tar", "python3 tool.py", "sed -n 's/a/b/p' README.md", "awk '{print > \"out.txt\"}' README.md"):
+            with self.subTest(payload_ok=cmd):
+                self.assertEqual(self.decide(cmd, ctx), "allow")
         for cmd in ("git -c core.hooksPath=/x commit -m x", "GIT_CONFIG_PARAMETERS=x git status"):
             self.assertEqual(cg.evaluate_command(cmd, ctx).rule_id, "git_c_core_hooksPath_or_GIT_CONFIG_env")
         # Re-classification through the CLI is the only sanctioned path and it needs the user.

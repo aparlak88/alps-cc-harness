@@ -5,7 +5,7 @@ this guard provides deterministic pre-execution defense-in-depth and workflow st
 from __future__ import annotations
 import contextlib
 from dataclasses import dataclass
-import fnmatch, os, re, shlex, urllib.parse  # noqa: E401
+import fnmatch, os, re, shlex, tarfile, urllib.parse, zipfile  # noqa: E401
 from pathlib import Path
 from typing import Any, Mapping, Optional
 from harness_lib import (
@@ -207,6 +207,62 @@ def _check_file_touches(seg: sp.ParsedSegment, ctx: HarnessContext, emit: bool) 
             if hits_state: return _ask(ctx, f"Deleting harness state '{t.raw_target}' requires explicit user approval.", "GUARD-STATE-DELETE", emit)
         main_rels = [normalize_rel_path(r).lower() for p in t.resolved_paths for r in _rel_to_any(p, (ctx.main_project_root,))]
         if t.op in ("write", "delete") and (any(mr == "agents.md" for mr in main_rels) or (t.has_glob and any(_glob_hits(c, "agents.md", dot_ok=dok) for c in cands))): return _ask(ctx, "Modifying root AGENTS.md from shell requires explicit user approval.", "GUARD-ROOT-AGENTS-SHELL", emit)
+    return None
+PROTECTED_PAYLOAD_RE = re.compile(r"""(?:^|[\s'"(=,/])\.?/?(\.harness/(?:state|config\.json|evolution\.jsonl|mutation\.json|metrics\.jsonl|secrets\.env)\b|\.git/(?:refs|packed-refs|HEAD|hooks|config|worktrees)\b)""", re.IGNORECASE)
+PATCH_PATH_RE = re.compile(r"^(?:diff --git a/(\S+) b/(\S+)|(?:\+\+\+|---) (?:[ab]/)?(\S+)|(?:rename|copy) to (\S+))", re.MULTILINE)
+SCRIPT_INTERPRETERS: frozenset[str] = frozenset(("python", "python3", "node", "nodejs", "ruby", "perl", "php", "lua", *sp.SHELL_BINARIES))
+MAX_PAYLOAD_BYTES = 4 * 1024 * 1024
+def _payload_target_bad(member: str) -> bool:
+    n = normalize_rel_path(member).lower()
+    return ".." in n.split("/") or any(n == x or n.startswith(x + "/") or f"/{x}/" in f"/{n}/" for x in (".harness", ".git"))
+def _check_content_payloads(seg: sp.ParsedSegment, git_inv: Optional[sp.GitInvocation], ctx: HarnessContext, emit: bool) -> Optional[CommandDecision]:
+    """Inspect file-borne payloads (patches, archives, interpreter scripts) that could write .harness/state or .git."""
+    if not seg.argv: return None
+    cb, args = os.path.basename(seg.argv[0]), seg.argv[1:]; msg = "Payload would write protected harness state or git internals ({}); stamps and refs change only through the harness CLI."
+    def _rd(raw: str) -> Optional[str]:
+        fp = Path(raw) if os.path.isabs(raw) else (seg.cwd / raw)
+        with contextlib.suppress(OSError):
+            if fp.is_file() and fp.stat().st_size <= MAX_PAYLOAD_BYTES: return fp.read_text(encoding="utf-8", errors="replace")
+        return None
+    patch_src: Optional[list[str]] = None
+    if git_inv is not None and git_inv.subcommand in ("apply", "am") and not (git_inv.subcommand == "apply" and any(a in ("--check", "--stat", "--numstat", "--summary") for a in git_inv.subcommand_args) and not any(a in ("--index", "--cached") for a in git_inv.subcommand_args)):
+        patch_src = [a for a in _git_pos(git_inv.subcommand_args, ("-p", "-C"), ("--directory", "--exclude", "--include", "--whitespace", "--build-fake-ancestor")) if a != "-"]
+    elif cb == "patch":
+        patch_src = [args[i + 1] for i, a in enumerate(args[:-1]) if a in ("-i", "--input")] + [a.split("=", 1)[1] for a in args if a.startswith("--input=")]
+    if patch_src is not None:
+        patch_src += [r.target for r in seg.redirects if r.op.lstrip("0123456789") == "<" and r.target]
+        if not patch_src: return _deny(ctx, msg.format("patch read from stdin is uninspectable"), "git apply <file.patch>", "GUARD-PAYLOAD-WRITE", emit)
+        for src in patch_src:
+            body = _rd(src)
+            if body is None: return _deny(ctx, msg.format(f"patch '{src}' is uninspectable"), "git status", "GUARD-PAYLOAD-WRITE", emit)
+            bad = [p for m in PATCH_PATH_RE.finditer(body) for p in m.groups() if p and p != "/dev/null" and _payload_target_bad(p)]
+            if bad: return _deny(ctx, msg.format(f"patch touches '{bad[0]}'"), "git status", "GUARD-PAYLOAD-WRITE", emit)
+    is_tar_x = cb in ("tar", "gtar", "bsdtar") and any(a in ("-x", "--extract", "--get") or (not a.startswith("--") and a.lstrip("-") and "x" in a.lstrip("-") and (a.startswith("-") or i == 0)) for i, a in enumerate(args))
+    if is_tar_x or cb == "unzip":
+        arch = ""
+        if cb == "unzip": arch = next((a for a in args if not a.startswith("-")), "")
+        else:
+            for i, a in enumerate(args):
+                if a.startswith("--file="): arch = a.split("=", 1)[1]; break
+                if a == "--file" or (not a.startswith("--") and "f" in a.lstrip("-") and (a.startswith("-") or i == 0)):
+                    arch = args[i + 1] if i + 1 < len(args) else ""; break
+        fp = Path(arch) if os.path.isabs(arch) else (seg.cwd / arch)
+        try:
+            if not arch or arch == "-" or not fp.is_file(): raise OSError("uninspectable")
+            if cb == "unzip" or zipfile.is_zipfile(fp):
+                with zipfile.ZipFile(fp) as zf: names = zf.namelist()
+            else:
+                with tarfile.open(fp) as tf: names = [m.name for m in tf.getmembers()] + [m.linkname for m in tf.getmembers() if m.issym() or m.islnk()]
+        except (OSError, tarfile.TarError, zipfile.BadZipFile, EOFError):
+            return _deny(ctx, msg.format(f"archive '{arch or '-'}' is uninspectable"), "tar -tf <archive>", "GUARD-PAYLOAD-WRITE", emit)
+        bad_m = next((n for n in names if _payload_target_bad(n) or n.startswith("/")), None)
+        if bad_m is not None: return _deny(ctx, msg.format(f"archive member '{bad_m}'"), "tar -tf <archive>", "GUARD-PAYLOAD-WRITE", emit)
+    if cb in SCRIPT_INTERPRETERS or re.match(r"^python3\.\d+$", cb):
+        script = next((a for a in args if not a.startswith("-")), "")
+        exempt = not script or stamps_mod.is_test_file(script) or any(a in ("-c", "-e", "-E", "-m", "-r") for a in args[: args.index(script)])  # test files drive throwaway repos
+        body = None if exempt else _rd(script)
+        if body is not None and PROTECTED_PAYLOAD_RE.search(body) and (sp.INLINE_WRITE_RE.search(body) or ">" in body):
+            return _deny(ctx, msg.format(f"script '{script}' names a protected path"), "git status", "GUARD-PAYLOAD-WRITE", emit)
     return None
 def _is_dirty_tree(workspace: Path) -> bool:
     st_res = state_mod.run_git(workspace, ["status", "--porcelain"])
@@ -611,7 +667,7 @@ def evaluate_command(
         cb = os.path.basename(seg.argv[0]) if seg.argv else ""; has_seg_writes = any(t.op in ("write", "delete") for t in seg.file_touches)
         if saw_symlink and has_seg_writes: compound_toctou_reason = compound_toctou_reason or "Chaining 'ln' before file writes in a compound command is forbidden."
         if saw_gated_pr_merge and (has_seg_writes or cb in AUDITOR_MUTATING_BINS): compound_toctou_reason = compound_toctou_reason or "Chaining file mutations after gated PR/merge is forbidden."
-        for dec in (_check_file_touches(seg, eff_ctx, emit), (_check_harness_cli(seg, eff_ctx, conv_state, emit) if seg.argv else None), (_check_pkg_mobile_and_auditor(seg, eff_ctx, conv_state, emit) if seg.argv else None)):
+        for dec in (_check_file_touches(seg, eff_ctx, emit), _check_content_payloads(seg, sp.parse_git_invocation(seg) if seg.argv else None, eff_ctx, emit), (_check_harness_cli(seg, eff_ctx, conv_state, emit) if seg.argv else None), (_check_pkg_mobile_and_auditor(seg, eff_ctx, conv_state, emit) if seg.argv else None)):
             if dec is not None:
                 if dec.decision == "deny": return dec
                 if first_ask is None: first_ask = dec

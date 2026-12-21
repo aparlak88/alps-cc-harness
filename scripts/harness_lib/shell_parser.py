@@ -14,6 +14,7 @@ GIT_SENSITIVE_SECTIONS: frozenset[str] = frozenset(("core", "alias", "url", "inc
 CURL_ARG_LONG: frozenset[str] = frozenset(("--request", "--data", "--data-raw", "--data-binary", "--data-ascii", "--data-urlencode", "--form", "--form-string", "--upload-file", "--config", "--user-agent", "--header", "--proxy", "--noproxy", "--output", "--user", "--referer", "--cookie", "--cookie-jar", "--quote", "--max-time", "--connect-timeout", "--retry", "--write-out", "--cacert", "--capath", "--cert", "--key", "--resolve", "--connect-to", "--interface", "--oauth2-bearer", "--variable", "--expand-url", "--expand-data", "--expand-request", "--expand-header", "--expand-config")); WGET_ARG_LONG: frozenset[str] = frozenset(("--method", "--post-data", "--post-file", "--body-data", "--body-file", "--input-file", "--config", "--execute", "--user-agent", "--header", "--referer", "--output-document", "--output-file", "--directory-prefix", "--tries", "--timeout", "--wait", "--exclude-domains", "--domains", "--accept", "--reject", "--load-cookies", "--save-cookies")); _ANSI_ESC_RE = re.compile(r"\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|c.|.)"); _SIMPLE_ESC = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t", "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}; _REDIR_BASE_OPS: frozenset[str] = frozenset(("<", ">", ">>", ">|", "&>", "&>>", "<<", "<<-", "<<<", "<>", ">&", "<&"))
 # Inline interpreter code that can create, replace or link a file. Anything matching turns quoted protected paths into write touches.
 INLINE_WRITE_RE = re.compile(r"write|unlink|remove|rmtree|replace|rename|chmod|chown|truncate|copy|link|move|\bmv\b|\bcp\b|dump|save|put|touch|utime|mkdir|makedirs|sendfile|tofile|os\.open|fdopen|\bO_(?:WRONLY|RDWR|CREAT|TRUNC|APPEND)\b|['\"][wax+]{1,2}b?['\"]", re.IGNORECASE)
+SED_WRITE_RE = re.compile(r"(?:^|[;\n{}])\s*(?:[0-9$,]+|/[^/\n]*/)?\s*!?\s*[wW]\s*([^\n;}]+)|s(.)(?:\\.|(?!\2).)*\2(?:\\.|(?!\2).)*\2[gpIiMme0-9]*w\s*([^\n;}]+)")
 class ShellSecurityError(ValueError):
     """Raised when a shell, git, or HTTP API command violates deterministic security rules."""
 @dataclass
@@ -580,13 +581,19 @@ def _extract_file_touches(argv: list[str], arg_dyn: list[bool], redirects: list[
                             bn = os.path.basename(sp_p.rstrip("/"))
                             if bn and bn not in (".", ".."): _add("write", str(dp / bn), dst_pair[1] or sp_d)
     elif cmd in ("sed", "perl"):
-        inp = any(a in ("-i", "--in-place") or a.startswith(("-i", "--in-place=")) for a in args) if cmd == "sed" else any(a.startswith("-") and not a.startswith("--") and "i" in a[1:] for a in args); pos_s, has_e, idx = [], (cmd == "perl" and any(a in ("-e", "-E") for a in args)), 0
+        inp = any(a in ("-i", "--in-place") or a.startswith(("-i", "--in-place=")) for a in args) if cmd == "sed" else any(a.startswith("-") and not a.startswith("--") and "i" in a[1:] for a in args); pos_s, has_e, idx, sed_scripts = [], (cmd == "perl" and any(a in ("-e", "-E") for a in args)), 0, []
         while idx < len(args):
             a, d = args[idx], dyns[idx]; idx += 1
             if cmd == "sed" and a == "-i" and idx < len(args) and (args[idx] == "" or args[idx].startswith(".")): idx += 1
-            elif a in ("-e", "-E", "-f", "-M", "-I") and idx < len(args): has_e, idx = True, idx + 1
+            elif a in ("-e", "-E", "-f", "-M", "-I") and idx < len(args):
+                if cmd == "sed" and a == "-e": sed_scripts.append(args[idx])
+                has_e, idx = True, idx + 1
+            elif a.startswith("--expression=") and cmd == "sed": sed_scripts.append(a.split("=", 1)[1]); has_e = True
             elif not a.startswith("-"): pos_s.append((a, d))
         for p, d in (pos_s if has_e else pos_s[1:]): _add("write" if inp else "read", p, d)
+        if cmd == "sed":  # sed 'w file' / 's/x/y/w file' write to a file named inside the script
+            for scr in sed_scripts + ([pos_s[0][0]] if (pos_s and not has_e) else []):
+                for m in SED_WRITE_RE.finditer(scr): _add("write", (m.group(1) or m.group(3) or "").strip(), False)
     elif cmd == "dd":
         for a, d in zip(args, dyns):
             if a.startswith(("of=", "if=")): _add("write" if a.startswith("of=") else "read", a[3:], d)
@@ -603,6 +610,14 @@ def _extract_file_touches(argv: list[str], arg_dyn: list[bool], redirects: list[
             if (a in ("--eval", "--print") or any(a == f"-{ef}" or (a.startswith("-") and not a.startswith("--") and a.endswith(ef)) for ef in eflags)) and idx + 1 < len(args):
                 code = args[idx + 1]; wh = bool(INLINE_WRITE_RE.search(code))
                 for m in re.finditer(r"""['"]([^'"]*(?:\.harness(?:/[^'"]*)?|secrets\.env|AGENTS\.md|\.git/(?:refs|packed-refs|HEAD|hooks|config)[^'"]*|\.gitconfig))['"]""", code, re.IGNORECASE): _add("write" if wh else "read", m.group(1), False)
+    if cmd in ("awk", "gawk", "mawk", "nawk"):  # awk 'print > "file"' writes from inside the program text
+        ai, progs = 0, []
+        while ai < len(args):
+            if args[ai] in ("-F", "-v", "-f", "-i", "-l") and ai + 1 < len(args): ai += 2; continue
+            if args[ai].startswith("-") and args[ai] != "-": ai += 1; continue
+            progs.append(args[ai]); break
+        for prog in progs:
+            for m in re.finditer(r">>?\s*\(?\s*\"([^\"]+)\"", prog): _add("write", m.group(1), False)
     if cmd == "perl":
         for idx, a in enumerate(args):
             if a in ("-e", "-E") and idx + 1 < len(args):
