@@ -332,7 +332,7 @@ def _pre_file(pre: _Pre) -> dict[str, Any]:
     git_rels = [normalize_rel_path(r).lower() for p in (logical, real) for r in (_rel_under(p, ctx.git_common_dir),) if r]
     ws_rel = _rel_under(real, ctx.workspace) or _rel_under(logical, ctx.workspace) or normalize_rel_path(raw_p)
     main_rel = normalize_rel_path(_rel_under(real, ctx.main_project_root) or _rel_under(logical, ctx.main_project_root) or "").lower()
-    if any(r == ".harness/secrets.env" or r.endswith("/.harness/secrets.env") for r in rels) or (logical.name.lower() == "secrets.env" and ".harness" in [x.lower() for x in logical.parts]) or (tool == "Grep" and any(r == ".harness" for r in rels)):
+    if any(r == ".harness/secrets.env" or r.endswith("/.harness/secrets.env") for r in rels) or (logical.name.lower() == "secrets.env" and ".harness" in [x.lower() for x in logical.parts]) or (tool == "Grep" and (any(r == ".harness" for r in rels) or re.search(r"\.harness|secrets\.env", str(args.get("glob") or ""), re.IGNORECASE))):
         return pre.deny("Agent access to .harness/secrets.env is strictly forbidden.", f"{cli} doctor", "HOOK-SECRETS-ENV")
     if tool in ("Read", "Grep"):
         pre.platform = detect_platform_for_path(ws_rel, project_root=ctx.workspace) if tool == "Read" else None
