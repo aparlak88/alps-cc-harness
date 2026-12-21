@@ -155,13 +155,14 @@ def _parse_mutmut_text(text: str, changed_files: Optional[Sequence[str]] = None)
             name, st = m3.group(1), m3.group(2).lower()
             if not _matches_changed_files(name, changed_files):
                 continue
-            pf = per_file.setdefault(name.rsplit(".", 1)[0].replace(".", "/") + ".py" if "." in name else name, _new_file_bucket())
+            file_key = name.rsplit(".", 1)[0].replace(".", "/") + ".py" if "." in name else name
+            pf = per_file.setdefault(file_key, _new_file_bucket())
             if st == "killed":
                 killed, pf["killed"] = killed + 1, pf["killed"] + 1
             elif st == "timeout":
                 timeout, pf["timeout"] = timeout + 1, pf["timeout"] + 1
             else:
-                survived.append({"file": name.split(".")[0], "line": 0, "mutator": name})
+                survived.append({"file": file_key, "line": 0, "mutator": name})
                 pf["survived"] += 1
                 pf["survivedMutants"].append({"line": 0, "mutator": name})
             continue

@@ -164,18 +164,29 @@ def _apply_dimension_ratchet(ctx: HarnessContext, escaped_dims: Sequence[str], b
     if not dim_nums:
         return []
     cfg_path = ctx.harness_dir / "config.json"
-    raw_cfg = state_mod.read_json_file(cfg_path) if cfg_path.is_file() else copy.deepcopy(config_mod.DEFAULT_CONFIG)
-    raw_cfg = raw_cfg if isinstance(raw_cfg, dict) else copy.deepcopy(config_mod.DEFAULT_CONFIG)
-    rev = raw_cfg.setdefault("review", {})
-    cur = {int(x) for x in (rev.get("prAuditorFullDimensions") or ctx.config.get("review", {}).get("prAuditorFullDimensions") or [1, 3, 4]) if isinstance(x, int)}
-    added = sorted(set(dim_nums) - cur)
-    if not added:
-        return []
-    rev["prAuditorFullDimensions"] = sorted(cur | set(dim_nums))
-    state_mod.atomic_write_json(ctx.harness_dir, "config.json", raw_cfg)
-    new_sha = config_mod.compute_config_sha256(cfg_path.read_bytes())
-    doctor_mod.record_integrity(ctx.main_project_root, config_sha256=new_sha)
-    _append_evolution_record(ctx.main_project_root, {"evolutionId": f"ratchet-{hashlib.sha256(f'{branch}:{added}:{state_mod.utc_now_iso()}'.encode()).hexdigest()[:8]}", "action": "ratchet", "branch": branch, "addedDimensions": added, "prAuditorFullDimensions": rev["prAuditorFullDimensions"], "configSha256": new_sha})
+    with state_mod.locked_state_file(ctx.harness_dir, "config"):
+        existed = cfg_path.is_file()
+        raw_cfg = state_mod.read_json_file(cfg_path) if existed else copy.deepcopy(config_mod.DEFAULT_CONFIG)
+        if not isinstance(raw_cfg, dict):
+            return []
+        # A config edited outside the harness stays flagged: tightening is still applied, but never re-approved.
+        recorded = doctor_mod.read_recorded_integrity(ctx.main_project_root).get("configSha256", "")
+        tampered = bool(existed and recorded and recorded != config_mod.compute_config_sha256(cfg_path.read_bytes()))
+        rev = raw_cfg.setdefault("review", {})
+        cur = {int(x) for x in (rev.get("prAuditorFullDimensions") or ctx.config.get("review", {}).get("prAuditorFullDimensions") or [1, 3, 4]) if isinstance(x, int)}
+        added = sorted(set(dim_nums) - cur)
+        if not added:
+            return []
+        rev["prAuditorFullDimensions"] = sorted(cur | set(dim_nums))
+        try:
+            config_mod.validate_config_dict(config_mod._deep_merge(config_mod.DEFAULT_CONFIG, raw_cfg))
+        except config_mod.ConfigValidationError:
+            return []
+        state_mod.atomic_write_json(ctx.harness_dir, "config.json", raw_cfg)
+        new_sha = config_mod.compute_config_sha256(cfg_path.read_bytes())
+        if not tampered:
+            doctor_mod.record_integrity(ctx.main_project_root, config_sha256=new_sha)
+    _append_evolution_record(ctx.main_project_root, {"evolutionId": f"ratchet-{hashlib.sha256(f'{branch}:{added}:{state_mod.utc_now_iso()}'.encode()).hexdigest()[:8]}", "action": "ratchet", "branch": branch, "addedDimensions": added, "prAuditorFullDimensions": rev["prAuditorFullDimensions"], "configSha256": "" if tampered else new_sha, "configTampered": tampered})
     return added
 def _close_branch_lifecycle(ctx: HarnessContext, branch: str, mode: str, direct_cli: bool = False) -> GateResult:
     sdir = ctx.state_root / state_mod.slugify_branch(branch)
