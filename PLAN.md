@@ -121,7 +121,7 @@ flowchart LR
   "parallelWith": [],
   "maxNewFiles": 7,
   "maxNetLoc": 3500,
-  "modifyFiles": [".gitignore", ".github/workflows/test.yml", "tests/test-manifest.sh"],
+  "modifyFiles": [".gitignore", ".github/workflows/test.yml", "tests/test-manifest.sh", "tests/test-plugin-bundle.sh"],
   "createFiles": [
     "scripts/harness.py",
     "scripts/harness_lib/__init__.py",
@@ -329,7 +329,8 @@ flowchart LR
     "skills/entropy-sweep/SKILL.md",
     "skills/mobile-diagnostics/SKILL.md",
     "skills/revenuecat-integration/SKILL.md",
-    "README.md"
+    "README.md",
+    "tests/test-plugin-bundle.sh"
   ],
   "createFiles": [
     "skills/spec-governance/SKILL.md",
