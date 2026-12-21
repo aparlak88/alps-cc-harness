@@ -256,22 +256,21 @@ test_retro_never_touches_protection_layers() {
 }
 
 test_retro_skill_and_docs_reflect_feature() {
-  local skill="$REPO_ROOT/skills/harness-retro/SKILL.md"
-  [ -f "$skill" ] || { echo "skills/harness-retro/SKILL.md missing" >&2; return 1; }
+  # v2: harness-retro is folded into harness-ops (doctor + retro + evolve)
+  [ ! -e "$REPO_ROOT/skills/harness-retro" ] || { echo "skills/harness-retro must be folded into skills/harness-ops" >&2; return 1; }
+  local skill="$REPO_ROOT/skills/harness-ops/SKILL.md"
+  [ -f "$skill" ] || { echo "skills/harness-ops/SKILL.md missing" >&2; return 1; }
   local c; c="$(cat "$skill")"
-  assert_contains "$c" "name: harness-retro" "frontmatter name"
-  assert_contains "$c" "stamp-gate.sh retro" "skill uses retro command"
-  assert_contains "$c" "AskUserQuestion" "skill asks user before rule/skill change"
-  assert_contains "$c" "PR" "skill routes proposals through PR"
-  assert_contains "$c" "hooks.json" "skill forbids auto-edit of hooks.json"
-  assert_contains "$c" "Eşik kalibrasyonu" "skill documents threshold calibration review"
-  assert_contains "$c" "Taslak mutasyon profili" "skill documents draft mutation profile review"
-  assert_contains "$(cat "$REPO_ROOT/README.md")" "stamp-gate.sh retro" "README bullet"
-  assert_contains "$(cat "$REPO_ROOT/README.md")" "mutmut" "README lists python-mutmut"
-  assert_contains "$(cat "$REPO_ROOT/README.md")" "go-mutesting" "README lists go-mutesting"
-  assert_contains "$(cat "$REPO_ROOT/README.md")" "cargo-mutants" "README lists rust-cargo-mutants"
-  assert_contains "$(cat "$REPO_ROOT/README.md")" "| **Harness Retro" "README glossary row"
-  assert_contains "$(cat "$REPO_ROOT/rules/AGENTS.md")" "harness-retro" "AGENTS.md line"
+  assert_contains "$c" "name: harness-ops" "frontmatter name"
+  assert_contains "$c" "python3 <cli> retro" "skill uses retro command"
+  assert_contains "$c" "lessons-suggest" "skill documents lessons-suggest"
+  assert_contains "$c" "salt-okunur" "retro report must be read-only"
+  assert_contains "$c" "AskUserQuestion" "skill asks user before rule changes"
+  assert_contains "$c" "evolve --rollback" "skill documents paired rollback"
+  assert_contains "$c" "hooks.json" "skill keeps protection layers out of evolve"
+  assert_not_contains "$c" "stamp-gate.sh" "skill must use harness.py instead of stamp-gate.sh"
+  assert_contains "$(cat "$REPO_ROOT/README.md")" "harness-ops" "README mentions harness-ops retro/evolve"
+  assert_contains "$(cat "$REPO_ROOT/rules/AGENTS.md")" "evolve" "AGENTS.md line"
   assert_eq "## Teknik Terimler Sözlüğü" "$(grep '^## ' "$REPO_ROOT/README.md" | tail -n 1)" "README must still end with glossary"
 }
 
