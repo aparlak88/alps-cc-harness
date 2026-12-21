@@ -17,21 +17,32 @@ STAMP_GATE="$REPO_ROOT/scripts/stamp-gate.sh"
 
 EXPECTED_SKILLS=(
   "harness-orchestrator"
-  "harness-doctor"
-  "architecture-tradeoffs"
-  "dependency-versions"
+  "harness-ops"
+  "spec-governance"
   "domain-canon"
   "pre-pr-readiness"
   "review-pr"
   "entropy-sweep"
-  "playwright-e2e"
   "mobile-diagnostics"
   "revenuecat-integration"
+)
+RETIRED_SKILLS=(
+  "harness-doctor"
   "harness-retro"
+  "architecture-tradeoffs"
+  "dependency-versions"
+  "playwright-e2e"
 )
 
-test_all_eleven_skills_frontmatter_and_folder_match() {
-  # 1. Verify each of the 11 skill folders and its SKILL.md
+test_all_v2_skills_frontmatter_and_folder_match() {
+  # 1. Verify each of the 9 v2 skill folders and its SKILL.md (exact set; retired v1 skills are gone)
+  local actual_skills expected_sorted
+  actual_skills=$(find "$REPO_ROOT/skills" -mindepth 2 -maxdepth 2 -name SKILL.md | awk -F/ '{print $(NF-1)}' | LC_ALL=C sort | tr '\n' ' ')
+  expected_sorted=$(printf '%s\n' "${EXPECTED_SKILLS[@]}" | LC_ALL=C sort | tr '\n' ' ')
+  assert_eq "$expected_sorted" "$actual_skills" "skills/ must contain exactly the v2 skill set"
+  for skill in "${RETIRED_SKILLS[@]}"; do
+    [ ! -e "$REPO_ROOT/skills/$skill" ] || { echo "Retired skill must be removed: skills/$skill" >&2; return 1; }
+  done
   for skill in "${EXPECTED_SKILLS[@]}"; do
     local skill_dir="$REPO_ROOT/skills/$skill"
     local skill_file="$skill_dir/SKILL.md"
@@ -59,22 +70,36 @@ test_all_eleven_skills_frontmatter_and_folder_match() {
     local desc_val
     desc_val=$(awk '/^description:[[:space:]]*/{sub(/^description:[[:space:]]*/, ""); print; exit}' "$skill_file")
     [ -n "$desc_val" ] || { echo "$skill_file frontmatter 'description' must not be empty" >&2; return 1; }
+    desc_val="${desc_val#\"}"; desc_val="${desc_val%\"}"
+    local desc_len
+    desc_len=$(printf '%s' "$desc_val" | python3 -c 'import sys; print(len(sys.stdin.read()))')
+    [ "$desc_len" -le 140 ] || { echo "$skill_file description must be <= 140 chars, got $desc_len" >&2; return 1; }
   done
 
-  # 2. Specific contract assertions on playwright-e2e/SKILL.md
-  local pw_file="$REPO_ROOT/skills/playwright-e2e/SKILL.md"
-  local pw_content
-  pw_content=$(cat "$pw_file")
-  assert_contains "$pw_content" '`playwright` ve `chrome-devtools-mcp` plugin' "playwright-e2e must declare the playwright and chrome-devtools-mcp plugin dependencies"
-  assert_contains "$pw_content" "konsol ve ağ okuma" "playwright-e2e must document console and network reading via the playwright plugin"
-  assert_contains "$pw_content" "page.on('pageerror')" "playwright-e2e must include page.on('pageerror') fixture"
-  assert_contains "$pw_content" "REMEDIATION:" "playwright-e2e must include English REMEDIATION: messages"
+  # 2. K2: playwright-e2e is folded into pre-pr-readiness and the angular JIT contract
+  local pre_pr_k2 plat_content
+  pre_pr_k2=$(cat "$REPO_ROOT/skills/pre-pr-readiness/SKILL.md")
+  plat_content=$(cat "$REPO_ROOT/skills/spec-governance/references/platform-contracts.md")
+  assert_contains "$pre_pr_k2" "@playwright/mcp" "pre-pr-readiness must document the playwright MCP runtime gate"
+  assert_contains "$pre_pr_k2" "page.on('pageerror')" "pre-pr-readiness must require the pageerror fixture"
+  assert_contains "$pre_pr_k2" "ui --verdict PASS --p0 0 --p1 0" "pre-pr-readiness must use the single ui stamp"
+  assert_contains "$plat_content" "page.on('pageerror'" "platform-contracts must keep the zero-console Playwright fixture"
+  assert_contains "$plat_content" "REMEDIATION:" "platform-contracts must include English REMEDIATION: messages"
+  local pid
+  for pid in dotnet android angular ios; do
+    assert_contains "$plat_content" "<!-- JIT_START:$pid -->" "platform-contracts must open JIT block $pid"
+    assert_contains "$plat_content" "<!-- JIT_END:$pid -->" "platform-contracts must close JIT block $pid"
+  done
+  [ ! -e "$REPO_ROOT/rules/android-kotlin.md" ] || { echo "v1 rules/*.md platform files must be removed" >&2; return 1; }
+  local rules_bytes
+  rules_bytes=$(wc -c < "$REPO_ROOT/rules/AGENTS.md" | tr -d '[:space:]')
+  [ "$rules_bytes" -le 3072 ] || { echo "rules/AGENTS.md must be <= 3072 bytes, got $rules_bytes" >&2; return 1; }
 
   # 3. Specific contract assertions on mobile-diagnostics/SKILL.md
   local mob_file="$REPO_ROOT/skills/mobile-diagnostics/SKILL.md"
   local mob_content
   mob_content=$(cat "$mob_file")
-  assert_contains "$mob_content" "mobile-logs.sh" "mobile-diagnostics must document mobile-logs.sh"
+  assert_contains "$mob_content" "mobile-logs --platform" "mobile-diagnostics must document harness.py mobile-logs"
   assert_contains "$mob_content" "--screenshot .harness/logs/ios-screen.png" "mobile-diagnostics must pass explicit path to --screenshot for ios"
   assert_contains "$mob_content" "--screenshot .harness/logs/android-screen.png" "mobile-diagnostics must pass explicit path to --screenshot for android"
   if grep -Eq -- '--screenshot[[:space:]]*$' "$mob_file"; then
@@ -94,18 +119,21 @@ test_all_eleven_skills_frontmatter_and_folder_match() {
   entropy_content=$(cat "$entropy_file")
 
   assert_contains "$pre_pr_content" "docs/parking-lot.md" "pre-pr-readiness must inspect docs/parking-lot.md before PR"
-  assert_contains "$pre_pr_content" "git diff" "pre-pr-readiness must compare docs/parking-lot.md against git diff"
   assert_contains "$pre_pr_content" "codeTreeSha" "pre-pr-readiness must explain docs/parking-lot.md exclusion from codeTreeSha"
   assert_contains "$pre_pr_content" "çözülmüş" "pre-pr-readiness must instruct cleaning resolved parking-lot items"
   assert_contains "$pre_pr_content" "track.json" "pre-pr-readiness must document quick_fix track.json exemption"
   assert_contains "$pre_pr_content" "quick_fix" "pre-pr-readiness must document quick_fix exemption check"
   assert_contains "$pre_pr_content" "pr-review-pass.json" "pre-pr-readiness must document unified pr-review-pass.json stamp"
-  assert_contains "$pre_pr_content" "review --kind pre-pr --auto-stamp" "pre-pr-readiness must invoke unified stamp-gate.sh review --kind pre-pr --auto-stamp"
+  assert_contains "$pre_pr_content" "review --kind pre-pr --auto-stamp" "pre-pr-readiness must document the unified review --kind pre-pr --auto-stamp step"
+  assert_contains "$pre_pr_content" "pre-pr-run" "pre-pr-readiness must run the v2 pre-pr-run pipeline"
+  assert_contains "$pre_pr_content" "exit 42" "pre-pr-readiness must document no-provider exit 42"
+  assert_contains "$pre_pr_content" '["agy_cli", "openrouter"]' "pre-pr-readiness must lock the cross-family agy_cli -> openrouter chain"
+  assert_not_contains "$pre_pr_content" "exit 44" "pre-pr-readiness must not port the AGY exit 44 workflow"
   assert_contains "$pre_pr_content" "exit 43" "pre-pr-readiness must document 2-round circuit breaker exit 43"
   assert_contains "$pre_pr_content" "verify-pr-stamps" "pre-pr-readiness must verify stamps before gh pr create"
-  assert_contains "$pre_pr_content" "dal farkında (\`<base>..HEAD\`) UI dosyası varsa" "pre-pr-readiness Round 2 fix note must scope UI stamp refresh to branch diff"
+  assert_contains "$pre_pr_content" "UI varsa \`ui\` damgasını tazeleyin" "pre-pr-readiness round-2 fix note must refresh the ui stamp"
   assert_not_contains "$pre_pr_content" "git add docs/parking-lot.md" "pre-pr-readiness must never git add docs/parking-lot.md (harness output)"
-  assert_contains "$pre_pr_content" "asla \`git add\` veya commit edilmez" "pre-pr-readiness must state harness outputs are never git added or committed"
+  assert_contains "$pre_pr_content" "asla \`git add\` etmeyin" "pre-pr-readiness must state harness outputs are never git added or committed"
   assert_not_contains "$pre_pr_content" "Swarm Entegrasyon Dalı Kuralı" "pre-pr-readiness must remove legacy Swarm integration branch rule"
   assert_not_contains "$pre_pr_content" "integrator" "pre-pr-readiness must remove legacy Swarm integrator references"
 
@@ -119,23 +147,25 @@ test_all_eleven_skills_frontmatter_and_folder_match() {
   }
 
   assert_not_contains "$orch_content" "swarm" "harness-orchestrator must not reference swarm (removed in the Claude Code port)"
-  assert_contains "$orch_content" "stamp-gate.sh quick-fix" "harness-orchestrator must document quick-fix track shortcut"
-  assert_contains "$orch_content" "pr-review-pass.json" "harness-orchestrator must document unified pr-review-pass.json gate"
-  assert_contains "$orch_content" "exit 43" "harness-orchestrator must document 2-round circuit breaker exit 43"
+  assert_contains "$orch_content" "python3 <cli> quick-fix" "harness-orchestrator must document quick-fix track shortcut"
+  assert_contains "$orch_content" "superpowers:writing-plans" "harness-orchestrator must keep the superpowers wrapping (K1)"
+  assert_contains "$orch_content" "validate-plan" "harness-orchestrator must route plans through validate-plan"
+  assert_contains "$orch_content" "phase-brief.md" "harness-orchestrator must honor phase capsules"
+  assert_contains "$orch_content" "[TIER: " "harness-orchestrator must document the subagent tier tag"
   assert_not_contains "$orch_content" "Coordinator-Only" "harness-orchestrator must remove Swarm Coordinator-Only orchestration"
   assert_not_contains "$orch_content" "swarm-quota" "harness-orchestrator must remove swarm-quota recovery instructions"
 
   assert_contains "$review_pr_content" "quick_fix" "review-pr must document quick_fix Walkthrough exemption"
-  assert_contains "$review_pr_content" "N/A (quick_fix exempt)" "review-pr must document N/A (quick_fix exempt) Dimension 7 rule"
-  assert_contains "$review_pr_content" "single-pass" "review-pr must document single-pass Post-PR rule"
+  assert_contains "$review_pr_content" "tek geçişli" "review-pr must document the single-pass Post-PR rule"
+  assert_contains "$review_pr_content" "clear-pr-audit --dimensions" "review-pr must document dimension-tagged clear-pr-audit"
+  assert_contains "$review_pr_content" "alps-cc-harness:pr-auditor" "review-pr must dispatch the plugin pr-auditor subagent"
+  assert_contains "$(cat "$REPO_ROOT/agents/pr-auditor.md")" "N/A (quick_fix exempt)" "pr-auditor must document N/A (quick_fix exempt) walkthrough rule"
 
   assert_contains "$entropy_content" "docs/parking-lot.md" "entropy-sweep must inspect docs/parking-lot.md"
-  assert_contains "$entropy_content" "stale check" "entropy-sweep must perform stale check before jev_score"
-  assert_contains "$entropy_content" "jev_score" "entropy-sweep must score surviving entries with jev_score"
+  assert_contains "$entropy_content" "jev_ask" "entropy-sweep must score surviving entries with one batched jev_ask"
   assert_contains "$entropy_content" "mikro-PR" "entropy-sweep must remove stale entries without opening mikro-PR"
   assert_contains "$entropy_content" "pre-pr-readiness" "entropy-sweep must reference pre-pr-readiness post-freeze ordering"
-  assert_contains "$entropy_content" "pr-review-pass.json" "entropy-sweep must reference unified pr-review-pass.json stamp"
-  assert_contains "$entropy_content" "review --kind pre-pr --auto-stamp" "entropy-sweep must reference stamp-gate.sh review --kind pre-pr --auto-stamp"
+  assert_contains "$entropy_content" "pre-pr-run" "entropy-sweep must run the pre-pr-run pipeline"
   assert_contains "$entropy_content" "verify-pr-stamps" "entropy-sweep must verify stamps via verify-pr-stamps"
   assert_not_contains "$entropy_content" '`canon` ve `security` damgaları' "entropy-sweep must remove retired canon and security stamp requirement"
   assert_not_contains "$entropy_content" "canon ve security damgaları" "entropy-sweep must remove retired canon and security stamp requirement"
@@ -143,120 +173,88 @@ test_all_eleven_skills_frontmatter_and_folder_match() {
   # 4. Verify total tracked/staged/working plugin bundle file count (excluding project lifecycle docs)
   local bundle_count
   bundle_count=$(git -C "$REPO_ROOT" ls-files -c -o --exclude-standard | grep -Ev "^docs/(superpowers|walkthroughs|canon)/|^docs/parking-lot\.md$" | grep -Ev "^(PLAN|SPEC)\.md$|^scripts/harness\.py$|^scripts/harness_lib/|^scripts/run-jev-mcp\.py$|^tests/test_[a-z_]+\.py$" | wc -l | tr -d '[:space:]')
-  assert_eq "129" "$bundle_count" "Plugin bundle must have exactly 129 core files (v2 engine paths PLAN/SPEC.md, scripts/harness.py, scripts/harness_lib/, scripts/run-jev-mcp.py, tests/test_*.py are counted by the v2 suite; also excluding docs/superpowers/, docs/walkthroughs/, docs/canon/, docs/parking-lot.md)"
+  assert_eq "124" "$bundle_count" "Plugin bundle must have exactly 124 core files (v2 engine paths PLAN/SPEC.md, scripts/harness.py, scripts/harness_lib/, scripts/run-jev-mcp.py, tests/test_*.py are counted by the v2 suite; also excluding docs/superpowers/, docs/walkthroughs/, docs/canon/, docs/parking-lot.md)"
 }
 
 test_templates_and_readme_glossary_and_mermaid_contracts() {
   local wt_tpl="$REPO_ROOT/skills/pre-pr-readiness/templates/walkthrough-template.md"
-  local flows_tpl="$REPO_ROOT/skills/domain-canon/templates/flows-template.md"
-  local lessons_tpl="$REPO_ROOT/skills/domain-canon/templates/lessons-template.md"
-  local glossary_tpl="$REPO_ROOT/skills/domain-canon/templates/glossary-template.md"
+  local canon_tpl="$REPO_ROOT/skills/domain-canon/templates/canon-templates.md"
   local readme="$REPO_ROOT/README.md"
 
-  # 1. Existence checks
+  # 1. Existence checks (the three v1 canon templates are consolidated into canon-templates.md)
   [ -f "$wt_tpl" ] || { echo "Walkthrough template missing: $wt_tpl" >&2; return 1; }
-  [ -f "$flows_tpl" ] || { echo "Flows template missing: $flows_tpl" >&2; return 1; }
-  [ -f "$lessons_tpl" ] || { echo "Lessons template missing: $lessons_tpl" >&2; return 1; }
-  [ -f "$glossary_tpl" ] || { echo "Glossary template missing: $glossary_tpl" >&2; return 1; }
+  [ -f "$canon_tpl" ] || { echo "Canon templates missing: $canon_tpl" >&2; return 1; }
   [ -f "$readme" ] || { echo "README.md missing: $readme" >&2; return 1; }
+  local old_tpl
+  for old_tpl in glossary flows lessons; do
+    [ ! -e "$REPO_ROOT/skills/domain-canon/templates/$old_tpl-template.md" ] || { echo "Retired canon template must be removed: $old_tpl-template.md" >&2; return 1; }
+  done
 
   # 2. Glossary section contract: harness_has_glossary_section must return 0
-  local docs_to_check=(
-    "$readme"
-    "$flows_tpl"
-    "$lessons_tpl"
-    "$wt_tpl"
-  )
-
-  for doc in "${docs_to_check[@]}"; do
-    local content
-    content=$(cat "$doc")
-    if ! harness_has_glossary_section "$content"; then
+  local doc
+  for doc in "$readme" "$wt_tpl"; do
+    if ! harness_has_glossary_section "$(cat "$doc")"; then
       echo "Document missing valid ending ## Teknik Terimler Sözlüğü section: $doc" >&2
       return 1
     fi
   done
 
-  # 3. Glossary template specific check (is Ubiquitous Language table itself)
-  local glossary_content
-  glossary_content=$(cat "$glossary_tpl")
-  assert_contains "$glossary_content" "İngilizce Kod Terimi" "Glossary template must have canonical identifier column"
-  assert_contains "$glossary_content" "Türkçe Karşılığı" "Glossary template must have Turkish column"
-  assert_contains "$glossary_content" "Bounded Context" "Glossary template must have Bounded Context column"
-  assert_contains "$glossary_content" "Invariants" "Glossary template must have Invariants column"
-  assert_contains "$glossary_content" "Forbidden Aliases" "Glossary template must have Forbidden Aliases column"
-
-  # 3b. Executable Lesson Guard & zero-vendor leakage checks on domain-canon skill and lessons template
-  local lessons_content domain_canon_skill_content
-  lessons_content=$(cat "$lessons_tpl")
+  # 3. Canon templates: glossary table columns, Executable Lesson Guard, vendor-neutral lessons section
+  local canon_content lessons_section domain_canon_skill_content
+  canon_content=$(cat "$canon_tpl")
+  lessons_section=$(awk '/^## Şablon 3/{f=1} f{print}' "$canon_tpl")
   domain_canon_skill_content=$(cat "$REPO_ROOT/skills/domain-canon/SKILL.md")
-  assert_contains "$lessons_content" "Executable Lesson Guard" "lessons-template.md must enforce Executable Lesson Guard"
-  assert_contains "$lessons_content" "[Runtime-Only]" "lessons-template.md must document [Runtime-Only] exemption"
-  assert_not_contains "$lessons_content" "RevenueCat" "lessons-template.md must remain vendor-neutral without RevenueCat references"
+  assert_contains "$canon_content" "İngilizce Kod Terimi" "Glossary template must have canonical identifier column"
+  assert_contains "$canon_content" "Türkçe Karşılığı" "Glossary template must have Turkish column"
+  assert_contains "$canon_content" "Bounded Context" "Glossary template must have Bounded Context column"
+  assert_contains "$canon_content" "Invariants" "Glossary template must have Invariants column"
+  assert_contains "$canon_content" "Forbidden Aliases" "Glossary template must have Forbidden Aliases column"
+  assert_contains "$canon_content" "docs/canon/flows.md" "Canon templates must include the flows template"
+  assert_contains "$lessons_section" "## Teknik Terimler Sözlüğü" "lessons template (fenced) must end with the Turkish glossary section"
+  assert_contains "$(awk '/^## Şablon 2/{f=1} /^## Şablon 3/{f=0} f{print}' "$canon_tpl")" "## Teknik Terimler Sözlüğü" "flows template (fenced) must end with the Turkish glossary section"
+  assert_contains "$lessons_section" "Executable Lesson Guard" "lessons template must enforce Executable Lesson Guard"
+  assert_contains "$lessons_section" "[Runtime-Only]" "lessons template must document [Runtime-Only] exemption"
+  assert_not_contains "$lessons_section" "RevenueCat" "lessons template must remain vendor-neutral without RevenueCat references"
   assert_contains "$domain_canon_skill_content" "Executable Lesson Guard" "domain-canon/SKILL.md must enforce Executable Lesson Guard"
   assert_contains "$domain_canon_skill_content" "[Runtime-Only]" "domain-canon/SKILL.md must document [Runtime-Only] exemption"
-  assert_contains "$domain_canon_skill_content" "pr-review-pass.json" "domain-canon/SKILL.md must align with unified pr-review-pass.json Pre-PR gate"
-  assert_contains "$domain_canon_skill_content" "on-demand" "domain-canon/SKILL.md must reference canon-auditor as on-demand"
+  assert_contains "$domain_canon_skill_content" "templates/canon-templates.md" "domain-canon/SKILL.md must link the consolidated canon templates"
+  assert_contains "$domain_canon_skill_content" "alps-cc-harness:canon-auditor" "domain-canon/SKILL.md must dispatch canon-auditor on demand"
 
-  # 4. Walkthrough template checks: >= 2 mermaid diagrams and all 6 mandatory deep engineering sections
-  local wt_content
+  # 4. Walkthrough template checks: >= 2 mermaid diagrams and all 5 mandatory deep engineering sections
+  local wt_content mermaid_count
   wt_content=$(cat "$wt_tpl")
-  local mermaid_count
   mermaid_count=$(grep -c '```mermaid' "$wt_tpl" || true)
   [ "$mermaid_count" -ge 2 ] || { echo "Walkthrough template must contain >= 2 mermaid blocks, found $mermaid_count" >&2; return 1; }
-
   assert_contains "$wt_content" "Problem Bağlamı ve Mimari Kararlar" "Walkthrough template Section 1 required"
   assert_contains "$wt_content" "Mimari ve Veri Akışı Diyagramları" "Walkthrough template Section 2 required"
   assert_contains "$wt_content" "Dosya Bazlı Değişiklik Analizi" "Walkthrough template Section 3 (per-file analysis) required"
   assert_contains "$wt_content" "Ne Değişti / Ne Üretildi" "Walkthrough template per-file 'What' prompt required"
   assert_contains "$wt_content" "Neden Değişti / Neden Üretildi" "Walkthrough template per-file 'Why' prompt required"
-  assert_contains "$wt_content" "Kritik İş Mantığı, Kenar Durumlar (Edge Cases) ve Hata Yönetimi" "Walkthrough template Section 4 required"
+  assert_contains "$wt_content" "Kenar Durumlar, Hata Zarfı ve Kaynak Yönetimi" "Walkthrough template Section 4 required"
   assert_contains "$wt_content" "Somut Doğrulama Kanıtları" "Walkthrough template Section 5 required"
   assert_contains "$wt_content" "Kapsam Dışı" "Walkthrough template Section 6 required"
   assert_contains "$wt_content" "pr-review-pass.json" "Walkthrough template verification checklist must reference pr-review-pass.json"
-  assert_contains "$wt_content" "stamp-gate.sh review --kind pre-pr --auto-stamp" "Walkthrough template verification checklist must reference unified CLI"
+  assert_contains "$wt_content" "pre-pr-run" "Walkthrough template must reference the pre-pr-run pipeline"
+  assert_not_contains "$wt_content" "stamp-gate.sh" "Walkthrough template must not reference the retired stamp-gate.sh"
   assert_not_contains "$wt_content" "canon-pass.json" "Walkthrough template must not require legacy canon-pass.json"
-  assert_not_contains "$wt_content" "security-pass.json" "Walkthrough template must not require legacy security-pass.json"
 
-  # 5. README.md contracts: plugin dependencies + harness MCP servers, project-only install, zero secrets
+  # 5. README.md v2 contract: three sections, project-only install, cross-family review, zero secrets
   local readme_content
   readme_content=$(cat "$readme")
-  local required_deps=(
-    "jev"
-    "context7"
-    "csharp-lsp"
-    "typescript-lsp"
-    "playwright"
-    "graphify"
-    "revenuecat"
-  )
-  for dep in "${required_deps[@]}"; do
-    assert_contains "$readme_content" "$dep" "README.md must document dependency '$dep'"
+  local section
+  for section in "## Ne İşe Yarar?" "## Çalışma Akışı" "## Kurulum"; do
+    assert_contains "$readme_content" "$section" "README.md must contain section '$section'"
   done
-  assert_contains "$readme_content" "XcodeBuildMCP" "README.md must document optional XcodeBuildMCP"
-  assert_contains "$readme_content" "--scope project" "README.md must document project-scope plugin install"
-  assert_contains "$readme_content" 'enabledPlugins' "README.md must document project enablement via enabledPlugins"
-  assert_contains "$readme_content" "superpowers" "README.md must document superpowers prerequisite"
-  assert_contains "$readme_content" "run-jev-mcp.sh" "README.md must document TYPESAFE wrapper script"
-  assert_contains "$readme_content" "OPENROUTER_API_KEY" "README.md must document the OpenRouter fallback key"
-  assert_contains "$readme_content" "HARNESS_OPENROUTER_MODEL_PRE_PR" "README.md must document user-supplied OpenRouter models"
-  assert_contains "$readme_content" "exit 42" "README.md must document agy-unavailable exit 42"
-  assert_contains "$readme_content" "pr-review-pass.json" "README.md must document unified pr-review-pass.json gate"
-  assert_contains "$readme_content" "exit 43" "README.md must document 2-round exit 43 circuit breaker"
-  assert_contains "$readme_content" "track.json" "README.md must document track.json quick_fix exemption"
-  assert_contains "$readme_content" "quick_fix" "README.md must document quick_fix track exemption"
-  assert_contains "$readme_content" 'detached-wt-*' "README.md must document detached-wt-* stable worktree slug"
-  assert_contains "$readme_content" "| **Workflow" "README.md glossary must include Workflow"
-  assert_contains "$readme_content" "| **opusplan" "README.md glossary must include opusplan"
-  assert_contains "$readme_content" "| **OpenRouter" "README.md glossary must include OpenRouter"
-  assert_not_contains "$readme_content" "filesystem" "README.md must not document the removed filesystem MCP"
-  assert_not_contains "$readme_content" "harness-ignore" "README.md must not document the removed .harness-ignore"
+  local token
+  for token in "jev" "context7" "playwright" "superpowers" "--scope project" "enabledPlugins" ".harness/secrets.env" \
+    "TYPESAFE_API_KEY" "OPENROUTER_API_KEY" "agy -p" "exit 42" "exit 43" "pr-review-pass.json" "track.json" "quick_fix" \
+    "harness.py\" doctor" "validate-plan" "init-worktrees" "| **Workflow" "| **OpenRouter"; do
+    assert_contains "$readme_content" "$token" "README.md must document '$token'"
+  done
+  for token in "stamp-gate.sh" "run-quiet.sh" "harness-doctor.sh" "impeccable" "filesystem" "harness-ignore"; do
+    assert_not_contains "$readme_content" "$token" "README.md must not document retired '$token'"
+  done
   assert_not_contains "$(printf '%s' "$readme_content" | tr '[:upper:]' '[:lower:]')" "swarm" "README.md must not reference swarm"
-
-  local pre_subagent_row
-  pre_subagent_row=$(grep 'pre-subagent-guard.sh' "$readme" | grep 'Workflow' || true)
-  assert_contains "$pre_subagent_row" "Agent" "README.md components table row for pre-subagent-guard.sh must reference the Agent matcher"
-  assert_contains "$pre_subagent_row" "Workflow" "README.md components table row for pre-subagent-guard.sh must reference the Workflow matcher"
 
   # Zero real secret patterns in README.md
   if grep -Eq 'ts_live_[a-zA-Z0-9]{16,}|sk-[a-zA-Z0-9]{16,}|ghp_[a-zA-Z0-9]{20,}|AIza[0-9A-Za-z-_]{35}' "$readme"; then

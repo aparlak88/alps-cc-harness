@@ -1,74 +1,47 @@
 ---
 name: review-pr
-description: "Açık bir PR için çok boyutlu pr-auditor denetimini orkestre eder: 2 cümlelik niyet çapası çıkarır, jev_triage ve spekülatif yorum süzgeciyle 7 boyutta kod incelemesi yapar ve PR denetim bayrağını temizler."
+description: "PR veya yerel --ff-only merge sonrası Hibrit/Tam/Lite pr-auditor denetimini ve clear-pr-audit --dimensions kapanışını yürütür."
 ---
 
-# Review PR: Tek Geçişli PR İnceleme ve pr-auditor Orkestrasyonu
+# Review PR: Damga-Duyarlı `pr-auditor` ve Boyut Etiketli Kapanış Akışı
 
-Bu skill, yeni bir PR açıldığında (`stop-gate.sh` kancası tarafından otomatik olarak talep edildiğinde — `quick_fix` dahil tüm PR'larda) veya mevcut bir GitHub PR'ını denetlemek için kullanıcı tarafından çağrıldığında devreye girer.
+Yeni bir PR açıldığında (`gh pr create`), `main` üzerinde damgalı yerel `git merge --ff-only <dal>` tamamlandığında (`Stop` kancası tarafından `pr-audit-pending.json` üzerinden otomatik talep edilir) veya mevcut bir dış PR incelenirken (`track --class pr_review`) devreye girer. Tam denetim kontrol listesi [pr-auditor.md](../../agents/pr-auditor.md) içinde tanımlıdır.
 
-`pr-auditor` alt ajanını **tek geçişli (`single-pass`)** olarak yönetir; spekülatif soyutlama gürültüsünü filtreleyerek somut mimari bulguları raporlar. Model ve efor kilidini `pre-subagent-guard.sh` ana oturum durumuna göre kendisi uygular (Opus oturumunda `inherit`, diğerlerinde `opus`; efor `HIGH`/`XHIGH`/`MAX`).
+## 1. Ne Zaman ve Nasıl Başlatılır?
 
-Bağımlılıklar: `code-review@claude-plugins-official` ve `pr-review-toolkit@claude-plugins-official` plugin'leri genel inceleme mekaniğini (yorum, test, tip tasarımı, sessiz hata analizi) sağlar; bu skill yalnızca `jev_triage`, spekülatif süzgeç, `clear-pr-audit` ve stop-gate adımlarını ekler.
-
----
-
-## 1. Ne Zaman Çalıştırılır?
-
-1. **`gh pr create` Sonrası (Otomatik Durdurma Engeli):**
-   - PR oluşturulduğunda `post-command-hooks.sh` kancası `.harness/state/<branch>/pr-audit-pending.json` dosyasını yazar.
-   - Oturumu kapatmak istediğinizde `stop-gate.sh` durmayı engelleyerek bu skill'in çalıştırılmasını zorunlu tutar.
-2. **Mevcut PR Denetimi:**
-   - Ekip arkadaşınızın veya açık bir PR'ın (`gh pr checkout <num>`) derin mimari incelemesi istendiğinde.
-
----
-
-## 2. İnceleme Süreci ve `pr-auditor` Yürütme
-
-### Adım 1: Alt Ajan Kaydı (Subagent Dispatch)
-Önce `stamp-gate.sh dispatch` ile `pr-auditor` için kayıt oluşturun:
-```bash
-"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh dispatch \
-  --role "PR Auditor" \
-  --type "alps-cc-harness:pr-auditor" \
-  --tier "critical_architecture_or_audit"
-```
-
-### Adım 2: `Agent` ile pr-auditor Çağrısı
-`Agent` aracını `subagent_type: "alps-cc-harness:pr-auditor"` ile çağırın (Claude Code eklenti ajanlarını `<eklenti>:<ajan>` adıyla sunar). `pre-subagent-guard.sh` modeli ve `effort` alanını kilitler, prompt başlığını `[EFFORT_PROFILE: ...]` ile yeniden yazar.
+1. **Otomatik `Stop` Kapısı (`mode: "remote"` veya `mode: "local"`):**
+   - `PostToolUse` kancası başarılı `gh pr create` veya yerel `git merge --ff-only <dal>` sonrasında `.harness/state/<slug>/pr-audit-pending.json` kaydını yazar.
+   - `Stop` kancası oturumu kapatmadan önce `decision: "block"` döndürerek (`stop_hook_active` döngü korumasıyla en fazla 2 kez) bu skill üzerinden tek geçişli `pr-auditor` çağrılmasını zorunlu kılar (`verify-pr-stamps`, bekleyen `pr-audit-pending.json` silinene kadar sonraki birleştirmeleri bloklar).
+2. **Harici PR İncelemesi (`track --class pr_review`):**
+   - Önce `python3 <cli> track --class pr_review` ile salt-okunur bütçe kilidini (`0` dosya değişikliği) etkinleştirin.
+3. **Alt Ajan Çağrısı (`Agent`):**
+   `pr-auditor` alt ajanını katman etiketiyle başlatın (`PreToolUse` `[EFFORT_PROFILE: HIGH|XHIGH|MAX]` başlığını kilitler):
+   - `subagent_type`: `"alps-cc-harness:pr-auditor"`
+   - `description`: `"Post-PR Architectural Auditor"`
+   - `prompt`: `"[TIER: critical_architecture_or_audit] Audit branch/PR diff using pr-auditor protocol and run clear-pr-audit."`
 
 ---
 
-## 3. `pr-auditor` Tarafından Yürütülen 7 Boyutlu Denetim
+## 2. Üç Deterministik `pr-auditor` Profili ve Toplu `jev_ask`
 
-Alt ajan aşağıdaki adımları sırayla icra eder:
-
-1. **Niyet Çapası (Intent Backtranslation):**
-   - Kod bulgularına geçmeden önce yalnızca `git diff` inceleyerek **"Bu değişiklik gerçekte hangi kullanıcı amacını çözüyor?"** sorusunu 2 cümleyle yanıtlar ve Spec'in `Intent` ve `Non-Goals` bölümleriyle karşılaştırır.
-2. **`jev_triage` ile Ön-Eleme:**
-   - Diff içindeki dosyaları sunucu tarafında tarayarak şüpheli katman ihlallerini ve gizli riskleri saptar.
-3. **7 Boyutta İnceleme:**
-   1. Kod Dokümantasyonu ve Papağan/Bayat Yorum Analizi (İngilizce standart).
-   2. Test Kapsamı ve Eksik Kenar Durumlar.
-   3. Tip Tasarımı ve Arayüz Kontratları.
-   4. Hata Yönetimi ve Sessiz Hata (Silent Failure) Analizi.
-   5. **DDD & Clean Architecture Sınır Denetimi (Bloklayıcı).**
-   6. **Fazlalık, Kapsam Kayması ve Overengineering Cezası (Bloklayıcı).**
-   7. Okunabilirlik, Basitleştirme, Glossary Uyumu ve Walkthrough Kapsamı (ancak dalın `.harness/state/<branch-slug>/track.json` kaydı `quick_fix` ise Boyut 7 Walkthrough kontrolü **`N/A (quick_fix exempt)`** olarak işaretlenir — eksik Walkthrough hatası üretilmez).
-4. **`jev_check` ile Spekülatif Yorum Süzgeci:**
-   - Somut bir hata veya katman ihlali kanıtlamayan *"gelecekte genişletilebilirlik için soyutla"* şeklindeki önerileri (`yes_at_or_above < 0.70`) bloklayıcı listeden düşürür.
-5. **`jev_score` Ciddiyet Derecelendirmesi:**
-   - Bulguları `[Minor, Important, Critical]` olarak sınıflandırır.
+`pr-auditor` ilk adımda PR başlığını veya Spec metnini okumadan **Kör 2-Cümle Niyet Geri-Çevirisi** yazar, ardından `.harness/config.json` ve `.harness/state/<slug>/` damgalarına göre profilini seçer:
+1. **`pr-auditor-lite` (`<= 6` Tur — Bütçe İçi `quick_fix`):** `0` yeni dosya ve `<= 80` LOC sınırındaki `quick_fix` dallarında `jev_triage` atlanır; Niyet + `d2`/`d4` (TDD ve sessiz hata/kaynak iadesi) + `security-scope` denetlenir (güvenlik-hassas dosya değiştiyse otomatik olarak Tam 7-Boyutlu moda yükselir).
+2. **Damga-Duyarlı Hibrit Tamamlayıcı Mod (`review.prAuditorMode == "hybrid"`):** Geçerli `pr-review-pass.json` + `mutation.json` varken (`0` kod sapması, `circuitBreakerOverride == false`), Niyet + `review.prAuditorFullDimensions` (varsayılan `[1, 3, 4]` → `d1`, `d3`, `d4` + mandalla yükseltilmiş boyutlar) + (`"on"` ise) `glossary`/`walkthrough` tam derinlikte; `d2`, `d5`, `d6`, `d7` ise `jev_triage >= 0.50` dosyalarında örneklenir.
+3. **Tam 7-Boyutlu Mod (`pro` / `HIGH`):** Harici `pr_review`, `circuitBreakerOverride == true`, onay sonrası üretim sapması veya `prAuditorMode == "full"` durumunda `d1..d7` boyutlarının tamamı `%100` derinlikte incelenir.
+- **Tek Çağrılı Toplu `jev_ask`:** Tüm aday bulgular tek bir `jev_ask` çağrısında hem spekülatif yorum süzgecinden (`check >= 0.70`, `< 0.70` elenir) hem de ciddiyet kalibrasyonundan (`Minor | Important | Critical`) geçirilir.
 
 ---
 
-## 4. Tek Geçişli Kapanış ve Denetim Bayrağının Temizlenmesi (`clear-pr-audit`)
+## 3. Tek Geçişli Kapanış ve Boyut Mandalı (`clear-pr-audit --dimensions`)
 
-Post-PR `pr-auditor` denetimi kesin olarak **tek geçişlidir (`single-pass`)**:
-1. İnceleme tamamlandığında `pr-auditor` `pr-audit-pending.json` bayrağını temizler:
+1. **`PASS` (`Critical == 0 && Important == 0`):**
+   `pr-auditor` bekleyen denetim kaydını temizler (yerel `mode == "local"` birleştirmelerde bu komut `evolve --close-branch` üzerinden PR karnesini de otomatik kapatır):
    ```bash
-   "${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh clear-pr-audit
+   python3 <cli> clear-pr-audit --verdict PASS --critical 0 --important 0
    ```
-   Bu komut `pr-audit-pending.json` dosyasını silerek `stop-gate.sh` kilidini açar (`{}`).
-2. Eğer `pr-auditor` raporu `PASS` ise oturumu temiz biçimde sonlandırın.
-3. Eğer `CHANGES_REQUESTED` (`Critical` veya `Important` bulgular) varsa: `clear-pr-audit` sonrasında açık PR dalında **en fazla 1 odaklı düzeltme commit'i + `git push`** uygulayın ve yeniden `pre-pr-readiness` veya ikinci bir `pr-auditor` inceleme döngüsüne **kesinlikle girmeyin**; yapılan düzeltmeleri kullanıcıya özetleyip oturumu tamamlayın.
+2. **`CHANGES_REQUESTED` (`Critical > 0 || Important > 0`):**
+   - `pr-auditor` önce kaçak boyut etiketlerini (`d1..d7`) telemetriye kaydeder (bu kayıt `evolve` boyut mandalını tetikleyerek ilgili boyutu `prAuditorFullDimensions` listesine otomatik yükseltir):
+     ```bash
+     python3 <cli> clear-pr-audit --verdict CHANGES_REQUESTED --critical <C> --important <I> --dimensions <d1,d4,...>
+     ```
+   - Ana ajan bulguları **en fazla 1 odaklı düzeltme commit'inde** giderir (uzak PR dalında commit + `git push`; korumalı `main` üzerine yerel `--ff-only` birleşmiş dalda ise kısa ömürlü düzeltme dalı + kapılı `--ff-only` merge ile), ardından ikinci bir `pr-auditor` döngüsüne girmeden ve mükerrer kaçak metriği yazmamak için `--dimensions` bayrağını tekrarlamadan `python3 <cli> clear-pr-audit --verdict PASS --critical 0 --important 0` komutuyla kilidi kapatıp oturumu sonlandırır.
