@@ -1,169 +1,75 @@
 ---
 name: harness-orchestrator
-description: "Ana orkestrasyon skill'i: kullanıcı talebini jev_classify ile sınıflandırır, superpowers akışlarını orantılı rotalara yönlendirir, worktree izolasyonunu, hibrit alt ajan model/efor atamasını ve PR kapılarını yönetir."
+description: "Ana orkestrasyon: jev_classify ile rota seçer, phase-brief.md paralel Faz kapsüllerini ve orantılı PR kapılarını yönetir."
 ---
 
 # Harness Orchestrator
 
-Bu skill, `alps-cc-harness` eklentisinin **zorunlu ana giriş noktasıdır**. Her yeni kullanıcı talebinde, özellik isteğinde, hata ayıklama oturumunda veya refactoring sürecinde ilk olarak devreye girer.
+`alps-cc-harness` eklentisinin ana giriş ve yönlendirme prosedürüdür. Her yeni özellik, hata analizi, teknik borç temizliği veya PR inceleme oturumunda işin boyutuna göre orantılı mühendislik kapılarını işletir. Tüm CLI çağrılarında `SessionStart` mesajındaki `cli` yolunu (`python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py"`) kullanın.
 
-`superpowers` geliştirme çerçevesini silmeden veya kopyalamadan sarmalar; sürecin boyutuna göre deterministik mühendislik kapıları uygular.
+## 1. Paralel Faz Kapsülü Hızlı Yolu (`Faz 1..N` Worktree Oturumları)
+
+Oturum başında aktif dal için `.harness/state/<branch-slug>/phase-brief.md` ve `track.json` dosyalarını kontrol edin:
+1. Her iki dosya mevcutsa (`init-worktrees` tarafından ön-tohumlanmış paralel Faz oturumu):
+   - **İlk iş olarak `phase-brief.md` kapsülünü `Read` ile okuyun.**
+   - **`jev_classify` ve `spec-governance` adımlarını tamamen atlayın** (0 tekrar keşif).
+   - Yalnızca kapsülde ilan edilen `modifyFiles` ve `createFiles` yollarına dokunun (`maxNewFiles` ve `maxNetLoc` bütçelerine sadık kalın).
+2. Her **Görev** tamamlanıp `quiet` testleri yeşil geçtiğinde özellik dalında atomik `git commit` atın; PR açılışı veya yerel `git merge --ff-only` işlemini yalnızca **Fazın tüm görevleri bittiğinde tek seferde** yürütün.
 
 ---
 
-## 1. İlk Adım: `jev_classify` ile İş Boyutu Sınıflandırma
+## 2. Standart İstek Sınıflandırması (`jev_classify` & Sıfır-Fallback)
 
-Kullanıcının ilk isteğini veya hedefini alarak `jev_classify` çağrısı yapın:
+Ön-tohumlanmış `phase-brief.md` yoksa eklentinin `jev` MCP sunucusundaki `jev_classify` aracını (`mcp__plugin_alps-cc-harness_jev__jev_classify`) çağırın:
 
 ```json
 {
   "classes": ["quick_fix", "bug_investigation", "small_change", "full_project", "pr_review", "entropy_sweep"],
-  "query": "<Kullanıcının isteği>",
+  "query": "<Kullanıcı talebi>",
   "act_above": 0.80
 }
 ```
 
-> [!CRITICAL]
-> **Sıfır Fallback Kuralı:** Eğer `TYPESAFE_API_KEY` tanımlı değilse veya `jev` MCP çağrısı başarısız olursa **asla varsayım yapmayın veya sessizce atlamayın**. Derhal durun ve geliştiriciye `"${CLAUDE_PLUGIN_ROOT}"/scripts/harness-doctor.sh` komutunu çalıştırmasını söyleyin.
+- **Sıfır-Fallback Kuralı:** `jev` veya `.harness/secrets.env` içindeki `TYPESAFE_API_KEY` erişilemezse **asla tahmin yürütmeyin**; derhal durup kullanıcıdan `python3 <cli> doctor` çalıştırmasını isteyin.
+- Güven skoru `< 0.80` ise güvenli varsayılan olarak `full_project` rotasını seçin ve dal damgasını yazın:
+  ```bash
+  python3 <cli> track --class <quick_fix|bug_investigation|small_change|full_project|pr_review|entropy_sweep>
+  ```
+  *(Kısayol: `quick_fix` için `python3 <cli> quick-fix`; Spec/Plan veya inceleme kaydı oluşmuş dalda sonradan `quick-fix` basmak `PreToolUse` `force_ask` onayına tabidir.)*
 
-Eğer sınıflandırma güven skoru `< 0.80` ise en güvenli yol olan `full_project` (`superpowers:brainstorming`) rotasını seçin. Sınıflandırma **`quick_fix`** olduğunda gecikmeden `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh quick-fix` (veya `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh track --class quick_fix`) çalıştırarak dal muafiyetini (`track.json`) kaydedin.
+### `superpowers` Sarmalaması (K1)
+Sınıflandırma sonrasında rotayı `superpowers` skill'leriyle yürütün; harness kapıları bunların etrafını sarar:
+- `bug_investigation`: `superpowers:systematic-debugging` → kök neden → TDD (gerekirse `docs/canon/lessons.md`).
+- `small_change`: `<= 5` görevli plan → `superpowers:test-driven-development` ile uygulama.
+- `full_project`: `superpowers:brainstorming` → Spec → `superpowers:writing-plans` → uygulama. `writing-plans` çıktısı bu harness'in `Plan -> Fazlar -> Görevler` biçimine (Faz başına tek JSON blok) uyarlanır ve `validate-plan`'den geçmek zorundadır (`spec-governance`).
+- Plan modu kullanılıyorsa araştırma/`jev`/`context7`/`AskUserQuestion` planlayıcıda yapılır, `ExitPlanMode` ile yürütücüye devredilir; yürütücü hata veya kapsam boşluğunda `EnterPlanMode` ile geri döner.
 
 ---
 
-## 2. Dört Orantılı Rota ve Aşama Matrisi
+## 3. İş Sınıfına Göre Orantılı Tören Matrisi (*Track Proportionality*)
 
-| Rota / Sınıf | Spec & Brainstorming | Uygulama Planı | Yürütme Modu | Zorunlu PR Kapıları |
+| İş Sınıfı (`track`) | Dosya / Net LOC Bütçesi | Plan & `spec-plan` Kapısı | Pre-PR & Mutasyon Kapısı | Post-PR / Merge Denetimi |
 | :--- | :--- | :--- | :--- | :--- |
-| **`quick_fix` (Trivial)** | Atlanır | `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh quick-fix` (`track.json` + mikro `allowedFiles`) | TDD ile cerrahi düzeltme | Pre-PR & Walkthrough muaf; temiz `git status`, `.md` sözlük kontrolü ve otomatik **tek geçişli (`single-pass`) `pr-auditor`** |
-| **`bug_investigation` (Bugfix)** | Atlanır (`systematic-debugging`) | Kök neden sonrası kısa plan | TDD ile düzeltme | Koşullu `ui-pass.json`, 2 turlu `pr-review-pass.json`, kod donması sonrası Walkthrough, tek geçişli `pr-auditor` |
-| **`small_change` (Standard)** | Atlanır (mimari trade-off yoksa) | Kısa Plan (`<= 5` görev) | SDD veya Inline TDD | Koşullu `ui-pass.json`, 2 turlu `pr-review-pass.json`, kod donması sonrası Walkthrough, tek geçişli `pr-auditor` |
-| **`full_project` (Architectural)** | Zorunlu (`brainstorming` + `ADR`) | Kapsamlı DDD Planı (`writing-plans`) | SDD (İzole Worktree) | Koşullu `ui-pass.json`, 2 turlu `pr-review-pass.json`, kod donması sonrası Walkthrough, tek geçişli `pr-auditor` |
-
-> [!IMPORTANT]
-> **PR Sınır Kapıları:**
-> - **`quick_fix` dalları (`track.json`):** Dosya/satır sınırı olmaksızın Pre-PR incelemesinden ve Walkthrough'tan muaftır (yalnızca temiz çalışma ağacı, `.md` sözlüğü ve otomatik **tek geçişli** Post-PR `pr-auditor` zorunludur; Spec/Plan veya `pre-pr-review.json` oluşmuş bir dalda sonradan `quick-fix` basmak `ask` gerektirir).
-> - **Diğer tüm rotalar:** `pre-pr-readiness` sırasıyla `run-quiet.sh`, UI değiştiyse + `impeccable` kuruluysa koşullu `ui-pass.json`, birleşik 2 turlu `stamp-gate.sh review --kind pre-pr --auto-stamp` (`pr-review-pass.json` veya `exit 43` devre kesici), ardından en pahalı kapı olan mutation kapısı (`mutation.json`; kod değiştiyse artımlı, yalnızca test değiştiyse yeniden koşmadan geçerli), kod donması sonrası 2-Mermaid Walkthrough ve PR sonrası tek geçişli `pr-auditor` zorunludur. (`canon-auditor` ve `security-reviewer` artık yalnızca isteğe bağlı *on-demand* uzman alt ajanlardır.)
+| **`quick_fix`** | `0` yeni, `<= 80` LOC | Yok (`track.json` bütçe kilidi) | Muaf (`quiet` test + temiz ağaç zorunlu; bütçe aşımı `STAMP_MISSING` ile **reddedilir**) | **`pr-auditor-lite`** (`<= 6` tur; güvenlik dosyası değiştiyse otomatik tam `pro` moda yükselir) |
+| **`bug_investigation`** | `<= 1` yeni, `<= 120` LOC | Deterministik `validate-plan` (`0` LLM tokenı) | `pre-pr-run` (`maxReviewRounds` Pre-PR + regresyon testi + `mutation`) | Damga-duyarlı **Hibrit `pr-auditor`** (+ boyut mandalı) |
+| **`small_change`** | `<= 2` yeni, `<= 5` dosya, `<= 250` LOC | `createFiles > 0` veya ADR varsa `spec-plan`; yoksa `validate-plan` | `pre-pr-run` (`Pre-PR` + `mutation` + koşullu `ui`) | Damga-duyarlı **Hibrit `pr-auditor`** (+ boyut mandalı) |
+| **`full_project`** | Faz JSON `maxNewFiles` / `maxNetLoc` | `Faz 0` öncesi 1 kez `spec-plan` + `validate-plan`; `Faz 1..N` kapsül miras alır | Faz başına tek PR öncesi `pre-pr-run` (+ koşullu `ui`) | Faz PR'ı başına **Hibrit `pr-auditor`** (+ boyut mandalı) |
+| **`entropy_sweep`** | `0` yeni, `<= 5` dosya, `<= 150` LOC | Deterministik bütçe kilidi (`entropy-sweep` skill'i) | `pre-pr-run` (`Pre-PR` + `mutation`) | Damga-duyarlı **Hibrit `pr-auditor`** |
+| **`pr_review`** | `0` dosya (salt-okunur) | Yok (üretim/test yazımı engelli) | Muaf (mevcut PR incelenir) | **Tam 7-Boyutlu `pr-auditor`** (`pro`, `HIGH` efor) |
 
 ---
 
-## 3. Çalışma Alanı ve Worktree İzolasyonu
+## 4. Dal İzolasyonu, Bağlam Kalkanı, Alt Ajanlar ve Yaşam Döngüsü
 
-Kodlama aşamasına geçmeden önce `main` dalında doğrudan kod yazımı `pre-edit-guard.sh` tarafından fiziksel olarak kilitlenmiştir:
-1. `superpowers:using-git-worktrees` skill'ini çağırarak veya `git checkout -b feat/<konu>` ile izole bir dal açın.
-2. Tasarım dokümanları (`docs/superpowers/specs/` ve `docs/canon/`) `main` üzerinde taslaklanabilir; ancak üretim koduna dokunmadan önce özellik dalına geçiş zorunludur.
-
----
-
-## 4. Hibrit `jev` ve Ana Oturum Duyarlı Alt Ajan Yönlendirme
-
-Claude Code `Agent` aracı ve `Workflow` betiklerindeki `agent({model: ...})` çağrıları yalnızca `inherit | haiku | sonnet | opus` modellerini kabul eder (`inherit` = ana oturumun aktif modeli). Harness'ın yasakladığı bir modeli `model` alanında taşıyan `Agent` çağrısı ve bu dört değer dışında bir `model:` değeri içeren `Workflow` betiği reddedilir (`deny`).
-
-Her dinamik `Agent` çağrısından önce, işin karmaşıklığına göre `stamp-gate.sh dispatch` çalıştırarak yönlendirme kararını kaydedin (`--role`, `Agent` çağrısının `description` alanıyla; `--type`, `subagent_type` alanıyla aynı olmalıdır):
-
-```bash
-"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh dispatch \
-  --role "<Alt Ajan Rolü>" \
-  --type "general-purpose" \
-  --tier "trivial_lookup|bounded_execution|multi_module_integration|critical_architecture_or_audit" \
-  [--effort "LOW|MEDIUM|HIGH|XHIGH|MAX"]
-```
-
-Claude Code yerleşik ajan tipleri (`general-purpose`, `Explore`, `Plan`) de bu kayda tabidir. Eklenti ajanları `alps-cc-harness:<ajan>` adıyla (ör. `alps-cc-harness:canon-auditor`) hem `--type` hem `subagent_type` olarak verilir.
-
-Ana oturum modeli `SessionStart` sırasında `.harness/state/` altındaki oturum durum dosyasına yazılır; ana oturum eforu canlı `PreToolUse` girdisinden okunur. Ana Oturum Duyarlı Model Eşlemesi:
-
-| Katman (varsayılan efor) | `opus` / `custom` | `sonnet` | `opusplan` | `haiku` / `unset` |
-|---|---|---|---|---|
-| `trivial_lookup` (`LOW`) | `haiku` | `haiku` | `haiku` | `haiku` |
-| `bounded_execution` (`MEDIUM`) | `opus` | `inherit` | `inherit` | `sonnet` |
-| `multi_module_integration` (`HIGH`, on-demand `canon-auditor` tabanı) | `inherit` | `opus` | `opus` | `opus` |
-| `critical_architecture_or_audit` (`MAX`, on-demand `security-reviewer`; `pr-auditor` modelini bu katmandan alır, eforu varsayılan `HIGH`'tır) | `inherit` | `opus` | `opus` | `opus` |
-
-- Düşük eforlu (`low`) `opus` oturumu `sonnet` sütununu kullanır.
-- `pr-auditor` varsayılan eforu `HIGH`'tır; ana oturum eforu `xhigh` veya `max` ise (ya da dispatch kaydı `XHIGH`/`MAX` ise) efor buna yükselir.
-
-- **Yönlendirme profili (`HARNESS_ROUTING_PROFILE`, `quality` | `economy`; ortam değişkeni veya projenin `.claude/settings.json` `env` alanı; varsayılan `quality`):** `quality` yukarıdaki tablodur. `economy` yalnızca tek hücreyi değiştirir: ana oturum `opus`/`fable`/`custom` iken `bounded_execution` → `sonnet`. Diğer tüm hücreler, `multi_module_integration`, `critical_architecture_or_audit`, sabit ajanlar (`pr-auditor`, `security-reviewer`), `canon-auditor` tabanı ve efor kilidi aynen kalır. Geçersiz değerde `dispatch`/`select-model` 1 koduyla çıkar; guard `quality`'ye düşüp uyarıyı bildirir. Uygulanan profil dispatch kaydında (`routingProfile`), guard çıktısının `permissionDecisionReason` alanında ve `.harness/metrics.jsonl` içinde görünür.
-
-`pre-subagent-guard.sh` (`Agent|Workflow`), `Agent` çağrılarında ana oturum modelini ve dispatch kaydını okuyup (`consumed: true`) `updatedInput` ile `model` (`inherit` ise `model` alanı kaldırılır), `effort` ve `[EFFORT_PROFILE: ...]` başlığını kilitler.
-
----
-
-## 5. Sessiz Komut Çalıştırma (`run-quiet.sh`)
-
-Context çürümesini önlemek için tüm derleme, test ve statik analiz komutlarını `scripts/run-quiet.sh` üzerinden yürütün:
-```bash
-"${CLAUDE_PLUGIN_ROOT}"/scripts/run-quiet.sh <etiket> -- <komut...>
-```
-Başarılı komutlar tek satır özet döner (`✅ PASS [...]`); ham çıktılar `.harness/logs/last.log` dosyasında saklanır.
-
----
-
-## 6. Kapsam Kilidi ve V2 Otoparkı (`docs/parking-lot.md`)
-
-Harness'ın ürettiği dosyalar (`docs/superpowers/specs/`, `docs/superpowers/plans/`, `docs/walkthroughs/`, `docs/canon/`, `docs/parking-lot.md`, `.harness/`) yalnızca yerelde tutulur; hiçbir adımda `git add` veya commit edilmez.
-
-Görev yürütülürken plan dışı dosyalarda düzenleme (*drive-by refactoring*) yapmayın. Görevle doğrudan ilgisi olmayan bir eksiklik veya teknik borç fark ederseniz:
-1. Koda dokunmayın.
-2. Maddeyi tek satır olarak `docs/parking-lot.md` dosyasına kaydedin.
-3. Mevcut görevin kapsamına sadık kalın.
-
----
-
-## 7. Yaşam Döngüsü Tamamlama ve Koşullu UI Tasarım Kapısı (`impeccable`)
-
-UI/Frontend içeren `small_change` veya `full_project` görevlerinde `impeccable` kurulu ise:
-- **Araç Görev Ayrımı:** Görsel tasarım yönlendirme (`shape`, `bolder`, `polish`), UX eleştirisi (`critique`) ve statik AI-slop tespiti (`detect`) için `impeccable` kullanın; sıfır-konsol/5xx hatası, fonksiyonel E2E ve LCP/ağ incelemeleri için `playwright-e2e` (`playwright` ve `chrome-devtools-mcp` plugin'leri) kullanın.
-- **Güvenli Ortam:** `impeccable` komutlarını ve `/impeccable live` oturumlarını her zaman `DO_NOT_TRACK=1 IMPECCABLE_LIVE_COPY_AGENT=chat` (veya `off`) ile çalıştırın; `.impeccable/` dizini ve kök `PRODUCT.md`/`DESIGN.md` dosyaları `main` kilidine takılmadan taslaklanabilir.
-- **Saf Backend İzolasyonu:** Backend/CLI görevlerinde `impeccable` tamamen pasiftir ve `ui-pass.json` üretilmez.
-
-Uygulama tamamlandığında:
-1. `pre-pr-readiness` skill'ini çağırın: (0) `track.json == "quick_fix"` muafiyetini kontrol edin; (1) `run-quiet.sh` testleri (TDD yeşil; + e2e/mobil); (2) UI değiştiyse + `impeccable` kuruluysa `stamp-gate.sh ui` (`ui-pass.json`); (3) birleşik 2 turlu `stamp-gate.sh review --kind pre-pr --auto-stamp` (`pr-review-pass.json` veya 2. tur sonunda `exit 43` devre kesici; PASS sonrası yalnızca test değişirse onay geçerli kalır, üretim kodu değişirse regresyon modu); (4) **mutation kapısı** `stamp-gate.sh mutation --auto-stamp` (`mutation.json`; Pre-PR onayı yokken uyarır ama engellemez; kod değiştiyse **artımlı** — yalnızca değişen üretim dosyaları, test-only değişiklikte araç hiç çalışmaz; `--full` ile tam koşu; 2. `FAIL` veya 3 hata → `exit 43`); (5) `stamp-gate.sh retro` (yalnızca öneri); (6) kod donması sonrası `docs/parking-lot.md` temizliği + `docs/walkthroughs/*.md` üretimi (yalnızca yerelde; harness çıktıları git'e eklenmez ve commit edilmez); (7) `stamp-gate.sh verify-pr-stamps`.
-   - **Mutation LLM-Fallback (`ask`) ve Tek-HTML (`index.html`) Akışı:** Mutasyon aracı kurulu değilse `stamp-gate.sh mutation` `needs_llm` döner (exit `0`, damga yok). Ajan değişen kaynaklarda 5–10 hedefli mutant üretir (koşulları çevir, sınırları değiştir, çağrıları sil), her biri için ilgili testleri çalıştırır, sonucu JSON rapora yazar ve `stamp-gate.sh mutation --auto-stamp --llm-report <dosya>` ile içeri alır (`mode: llm`); kendi kendine beyan edilen `--llm-report` bayrağı `pre-command-guard.sh` üzerinde güvenlik gereği her zaman **`ask` kullanıcı onayına** bağlıdır. Tüm üretim JS kodunun satır içi `<script>` olarak tek bir `index.html` içinde yaşadığı projelerde `SRC_EXT` `.html` içermediğinden `mutation.json` doğrudan `status: "skipped"` (`no changed source files`) damgalanır; bu tür tek-HTML teslimatlarında gerçek mutasyon güvencesi için `os.tmpdir()` üzerinde geçici kopya mutasyonları koşturan otomatik bir fitness testi (`tests/mutation-fitness.test.*`) eklenmesi önerilen desendir. Telemetri `.harness/metrics.jsonl`'a yazılır; `stamp-gate.sh lessons-suggest` yalnızca **önerilen** `lessons.md` satırlarını stdout'a basar (insan onayı olmadan yazılmaz).
-2. `gh pr create` komutunu çalıştırın.
-3. `stop-gate.sh` devreye girdiğinde **tek geçişli (`single-pass`)** `review-pr` (`pr-auditor` + `clear-pr-audit`) denetimini tamamlayın (`CHANGES_REQUESTED` varsa en fazla 1 düzeltme commit + `git push`; yeniden denetim döngüsüne girmeyin).
-
----
-
-## 8. İki Fazlı `opusplan` (`Planner ↔ Executor`) ve `Workflow` Modu
-
-- **İki Fazlı `opusplan` oturumu (plan modunda Opus Planner ↔ yürütmede Sonnet Executor):**
-  1. **Planner Fazı (Salt-Okunur):** `jev_classify`, kod tabanı keşfi, `jev_check` (`ADR`), `context7` doküman sorguları ve `AskUserQuestion` kararlarını tamamlayıp `Re-plan if:` tetikleyicileriyle `ExitPlanMode` üzerinden yürütmeye devredin.
-  2. **Executor Fazı:** İzole `feat/*` dalı/worktree açıp Spec/Plan/kod yazın, `stamp-gate.sh` ve `run-quiet.sh` doğrulamalarını çalıştırın; başarısız doğrulama veya plan dışı karar gereksiniminde `EnterPlanMode` ile Planner'a dönün.
-- **`Workflow` Koruması:** `hooks/hooks.json` (`Agent|Workflow`) `Workflow` betiklerindeki `model:` değerlerini metin taramasıyla denetler; `inherit | haiku | sonnet | opus` dışındaki bir değer görülürse çağrı reddedilir.
-
----
-
-## 9. Harici Spec/Plan ve Birleşik Pre-PR İncelemesi (`agy -p`, 2 Tur Devre Kesici, OpenRouter Fallback)
-
-Spec/Plan onayı öncesi ve PR öncesi birleşik denetimler birincil olarak `agy -p` ile Gemini modelleri üzerinden yürütülür (inceleme, kodu yazan model ailesinden farklı bir aileyle yapılır):
-
-```bash
-# 1. Spec / Plan İncelemesi (HARNESS_AGY_MODEL_SPEC_PLAN, varsayılan gemini-4-neon-medium/medium — maks. 2 tur full->regression, kayıt: spec-plan-review.json)
-"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind spec-plan --target "docs/superpowers/specs/<spec>.md" --target "docs/superpowers/plans/<plan>.md"
-
-# 2. Birleşik Pre-PR İncelemesi (HARNESS_AGY_MODEL_PRE_PR, varsayılan gemini-4-neon-medium/medium — maks. 2 tur, temizse pr-review-pass.json damgalar)
-"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --plan "docs/superpowers/plans/<plan>.md" --allow-file "src/..." --auto-stamp
-```
-
-### `exit 42` (`agy` Erişilemez) Durumunda OpenRouter Fallback Protokolü
-1. `agy` CLI kurulu değilse veya hata/zaman aşımı verirse komut **sessiz fallback yapmaz**; `reason` ve `fallback` içeren JSON dönüp `exit 42` ile çıkar (tur hakkı yakmaz).
-2. Ana ajan `reason` değerini kullanıcıya bildirir ve `AskUserQuestion` ile aynı incelemenin OpenRouter üzerinden sürdürülüp sürdürülmeyeceğini sorar (zamanlayıcı kurulmaz):
-   - **Evet:** Aynı komutu `--provider openrouter` ekleyerek yeniden çalıştırın (ör. `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind pre-pr --provider openrouter --auto-stamp`; TDD için `"${CLAUDE_PLUGIN_ROOT}"/scripts/stamp-gate.sh review --kind tdd --provider openrouter --auto-stamp`). Model harness tarafından seçilmez: projenin `.claude/settings.json` `env` alanındaki `HARNESS_OPENROUTER_MODEL_SPEC_PLAN` / `HARNESS_OPENROUTER_MODEL_PRE_PR` / `HARNESS_OPENROUTER_MODEL_TDD` ile `.claude/settings.local.json` `env` alanındaki (veya kabuk ortamındaki) `OPENROUTER_API_KEY` kullanılır; eksik değişken yine `exit 42` ile adı belirtilerek bildirilir.
-   - **Hayır:** DURUN ve durumu kullanıcıya raporlayın.
-
-### 2 Turlu Devre Kesici (`exit 43`) ve `ask` Koruması
-- **1. Tur (`full`):** Canon, Clean Architecture, 7-Yüzey Güvenlik ve (kod değiştiyse) TDD davranışsal kapsamını tek geçişte denetler. `FAIL` dönerse tüm bulguları **tek toplu düzeltme (batch fix)** commit'inde giderin.
-- **2. Tur (`regression`):** Hem `pre-pr` hem de aynı hedeflerdeki `spec-plan` incelemesinde yalnızca 1. tur bulgularının kapanışını ve revizyon/düzeltme farkındaki regresyonları denetler (`--allow-file` listeleri birleştirilir; yeni spekülatif istek üretilmez). Hâlâ `FAIL` dönerse (veya `pre-pr` üzerinde ardışık `>= 3` hata oluşursa) **`exit 43`** döner — otomatik döngüyü derhal durdurup açık bulguları kullanıcı/orkestratör kararına bırakın.
-- Manuel `pr-review --verdict PASS`, `--reset-rounds`, `--circuit-breaker-override`, `mutation --llm-report` ve korunmuş durum dosyası silme komutları `pre-command-guard.sh` üzerinde `ask` (kullanıcı onayı) kuralına bağlıdır.
-
-## Teknik Terimler Sözlüğü
-
-| Terim | Açıklama |
-|---|---|
-| **Harness / Orkestratör** | Görevleri sınıflandırma, planlama, TDD, doğrulama, mutasyon ve inceleme kapılarından sırayla geçiren kural ve otomasyon katmanı. |
-| **TDD (Test-Driven Development)** | Önce başarısız olan testi yazıp ardından testi geçecek en küçük kodu üretme disiplini. |
-| **Mutasyon Kapısı (Mutation Gate)** | Değişen kaynak dosyalarda yapay hata (mutant) enjekte ederek testlerin hata yakalama gücünü (varsayılan eşik `>= 70%`) ölçen kapı. |
-| **Pre-PR İnceleme** | PR açılmadan önce harici bir sağlayıcıya (`agy -p` Gemini; onayla OpenRouter) diff gönderip yapısal bulgu (`Critical`/`Important`) toplayan ön inceleme kapısı. |
-| **Devre Kesici (Circuit Breaker)** | Ardışık başarısız inceleme/mutasyon turlarında veya hata tekrarlarında sonsuz döngüyü durduran (`exit 43`) güvenlik kilidi. |
-| **Damga (Stamp) / `codeTreeSha`** | Bir kapının geçildiğini kanıtlayan ve mevcut commit ağacının kod karmasına bağlanan `.harness/state/<dal>/` altındaki JSON dosyası. |
-| **Walkthrough** | Yapılan değişiklikleri, doğrulama çıktılarını ve kalan riskleri belgeleyen kapanış raporu. |
+1. **Korumalı Dal Kilidi (`main|master|trunk`):**
+   - `main` üzerinde üretim kodu düzenlemek veya referansı doğrudan hareket ettirmek (`git commit`, `git reset`, `git rebase`, `--ff-only` dışı `git merge`, `git push . <dal>:main`, `git update-ref`) `reference-transaction` ve `PreToolUse` tarafından engellenir.
+   - Üretim koduna dokunmadan önce özellik dalına (`feat/<konu>`, `fix/<konu>`) veya `.worktrees/faz-<N>-<slug>` ortamına geçin (`main` üzerinde yalnızca `/AGENTS.md`, `PRODUCT.md`, `DESIGN.md`, `docs/superpowers/specs/*` ve `docs/canon/*` taslaklanabilir).
+2. **Otomatik Bağlam Kalkanı & JIT Platform Kuralları:**
+   - `PreToolUse` (`Read|Write|Edit`) kancası, dokunulan ilk platform dosyasında (`dotnet`, `android`, `angular`, `ios`) özlü katman değişmezlerini (`platform-contracts.md` JIT dilimi) `additionalContext` olarak oturumda tek kez enjekte eder.
+   - Derleme/test komutlarını `python3 <cli> quiet <etiket> -- <komut...>` (`.harness/logs/last.log`), mobil logları `python3 <cli> mobile-logs --platform ios|android` üzerinden çalıştırın (`shield.autoQuiet == "on"` iken `PreToolUse` gürültülü komutları otomatik sarar).
+3. **Alt Ajan Katman Etiketi & Toplu `jev` Disiplini:**
+   - Her `Agent`/`Workflow` promptunun başına işin karmaşıklığına uygun `[TIER: trivial_lookup|bounded_execution|multi_module_integration|critical_architecture_or_audit]` etiketi ekleyin. `PreToolUse` (`Agent|Workflow`) ana oturum modeline göre `model`/`effort` değerini `updatedInput` ile kilitler (`inherit|haiku|sonnet|opus`; izinsiz `model:` reddedilir; `.harness/config.json` `routingProfile: "quality"|"economy"`).
+   - `<= 8` dosyalık değişikliklerde `jev_triage` çağrısını atlayın; aday bulgu doğrulama ve puanlamalarını `1 + 2k` tekil çağrı yerine **tek toplu `jev_ask`** çağrısında gönderin.
+4. **Kapsam Kilidi ve Kapanış:**
+   - Görev dışı iyileştirmeleri koda sokmayın; tek satır olarak yerel `docs/parking-lot.md` dosyasına not edin (`.harness/` ve `docs/{canon,superpowers,walkthroughs,parking-lot.md}` asla `git add` edilmez).
+   - Kodlama bitince `pre-pr-readiness` skill'i ile damgaları tamamlayın, ardından `gh pr create` veya `main` üzerinde `git merge --ff-only <dal>` çalıştırın ve `Stop` kancası tetiklendiğinde `review-pr` (`pr-auditor` + `clear-pr-audit`) ile döngüyü kapatın.

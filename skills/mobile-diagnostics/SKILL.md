@@ -1,60 +1,48 @@
 ---
 name: mobile-diagnostics
-description: "iOS Simulator ve Android Emulator çalışma zamanı loglarını ve kilitlenmelerini (crash/.ips/ANR) inceler; oturum kilitlenmelerini önleyen mobile-logs.sh süzgecini ve XcodeBuildMCP/Android CLI araçlarını yönetir."
+description: "iOS Simulator ve Android Emulator çökmelerini/loglarını sıfır proje-dışı erişimli mobile-logs süzgeciyle .harness/logs/ altına toplar."
 ---
 
-# Mobile Diagnostics: Mobil Simülatör ve Emülatör Teşhisi
+# Mobile Diagnostics: Sıfır Dış-Erişimli Simülatör ve Emülatör Teşhisi
 
-Bu skill, iOS Simulator ve Android Emulator ortamlarında çalışan mobil uygulamaların çalışma zamanı loglarını, beklenmeyen çökmelerini (*crashes*), yanıt vermeyen uygulama durumlarını (*ANR*) ve ekran görüntülerini süzerek incelemek için kullanılır.
+iOS Simulator ve Android Emulator üzerinde çalışan uygulamaların çalışma zamanı hatalarını, çökme izlerini (`FATAL EXCEPTION`, `ANR`, sinyal/istisna kayıtları) ve ekran görüntülerini bağlam penceresini taşırmadan ve **proje kökü dışındaki hiçbir dizine dokunmadan** toplar.
 
-`pre-command-guard.sh` kancası, ajanın terminalde süresiz `adb logcat` veya süresiz `xcrun simctl ... log stream` çalıştırmasını oturum kilitlenmesini ve context taşmasını önlemek amacıyla fiziksel olarak engeller.
+## 1. Kum Havuzu İzolasyonu ve Kabuk Kalkanı Kuralları
+
+1. **Süresiz Akış Yasağı:** `PreToolUse` kalkanı oturumu kilitleyen süresiz `adb logcat` (`-d` bayraksız) ve `xcrun simctl ... log stream` komutlarını engeller veya `mobile-logs` içine sarar.
+2. **Sıfır Proje-Dışı Okuma/Yazma:** `mobile-logs` komutu kullanıcı ev dizini altındaki işletim sistemi tanılama klasörlerine veya sistem geçici dizinlerine erişmez; yalnızca `xcrun simctl spawn booted log show` ve `adb logcat -d` çıktılarını süzerek `<proje>/.harness/logs/` altına yazar.
+3. **Güvenli Mobil Veri Kuralı:** Log çıktılarında hassas belirteçlerin düz metin görünmemesi ve `Keychain` / `Keystore` saklama kuralları için [platform-contracts.md](../spec-governance/references/platform-contracts.md) sözleşmesini izleyin.
 
 ---
 
-## 1. `scripts/mobile-logs.sh` Kullanımı
+## 2. `harness.py mobile-logs` Komutları
 
-Tüm mobil log okuma ve teşhis işlemleri `scripts/mobile-logs.sh` sarmalayıcısı üzerinden yürütülmelidir:
-
-### iOS Simulator Teşhisi
+### iOS Simulator (`xcrun simctl spawn booted log show`)
 ```bash
-# Son 2 dakikalık uygulama loglarını ve en güncel .ips çökme raporunu çek
-"${CLAUDE_PLUGIN_ROOT}"/scripts/mobile-logs.sh --platform ios --bundle-id com.example.app --last 2m
+# Son 2 dakikalık uygulama/bundle süreç loglarını süzerek getir
+python3 <cli> mobile-logs --platform ios --bundle-id com.example.app --last 2m
 
-# Ekran görüntüsü ile birlikte teşhis al
-"${CLAUDE_PLUGIN_ROOT}"/scripts/mobile-logs.sh --platform ios --bundle-id com.example.app --screenshot .harness/logs/ios-screen.png
+# Simülatör ekran görüntüsünü proje içi .harness/logs/ altına kaydederek teşhis al
+python3 <cli> mobile-logs --platform ios --bundle-id com.example.app --last 2m --screenshot .harness/logs/ios-screen.png
 ```
-- `xcrun simctl spawn booted log show` komutunu `subsystem` ve `process` filtreleriyle çalıştırır; işletim sisteminin on binlerce satırlık gürültüsünü dışarıda bırakır.
-- `~/Library/Logs/DiagnosticReports/` altındaki en güncel `.ips` / `.crash` dosyasından çöken thread'in stack trace'ini ayıklar.
-- İstenirse `xcrun simctl io booted screenshot` ile ekran görüntüsü alır.
 
----
-
-### Android Emulator Teşhisi
+### Android Emulator (`adb logcat -d` & Crash Buffer)
 ```bash
-# Hedef paketin PID değerini bulup yalnızca o uygulamanın logcat ve crash dökümünü çek
-"${CLAUDE_PLUGIN_ROOT}"/scripts/mobile-logs.sh --platform android --package com.example.app
+# Çalışan paketin PID değerine göre uygulama loglarını ve crash/ANR yığın izlerini çek
+python3 <cli> mobile-logs --platform android --package com.example.app
 
-# Ekran görüntüsü ile birlikte teşhis al
-"${CLAUDE_PLUGIN_ROOT}"/scripts/mobile-logs.sh --platform android --package com.example.app --screenshot .harness/logs/android-screen.png
+# Emülatör ekran görüntüsüyle birlikte teşhis al
+python3 <cli> mobile-logs --platform android --package com.example.app --screenshot .harness/logs/android-screen.png
 ```
-- `adb shell pidof <package>` ile çalışan uygulamanın PID'sini otomatik tespit eder.
-- `adb logcat -d --pid=<PID>` ve `adb logcat -b crash -d` komutlarını çalıştırarak yalnızca hedef uygulamanın çıktılarını ve `FATAL EXCEPTION` / `ANR` yığın izlerini yakalar.
-- İstenirse `adb exec-out screencap -p` ile ekran görüntüsü alır.
 
 ---
 
-## 2. Günlük Kaydı ve Context Yönetimi
+## 3. Bağlam Ekonomisi ve Derleme Entegrasyonu
 
-`mobile-logs.sh`:
-1. Ham terminal ve sistem loglarını `.harness/logs/mobile-<platform>-last.log` dosyasına kaydeder.
-2. Context penceresine en fazla **100 satırlık** filtrelenmiş hata, istisna ve stack trace özeti döndürür.
-3. Çoklu veya hacimli log dosyalarında `jev_triage` çağrısı yaparak sıfır-context tarama yapın; ana modelin context penceresini kirletmeyin.
-
----
-
-## 3. Tamamlayıcı Eklentiler ve MCP Sunucuları
-
-- **`XcodeBuildMCP` (macOS / iOS):**
-  - iOS projelerinde derleme, şema listeleme ve simülatör yönetimi için `npx -y xcodebuildmcp@latest mcp` MCP sunucusunu kullanın.
-- **Android CLI (`harness-doctor` kontrol listesindeki araç):**
-  - Gradle task'ları, emülatör başlatma ve APK yükleme akışlarında aracın sunduğu komutlardan faydalanın.
+- Ham süzülmüş çıktı `<proje>/.harness/logs/mobile-<ios|android>-last.log` dosyasına yazılır; `stdout` üzerine yalnızca kompakt durum satırı ve sınırlı hata/stack-trace dilimi basılır.
+- Tam derleme ve birim testi koşularını her zaman `quiet` kalkanıyla yürütün:
+  ```bash
+  python3 <cli> quiet swift-test -- swift test
+  python3 <cli> quiet gradle-test -- ./gradlew testDebugUnitTest
+  ```
+- macOS iş istasyonlarında şema/simülatör incelemesi gerektiğinde eklentinin `.mcp.json` içindeki opsiyonel `XcodeBuildMCP` sunucusu kullanılabilir; Android SDK/AVD yönetiminde kuruluysa `Android CLI` araçlarından yararlanın.
