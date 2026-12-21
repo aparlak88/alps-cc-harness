@@ -372,10 +372,10 @@ if "continue-on-error" in text:
 if "|| true" in text:
     fail("CI workflow must not suppress failures with || true")
 if not re.search(
-    r"(?ms)^on:\s*\n  push:\s*\n    branches:\s*\[main\]\s*\n  pull_request:\s*\n    branches:\s*\[main\]\s*\n  workflow_dispatch:\s*$",
+    r"(?ms)^on:\s*\n  push:\s*\n    branches:\s*\[main(?:, release/v2)?\]\s*\n  pull_request:\s*\n    branches:\s*\[main(?:, release/v2)?\]\s*\n  workflow_dispatch:\s*$",
     text,
 ):
-    fail("CI workflow must scope push and pull_request triggers to [main] with workflow_dispatch")
+    fail("CI workflow must scope push and pull_request triggers to [main] (or [main, release/v2] during the v2 line) with workflow_dispatch")
 if not re.search(
     r"(?ms)^concurrency:\s*\n  group:\s*\$\{\{\s*github\.workflow\s*\}\}-\$\{\{\s*github\.ref\s*\}\}\s*\n  cancel-in-progress:\s*true\s*$",
     text,

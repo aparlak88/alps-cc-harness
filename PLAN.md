@@ -121,7 +121,7 @@ flowchart LR
   "parallelWith": [],
   "maxNewFiles": 7,
   "maxNetLoc": 3500,
-  "modifyFiles": [".gitignore", ".github/workflows/test.yml"],
+  "modifyFiles": [".gitignore", ".github/workflows/test.yml", "tests/test-manifest.sh"],
   "createFiles": [
     "scripts/harness.py",
     "scripts/harness_lib/__init__.py",
@@ -158,7 +158,7 @@ flowchart LR
 - **Doğrulama & Commit:** Temizlenmiş gerçek payload'ları `tests/test_core_and_plan.py` içine `GOLDEN_RUNTIME_FIXTURES` olarak yazıp yeşil geçirmek; commit: `test(faz-0): lock live claude code hook golden fixtures and go-no-go matrix`.
 
 ### Görev 2: `.gitignore` ve CI
-- **Kapsam:** `.gitignore`'a `.worktrees/` (mevcut), `.harness/` (mevcut) ve `.agents/` eklemek; `.github/workflows/test.yml`'ye `python3 -m unittest discover -s tests -v` adımını v1 bash suite'iyle **paralel** eklemek (v1 suite Faz 5'e kadar kalır).
+- **Kapsam:** `.gitignore`'a `.worktrees/` (mevcut), `.harness/` (mevcut) ve `.agents/` eklemek; `.github/workflows/test.yml`'nin `test` işine `python3 -m unittest discover -s tests -v` adımını v1 bash suite'inin yanına eklemek ve tetikleyicileri `[main, release/v2]` yapmak (v1 `tests/test-manifest.sh` CI sözleşmesi iş kümesini `{test, test-macos}` olarak sabitlediğinden ayrı iş açılmaz; sözleşmenin tetikleyici regex'i `release/v2`'yi kabul edecek şekilde genişletilir). v1 suite Faz 5'e kadar kalır.
 - **Doğrulama & Commit:** CI iki suite ile yeşil; commit: `ci(faz-0): add stdlib unittest job alongside v1 suite`.
 
 ### Görev 3: Dondurulmuş Kontrat Yüzeyi ve CLI Yönlendiricisi
