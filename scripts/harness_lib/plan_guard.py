@@ -362,9 +362,8 @@ def _parse_frontmatter(md_text: str) -> tuple[Optional[dict[str, Any]], str]:
     return data, ""
 AUDITOR_FORBIDDEN_TOOLS = frozenset(("Write", "Edit", "NotebookEdit", "MultiEdit"))
 def _frontmatter_list(value: Any) -> list[str]:
-    if isinstance(value, list):
-        return [str(v).strip() for v in value if str(v).strip()]
-    return [v.strip() for v in str(value or "").split(",") if v.strip()]
+    items = value if isinstance(value, list) else [value or ""]
+    return [part.strip() for item in items for part in str(item).split(",") if part.strip()]
 def validate_repository_assets(workspace: Path) -> list[str]:
     """Validate plugin manifests, rules/AGENTS.md cap, 4 JIT blocks, read-only auditor agents, and SKILL.md budgets/links."""
     errors: list[str] = []

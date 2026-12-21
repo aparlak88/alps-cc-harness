@@ -1,6 +1,7 @@
 """Vertical slice for track, quick-fix, context7, ui, security(-scope), verify-pr-stamps, and clear-pr-audit."""
 from __future__ import annotations
 
+import math
 from pathlib import Path
 import re
 from typing import Any, Optional
@@ -136,7 +137,7 @@ def cmd_track(args: Any, ctx: HarnessContext) -> GateResult:
     if track_class not in TRACK_CLASSES:
         return GateResult(ok=False, gate="track", summary=f"invalid-class:{track_class}")
     conf = 1.0 if getattr(args, "confidence", None) is None else float(args.confidence)
-    if conf < 0.0 or conf > 1.0:
+    if not math.isfinite(conf) or conf < 0.0 or conf > 1.0:
         return GateResult(ok=False, gate="track", summary="confidence-out-of-range:0..1")
     max_new, max_loc, max_touched = _track_budget_defaults(track_class, ctx.config)
     payload: dict[str, Any] = {"class": track_class, "confidence": round(conf, 4), "maxNewFiles": max_new, "maxNetLoc": max_loc, "timestamp": state_mod.utc_now_iso()}
@@ -212,8 +213,10 @@ def compute_security_scope(workspace: Path, state_dir: Path, preferred_base: str
 
     changed: list[str] = []
     frange = f"{current_mb}..HEAD" if (mode == "full" and current_mb) else diff_range
-    if head_oid != "UNBORN" and ".." in frange:
-        dres = state_mod.run_git(workspace, ["-c", "core.quotePath=true", "diff", "--name-only", frange, "--"])
+    if head_oid != "UNBORN":
+        # Without a usable base range a full audit covers every tracked file rather than none.
+        git_args = ["diff", "--name-only", frange, "--"] if ".." in frange else ["ls-tree", "-r", "--name-only", "HEAD"]
+        dres = state_mod.run_git(workspace, ["-c", "core.quotePath=true", *git_args])
         if dres.returncode == 0:
             changed = [ln.strip() for ln in dres.stdout.splitlines() if ln.strip()]
     changed_sec = [f for f in changed if not state_mod.is_security_tree_excluded(f)]

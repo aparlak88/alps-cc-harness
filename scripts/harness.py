@@ -51,6 +51,8 @@ def fail_closed_hook_envelope(hook_event: str, reason: str = "Harness internal g
         return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}, ensure_ascii=False)
     if hook_event == "session-start":
         return json.dumps({"systemMessage": "Harness guard startup warning: check stderr"}, ensure_ascii=False)
+    # Deliberate: stop/post-tool stay open on internal errors. Blocking Stop while the harness itself is broken
+    # would deadlock the session; a pending post-PR audit is still enforced by verify-pr-stamps before the next merge.
     return "{}"
 def _is_deny_envelope(parsed: dict[str, Any]) -> bool:
     hso = parsed.get("hookSpecificOutput")
@@ -151,13 +153,15 @@ def _resolve_hook_cwd(payload: dict[str, Any], anchor_root: Optional[Path] = Non
         allowed_roots.extend(str(Path(ln[9:].strip()).resolve()) for ln in wt_res.stdout.splitlines() if ln.startswith("worktree "))
 
     def _in_project(raw_p: str) -> Optional[Path]:
-        norm = os.path.normpath(raw_p)
-        if not os.path.isabs(norm):
+        if not os.path.isabs(raw_p):
             return None
-        if not any(norm == r or norm.startswith(r.rstrip(os.sep) + os.sep) for r in allowed_roots):
+        try:
+            real = str(Path(raw_p).resolve())  # resolve symlinks BEFORE the containment check
+        except (OSError, RuntimeError):
             return None
-        p = Path(norm)
-        return p.resolve() if p.is_dir() else None
+        if not any(real == r or real.startswith(r.rstrip(os.sep) + os.sep) for r in allowed_roots):
+            return None
+        return Path(real) if os.path.isdir(real) else None
 
     conv_id = str(payload.get("session_id") or "").strip()
     raw_cwd = payload.get("cwd")
