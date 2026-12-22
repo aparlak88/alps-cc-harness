@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.1
 
 ### Removed - harness approval prompts for MCP tools
 - `PreToolUse` no longer matches `mcp__*`, so the harness neither asks for nor blocks any MCP tool, including ones that change data (for example `merge_pull_request`). Claude Code's own permission settings still apply. The Bash, file, Agent and Workflow guards are unchanged.

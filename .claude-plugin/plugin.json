@@ -1,6 +1,6 @@
 {
   "name": "alps-cc-harness",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Engineering harness plugin for Claude Code: stdlib Python lifecycle hooks and gates (no daemon), locked cross-family review, mutation and stamp gates, post-merge AGENTS.md evolution, jev MCP launcher and mobile diagnostics.",
   "author": {
     "name": "Alparslan Parlak"
