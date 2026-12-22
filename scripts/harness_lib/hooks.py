@@ -7,17 +7,13 @@ from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from harness_lib import (
-    GateResult, HarnessContext, MCP_TOOL_PREFIX, PLATFORM_IDS, close_lifecycle, command_guard as cg,
+    GateResult, HarnessContext, PLATFORM_IDS, close_lifecycle, command_guard as cg,
     config as config_mod, detect_platform_for_path, extract_jit_block, normalize_rel_path, plan_guard,
     shell_parser as sp, stamps as stamps_mod, state as state_mod, validate_stamp_payload,
 )
 
 PLUGIN_PREFIX = "alps-cc-harness:"
 WRITE_TOOLS: dict[str, str] = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
-READONLY_MCP: dict[str, frozenset[str]] = {
-    "alps-jev": frozenset(("jev_classify", "jev_ask", "jev_triage", "jev_check", "jev_score")),
-    "context7": frozenset(("resolve-library-id", "get-library-docs", "query-docs")),
-}
 AUDITOR_AGENTS: frozenset[str] = frozenset(("canon-auditor", "security-reviewer", "pr-auditor"))
 NON_CODE_EXTS: tuple[str, ...] = (".md", ".json", ".txt", ".gitignore", ".toml", ".yaml", ".yml", ".lock")
 PRIV_KEY_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
@@ -509,13 +505,7 @@ def _handle_pre_tool(payload: dict[str, Any], ctx: HarnessContext, conv_id: str)
         return tool, _pre_agent(pre)
     if tool == "Workflow":
         return tool, _pre_workflow(pre)
-    if tool.startswith(MCP_TOOL_PREFIX):
-        parts = tool[len(MCP_TOOL_PREFIX):].split("__")
-        server, name = (parts[0], parts[-1]) if len(parts) >= 2 else ("", "")
-        if any(name in tools and (server == srv or server.endswith(("_" + srv, ":" + srv))) for srv, tools in READONLY_MCP.items()):
-            return tool, pre.allow()
-        return tool, pre.ask(f"External MCP tool '{tool}' requires explicit user approval.", "HOOK-MCP-MUTATE")
-    return tool, pre.allow()  # Glob, TodoWrite, WebFetch, ... are outside the harness write surface
+    return tool, pre.allow()  # Glob, TodoWrite, WebFetch, mcp__*, ... are outside the harness write surface
 
 
 # ---------------------------------------------------------------------------- PostToolUse / PostToolUseFailure

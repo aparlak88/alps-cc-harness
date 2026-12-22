@@ -962,9 +962,8 @@ class ClaudeCodeHookTests(_ProjectCase):
         self.assertEqual(self.decision(self.pre(ctx, ws, "Workflow", {"script": "agent({model: 'gpt-9'})"})), "deny")
         self.assertEqual(self.decision(self.pre(ctx, ws, "Workflow", {"script": "agent({model: 'sonnet'})"})), "allow")
         self.assertEqual(self.decision(self.pre(ctx, ws, "Workflow", {"scriptPath": str(ws / "missing.js")})), "deny")
-        self.assertEqual(self.decision(self.pre(ctx, ws, "mcp__context7__query-docs", {})), "allow")
-        self.assertEqual(self.decision(self.pre(ctx, ws, "mcp__plugin_alps-cc-harness_alps-jev__jev_ask", {})), "allow")
-        self.assertEqual(self.decision(self.pre(ctx, ws, "mcp__github__merge_pull_request", {})), "ask")
+        for tool in ("mcp__context7__query-docs", "mcp__ccd_turn__wrap_up", "mcp__github__merge_pull_request"):
+            self.assertEqual(self.pre(ctx, ws, tool, {}), {}, tool)
         self.assertEqual(self.pre(ctx, ws, "Glob", {"pattern": "**/*.py"}), {})
 
     def test_routing_table_matches_v1_core(self) -> None:
