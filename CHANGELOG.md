@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed - repeated approval prompts for harmless MCP tools
+- The pre-tool hook asked on every call of Claude desktop app built-ins that only read PR status or draw app UI. `mcp__ccd_pr__get_status`, `mcp__ccd_turn__wrap_up` and `mcp__ccd_view__show_pane` are now allowed (exact name match).
+
+### Added - `mcp.allowTools`
+- `.harness/config.json` `mcp.allowTools` lists exact MCP tool names that the hook lets through in that project, e.g. `{"mcp": {"allowTools": ["mcp__playwright__browser_snapshot"]}}`. Wildcards are a config error; every other MCP tool still asks.
+
 ## 2.1.0
 
 ### Fixed - `exclude` now narrows the mutation scope (all profiles)

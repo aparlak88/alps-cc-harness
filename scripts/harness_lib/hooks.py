@@ -18,6 +18,8 @@ READONLY_MCP: dict[str, frozenset[str]] = {
     "alps-jev": frozenset(("jev_classify", "jev_ask", "jev_triage", "jev_check", "jev_score")),
     "context7": frozenset(("resolve-library-id", "get-library-docs", "query-docs")),
 }
+# Claude desktop app built-ins that only read PR status or draw app UI; matched by exact full name.
+APP_UI_MCP_TOOLS: frozenset[str] = frozenset(("mcp__ccd_pr__get_status", "mcp__ccd_turn__wrap_up", "mcp__ccd_view__show_pane"))
 AUDITOR_AGENTS: frozenset[str] = frozenset(("canon-auditor", "security-reviewer", "pr-auditor"))
 NON_CODE_EXTS: tuple[str, ...] = (".md", ".json", ".txt", ".gitignore", ".toml", ".yaml", ".yml", ".lock")
 PRIV_KEY_RE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
@@ -510,11 +512,13 @@ def _handle_pre_tool(payload: dict[str, Any], ctx: HarnessContext, conv_id: str)
     if tool == "Workflow":
         return tool, _pre_workflow(pre)
     if tool.startswith(MCP_TOOL_PREFIX):
+        if tool in APP_UI_MCP_TOOLS or tool in ctx.config["mcp"]["allowTools"]:
+            return tool, pre.allow()
         parts = tool[len(MCP_TOOL_PREFIX):].split("__")
         server, name = (parts[0], parts[-1]) if len(parts) >= 2 else ("", "")
         if any(name in tools and (server == srv or server.endswith(("_" + srv, ":" + srv))) for srv, tools in READONLY_MCP.items()):
             return tool, pre.allow()
-        return tool, pre.ask(f"External MCP tool '{tool}' requires explicit user approval.", "HOOK-MCP-MUTATE")
+        return tool, pre.ask(f"External MCP tool '{tool}' requires explicit user approval. To stop being asked, the user can add this exact name to mcp.allowTools in .harness/config.json.", "HOOK-MCP-MUTATE")
     return tool, pre.allow()  # Glob, TodoWrite, WebFetch, ... are outside the harness write surface
 
 

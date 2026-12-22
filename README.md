@@ -44,6 +44,8 @@ flowchart LR
    OPENROUTER_API_KEY=<YOUR_OPENROUTER_API_KEY>
    ```
    Çapraz inceleme için `agy` CLI kuruluysa önce o kullanılır; OpenRouter modelleri `.harness/config.json` `review` bölümünden (veya `HARNESS_OPENROUTER_MODEL_PRE_PR` gibi `HARNESS_*` ortam değişkenlerinden) seçilir.
+
+   Harness, tanımadığı her MCP aracı için onay ister. Güvendiğiniz araçları tam adıyla `.harness/config.json` içine ekleyebilirsiniz (joker karakter kabul edilmez): `{"mcp": {"allowTools": ["mcp__playwright__browser_snapshot"]}}`.
 3. Ortam doktoruyla `.gitignore` kurallarını, varsayılan yapılandırmayı, kök `AGENTS.md` dosyasını ve git dal kilidini kurup doğrulayın (oturum içinde `SessionStart` mesajındaki `cli` yolunu kullanın):
    ```bash
    python3 "${CLAUDE_PLUGIN_ROOT}/scripts/harness.py" doctor --fix --yes

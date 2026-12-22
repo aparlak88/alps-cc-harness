@@ -20,6 +20,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "entropy_sweep": {"maxNewProdFiles": 0, "maxTouchedFiles": 5, "maxNetProdLoc": 150},
         "pr_review": {"maxNewProdFiles": 0, "maxTouchedFiles": 0, "maxNetProdLoc": 0},
     },
+    # Exact MCP tool names (no wildcards) the pre-tool hook lets through without its own approval prompt.
+    "mcp": {"allowTools": []},
     "shield": {"autoQuiet": "on", "quietAutoWrapExtraBins": []},
     "evolution": {"enabled": "on", "windowMerges": 3, "staleRuleWindowMerges": 6, "hookLatencyWarnMs": 100},
     "review": {
@@ -40,6 +42,7 @@ PER_KIND_ENV: tuple[tuple[str, str], ...] = (
     ("HARNESS_OPENROUTER_MODEL_", "openrouterModels"), ("HARNESS_OPENROUTER_EFFORT_", "openrouterEfforts"),
 )
 BASE_BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$")
+MCP_TOOL_NAME_RE = re.compile(r"mcp__[A-Za-z0-9_.:-]+__[A-Za-z0-9_.-]+")
 class ConfigValidationError(ValueError):
     """Raised when .harness/config.json, env overrides, or CLI flags violate schema rules."""
 def _deep_merge(base: dict[str, Any], override: Mapping[str, Any]) -> dict[str, Any]:
@@ -84,6 +87,10 @@ def validate_config_dict(cfg: dict[str, Any]) -> None:
     if not isinstance(shield, dict) or not isinstance(shield.get("quietAutoWrapExtraBins"), list):
         raise ConfigValidationError("Invalid shield configuration")
     _require_on_off("shield.autoQuiet", shield.get("autoQuiet"))
+    mcp = cfg.get("mcp")
+    allow_tools = mcp.get("allowTools") if isinstance(mcp, dict) else None
+    if not isinstance(allow_tools, list) or any(not isinstance(t, str) or not MCP_TOOL_NAME_RE.fullmatch(t) for t in allow_tools):
+        raise ConfigValidationError("Invalid mcp.allowTools: expected a list of exact 'mcp__<server>__<tool>' names (no wildcards)")
     if not isinstance(evolution, dict):
         raise ConfigValidationError("Invalid evolution configuration")
     _require_on_off("evolution.enabled", evolution.get("enabled"))
