@@ -5,7 +5,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Read|Grep|Write|Edit|MultiEdit|NotebookEdit|Agent|Workflow|mcp__.*",
+        "matcher": "Bash|Read|Grep|Write|Edit|MultiEdit|NotebookEdit|Agent|Workflow",
         "hooks": [{"type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/harness.py\" hook pre-tool", "timeout": 30}]
       }
     ],

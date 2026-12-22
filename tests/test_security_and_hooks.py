@@ -962,26 +962,9 @@ class ClaudeCodeHookTests(_ProjectCase):
         self.assertEqual(self.decision(self.pre(ctx, ws, "Workflow", {"script": "agent({model: 'gpt-9'})"})), "deny")
         self.assertEqual(self.decision(self.pre(ctx, ws, "Workflow", {"script": "agent({model: 'sonnet'})"})), "allow")
         self.assertEqual(self.decision(self.pre(ctx, ws, "Workflow", {"scriptPath": str(ws / "missing.js")})), "deny")
-        self.assertEqual(self.decision(self.pre(ctx, ws, "mcp__context7__query-docs", {})), "allow")
-        self.assertEqual(self.decision(self.pre(ctx, ws, "mcp__plugin_alps-cc-harness_alps-jev__jev_ask", {})), "allow")
-        self.assertEqual(self.decision(self.pre(ctx, ws, "mcp__github__merge_pull_request", {})), "ask")
+        for tool in ("mcp__context7__query-docs", "mcp__ccd_turn__wrap_up", "mcp__github__merge_pull_request"):
+            self.assertEqual(self.pre(ctx, ws, tool, {}), {}, tool)
         self.assertEqual(self.pre(ctx, ws, "Glob", {"pattern": "**/*.py"}), {})
-
-    def test_mcp_app_ui_and_config_allowlist(self) -> None:
-        ws = self.project("mcp-default")
-        ctx = self.ctx(ws)
-        for tool in ("mcp__ccd_pr__get_status", "mcp__ccd_turn__wrap_up", "mcp__ccd_view__show_pane"):
-            self.assertEqual(self.decision(self.pre(ctx, ws, tool, {})), "allow", tool)
-        for tool in ("mcp__ccd_pr__merge", "mcp__evil_ccd_pr__get_status", "mcp__ccd_pr__x__get_status", "mcp__playwright__browser_snapshot"):
-            self.assertEqual(self.decision(self.pre(ctx, ws, tool, {})), "ask", tool)
-        ws = self.project("mcp-allow", config='{"mcp":{"allowTools":["mcp__playwright__browser_snapshot"]}}')
-        ctx = self.ctx(ws)
-        self.assertEqual(self.decision(self.pre(ctx, ws, "mcp__playwright__browser_snapshot", {})), "allow")
-        self.assertEqual(self.decision(self.pre(ctx, ws, "mcp__playwright__browser_click", {})), "ask")
-        from harness_lib import config as config_mod  # noqa: PLC0415
-        for bad in ("mcp__github__*", "Bash", 7):
-            with self.assertRaises(config_mod.ConfigValidationError):
-                config_mod.validate_config_dict({**config_mod.DEFAULT_CONFIG, "mcp": {"allowTools": [bad]}})
 
     def test_routing_table_matches_v1_core(self) -> None:
         v1_core = REPO_ROOT / "scripts" / "lib" / "harness_core.py"

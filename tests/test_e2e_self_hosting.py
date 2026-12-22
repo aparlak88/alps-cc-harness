@@ -132,8 +132,9 @@ class ActivationManifestTest(unittest.TestCase):
             cmds = [h["command"] for grp in hooks[event] for h in grp["hooks"]]
             self.assertEqual(cmds, [f'python3 "${{CLAUDE_PLUGIN_ROOT}}/scripts/harness.py" hook {arg}'], event)
         matcher = hooks["PreToolUse"][0]["matcher"]
-        for tool in ("Bash", "Read", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit", "Agent", "Workflow", "mcp__plugin_x_y__z"):
+        for tool in ("Bash", "Read", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit", "Agent", "Workflow"):
             self.assertRegex(tool, f"^(?:{matcher})$")
+        self.assertNotRegex("mcp__plugin_x_y__z", f"^(?:{matcher})$")
         servers = json.loads((REPO_ROOT / ".mcp.json").read_text(encoding="utf-8"))["mcpServers"]
         self.assertNotIn("graphify", servers)
         self.assertEqual(servers["alps-jev"], {"command": "python3", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/run-jev-mcp.py"]})

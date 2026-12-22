@@ -31,7 +31,6 @@ TOOL_NAMES: dict[str, str] = {
     "write": "Write", "edit": "Edit", "read": "Read",
     "command": "Bash", "subagent": "Agent", "workflow": "Workflow",
 }
-MCP_TOOL_PREFIX = "mcp__"
 PLATFORM_IDS: tuple[str, ...] = ("dotnet", "android", "angular", "ios")
 PLATFORM_EXTENSIONS: dict[str, tuple[str, ...]] = {
     "dotnet": (".cs", ".csproj", ".sln", ".slnx", ".props"),
