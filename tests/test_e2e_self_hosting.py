@@ -292,8 +292,8 @@ class AcceptanceCertificationTest(_SelfHostCase):
     def test_spec_11_budgets_scope_and_daemonless_latency(self) -> None:
         from harness_lib import dispatch_command, doctor as doctor_mod, hooks as hooks_mod  # noqa: PLC0415
         manifest = json.loads((REPO_ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifest["version"], "2.0.0")
-        self.assertIn("## 2.0.0", (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["version"], "2.1.0")
+        self.assertIn("## 2.1.0", (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8"))
         self.assertLessEqual(len((REPO_ROOT / "rules" / "AGENTS.md").read_bytes()), 3072)
         plan = subprocess.run([sys.executable, str(REPO_ROOT / "scripts" / "harness.py"), "validate-plan", "--plan", "PLAN.md", "--check-assets"], cwd=str(REPO_ROOT), capture_output=True, text=True, env=self.env)
         self.assertTrue(plan.stdout.startswith("OK validate-plan"), plan.stdout + plan.stderr)

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.0
 
 ### Fixed - `exclude` now narrows the mutation scope (all profiles)
 - `exclude` in `.harness/mutation.json` used to reach only the `{exclude:--mutate}` placeholder, verbatim: `["tests", "Migrations"]` became `--mutate tests --mutate Migrations` (positive patterns, so nothing was excluded), and the changed-file list was never filtered. EF migration files, their `.Designer.cs` and the model snapshot were mutated.
