@@ -1546,7 +1546,7 @@ def analyze_shell_command(
                     if pending_cond in ("if", "elif", "while") and cb == "false": cond_false = True
                     prev_cmd = cb
                     if cb == "eval": raise ShellSecurityError("Blocked 'eval'")
-                    if cb in ("parallel", "sem", "expect", "osascript", "su", "runuser", "watch", "ssh", "tmux", "screen", "at", "batch", "crontab", "launchctl", "sg", "newgrp", "pkexec", "systemd-run", "entr", "watchexec", "nodemon", "byobu", "hyperfine", "zellij", "dtach", "abduco", "disown", "bg"): raise ShellSecurityError(f"Blocked '{cb}' shell/remote/background execution wrapper")
+                    if cb in ("parallel", "sem", "expect", "osascript", "su", "runuser", "watch", "tmux", "screen", "at", "batch", "crontab", "launchctl", "sg", "newgrp", "pkexec", "systemd-run", "entr", "watchexec", "nodemon", "byobu", "hyperfine", "zellij", "dtach", "abduco", "disown", "bg"): raise ShellSecurityError(f"Blocked '{cb}' shell/remote/background execution wrapper")
                     _check_inline_interpreter_exec(cb, u_argv[1:], in_pipe=seg_piped, has_hdoc=seg_hdoc, redirs=all_redirs)
                     if cb == "let" and (taint or any("[" in a or "$(" in a for a in u_argv[1:])): raise ShellSecurityError("Blocked dangerous 'let' arithmetic evaluation")
                     if cb == "nameref": raise ShellSecurityError("Blocked 'nameref' variable aliasing")

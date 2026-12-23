@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.1.2
+
+### Removed - `ssh` block and review-override approval prompt
+- The Bash guard no longer blocks `ssh`. Commands sent to the remote host are not inspected by the harness, so protected-branch, secrets and stamp gates do not apply there. Claude Code's own permission settings still apply. Other wrappers (`tmux`, `screen`, `watch`, `osascript`, ...) stay blocked.
+- `review` and `pre-pr-run` no longer ask for approval when the provider, model, effort or `--max-rounds` differs from `.harness/config.json` (`GUARD-PROVIDER-OVERRIDE`), whether set by a flag or a `HARNESS_*` variable. The mid-cycle lock after round 1 is unchanged, and resetting rounds, overriding the circuit breaker and injecting verdicts by hand still ask.
+
 ## 2.1.1
 
 ### Removed - harness approval prompts for MCP tools
