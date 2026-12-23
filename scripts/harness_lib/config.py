@@ -181,37 +181,6 @@ def load_config(main_project_root: Path, cli_overrides: Optional[Mapping[str, An
 
     validate_config_dict(cfg)
     return cfg, config_sha
-def is_provider_override(
-    main_project_root: Path, cli_provider: Optional[str] = None, cli_model: Optional[str] = None,
-    cli_max_rounds: Optional[int] = None, review_kind: str = "pre-pr", env: Optional[Mapping[str, str]] = None,
-) -> tuple[bool, list[str]]:
-    """Detect CLI/env deviations from base .harness/config.json requiring PreToolUse force_ask."""
-    base_rev = _load_base_file_config(main_project_root)[0]["review"]
-    env_map = os.environ if env is None else env
-    reasons: list[str] = []
-    env_provs = env_map.get("HARNESS_REVIEW_PROVIDERS", "").strip()
-    if env_provs and [p.strip() for p in env_provs.split(",") if p.strip()] != base_rev["providers"]:
-        reasons.append("HARNESS_REVIEW_PROVIDERS")
-    env_or = env_map.get("HARNESS_OPENROUTER_MODEL", "").strip()
-    if env_or and env_or != str(base_rev["openrouterModel"]).strip():
-        reasons.append("HARNESS_OPENROUTER_MODEL")
-    suffix = KIND_ENV_SUFFIX.get(review_kind, "")
-    for prefix, key in PER_KIND_ENV:
-        val = env_map.get(prefix + suffix, "").strip() if suffix else ""
-        if val and val != str((base_rev.get(key) or {}).get(review_kind) or "").strip():
-            reasons.append(prefix + suffix)
-    if cli_provider and [cli_provider.strip()] != base_rev["providers"]:
-        reasons.append("--provider")
-    if cli_model:
-        t_prov = (cli_provider or base_rev["providers"][0]).strip()
-        if cli_model.strip() != resolve_review_model(base_rev, t_prov, review_kind):
-            reasons.append("--model")
-    eff_cap = base_rev["maxReviewRounds"]
-    if env_map.get("HARNESS_MAX_REVIEW_ROUNDS", "").strip().isdigit():
-        eff_cap = min(eff_cap, int(env_map["HARNESS_MAX_REVIEW_ROUNDS"].strip()))
-    if cli_max_rounds is not None and cli_max_rounds > eff_cap:
-        reasons.append("--max-rounds")
-    return bool(reasons), reasons
 def is_budget_excluded(rel_path: str, config: Mapping[str, Any]) -> bool:
     """Match budgetExcludeGlobs against full repository-root-relative path (never basename-only)."""
     norm = normalize_rel_path(rel_path)

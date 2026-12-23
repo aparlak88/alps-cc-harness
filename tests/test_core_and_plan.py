@@ -361,14 +361,6 @@ class ConfigTest(unittest.TestCase):
             with self.assertRaises(config_mod.ConfigValidationError):
                 self._cfg(file_cfg=bad)
 
-    def test_provider_override_detection(self) -> None:
-        self.assertEqual(config_mod.is_provider_override(self.root, env={}), (False, []))
-        dev, reasons = config_mod.is_provider_override(self.root, cli_model="other", cli_max_rounds=3, env={"HARNESS_AGY_MODEL_PRE_PR": "z"})
-        self.assertTrue(dev)
-        self.assertEqual(reasons, ["HARNESS_AGY_MODEL_PRE_PR", "--model", "--max-rounds"])
-        default_agy = config_mod.DEFAULT_CONFIG["review"]["agyModels"]["pre-pr"]
-        self.assertFalse(config_mod.is_provider_override(self.root, cli_model=default_agy, env={})[0])
-
     def test_secrets_stay_in_memory_and_readiness_hides_values(self) -> None:
         (self.root / ".harness").mkdir()
         (self.root / ".harness" / "secrets.env").write_text("export OPENROUTER_API_KEY='sk-or-test-value'\n", encoding="utf-8")

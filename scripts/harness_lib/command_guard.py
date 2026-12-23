@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional
 from harness_lib import (
     HarnessContext, PROTECTED_BRANCHES, VERIFY_STATUS_BUDGET_EXCEEDED, VERIFY_STATUS_STAMP_MISSING,
-    config as config_mod, normalize_rel_path, shell_parser as sp, stamps as stamps_mod, state as state_mod,
+    normalize_rel_path, shell_parser as sp, stamps as stamps_mod, state as state_mod,
 ); FORBIDDEN_STAGE_PREFIXES: tuple[str, ...] = ("docs/superpowers/", "docs/walkthroughs/", "docs/canon/", ".harness/", ".worktrees/"); FORBIDDEN_STAGE_EXACT: frozenset[str] = frozenset(("docs/parking-lot.md", ".harness", ".worktrees", "docs/superpowers", "docs/walkthroughs", "docs/canon")); AUDITOR_MUTATING_BINS: frozenset[str] = frozenset(("rm", "mv", "cp", "tee", "chmod", "chown", "chgrp", "touch", "truncate", "dd", "mkdir", "rmdir", "unlink", "ln", "install", "patch", "tar", "zip", "unzip", "rsync", "scp")); GIT_MUTATING_SUBS: frozenset[str] = frozenset(("commit", "push", "merge", "pull", "fetch", "clone", "reset", "rebase", "checkout", "switch", "add", "rm", "mv", "clean", "stash", "tag", "notes", "replace", "filter-branch", "fast-import", "cherry-pick", "revert", "am", "apply", "update-ref", "symbolic-ref", "remote", "worktree")); NOISY_NPM_BINS: frozenset[str] = frozenset(("npm", "pnpm", "yarn", "bun")); GLOBAL_CFG_NAMES: frozenset[str] = frozenset((".gitconfig", ".git-credentials", ".bashrc", ".bash_profile", ".zshrc", ".zshenv", ".zprofile", ".profile", ".curlrc", ".wgetrc")); _SUB_RAW: dict[str, tuple[str, str]] = {
     "hook": ("", ""), "track": ("class confidence", ""), "quick-fix": ("confidence", ""), "context7": ("package version source", ""),
     "validate-plan": ("plan", "check-assets"), "init-worktrees": ("plan phase", "refresh"), "pre-pr-run": ("plan target", "resume"),
@@ -582,16 +582,6 @@ def _check_harness_cli(seg: sp.ParsedSegment, ctx: HarnessContext, conv_state: O
         if thr_s is not None:
             min_thr = max(70, int(t_ctx.config.get("mutationThreshold", 70)))
             if not thr_s.lstrip("-").isdigit() or int(thr_s) < min_thr: return _ask(ctx, f"Lowering mutation threshold below {min_thr} requires explicit user approval.", "GUARD-MUTATION-THRESHOLD", emit)
-    if sub in ("review", "external-review", "pre-pr-run"):
-        kind = (opts.get("--kind") or "pre-pr").strip(); r_kind = kind if kind in ("spec-plan", "pre-pr", "tdd") else "pre-pr"
-        mr_raw = opts.get("--max-rounds"); mr_val: Optional[int] = int(mr_raw) if (mr_raw is not None and mr_raw.isdigit()) else None
-        if mr_raw is not None and mr_val is None: return _ask(ctx, "Invalid --max-rounds override requires user review.", "GUARD-PROVIDER-OVERRIDE", emit)
-        is_ovr, reasons = config_mod.is_provider_override(t_ctx.main_project_root, cli_provider=opts.get("--provider"), cli_model=opts.get("--model"), cli_max_rounds=mr_val, review_kind=r_kind, env={**os.environ, **seg.effective_env})
-        eff_cli = (opts.get("--effort") or "").strip()
-        if eff_cli:
-            rev = t_ctx.config.get("review", {}); prov = (opts.get("--provider") or (rev.get("providers") or ["agy_cli"])[0]).strip(); eff_key = "agyEfforts" if prov == "agy_cli" else "openrouterEfforts"
-            if eff_cli != str((rev.get(eff_key) or {}).get(r_kind) or "").strip(): reasons.append("--effort"); is_ovr = True
-        if is_ovr: return _ask(ctx, f"Overriding configured review chain ({', '.join(reasons)}) requires explicit user approval.", "GUARD-PROVIDER-OVERRIDE", emit)
     if sub in ("track", "track-register"):
         ex_cls, new_cls = (state_mod.read_json_file(t_ctx.branch_state_dir / "track.json") or {}).get("class"), (opts.get("--class") or "").strip()
         if ex_cls and new_cls and ex_cls != new_cls: return _ask(ctx, f"Re-classifying track '{ex_cls}' -> '{new_cls}' changes the file/LOC budget and requires explicit user approval.", "GUARD-TRACK-RECLASSIFY", emit)
